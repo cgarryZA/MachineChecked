@@ -5,6 +5,7 @@
   import { project } from "../lib/project.svelte.js";
   import { counterpartViews } from "../lib/versions.js";
   import { href, withQuery } from "../lib/route.svelte.js";
+  import { mapGate } from "../lib/mapgate.svelte.js";
   import { statusView, inScope, evidenceView } from "../lib/presentation.js";
   import { coverageView, recordedBasisText } from "../lib/coverage.js";
   import { comparisonInputs, pinScope } from "../lib/comparison.js";
@@ -478,7 +479,7 @@
                 <a class="act" href={issueUrl(evidenceIndex, claim)} target="_blank" rel="noopener" title={"Opens a draft issue in " + evidenceIndex.issues + " with this claim's details filled in"}>Report issue ↗</a>
               {/if}
               {#if !full}<a href={href(index.release, "claim", claim.id)}>Open as a page</a>{/if}
-              {#if index.atlas}<a href={withQuery(href(index.release, "map"), { for: claim.id })}>Show on the map</a>{/if}
+              {#if index.atlas && mapGate.known && !mapGate.closed}<a href={withQuery(href(index.release, "map"), { for: claim.id })}>Show on the map</a>{/if}
               {#if full && meta?.anchor}<a href={withQuery(href(index.release, "read", claim.paper), { show: claim.id })}>Show in the paper</a>{/if}
               <button onclick={() => { copyLink(); menu = false; }}>{claimLink(index, claim) ? "Copy link" : "Copy reference"}</button>
               {#if reportsUrl(evidenceIndex, claim)}<a href={reportsUrl(evidenceIndex, claim)} target="_blank" rel="noopener">View existing reports ↗</a>{/if}
