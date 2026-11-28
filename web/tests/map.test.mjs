@@ -449,6 +449,9 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
     await pg.keyboard.press("-");
     assert.ok((await view()).scale < v1.scale, "- zooms out");
     await pg.keyboard.press("0");
+    // 0 flies back to the whole map; the declarations in view are read once it is there.
+    const still = () => scene(pg, (s) => JSON.stringify(s.view));
+    for (let a = await still(), k = 0; k < 40; k++) { await frames(pg, 4); const b = await still(); if (a === b) break; a = b; }
     await pg.keyboard.press("n");
     await card(pg).waitFor();
     const first = await card(pg).getAttribute("data-decl");
