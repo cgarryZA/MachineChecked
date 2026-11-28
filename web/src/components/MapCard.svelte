@@ -4,7 +4,7 @@
   // and is shown as text.
   import { AUDIT } from "../lib/data.js";
   import { moduleSourceUrl, sourceLabel, sourceTitle } from "../lib/issue.js";
-  let { A, index, text, textError, i, act, setAct, hrefOf, swatch, basis, go, close } = $props();
+  let { A, index, text, textError, i, act, setAct, hrefOf, swatch, basis, go, close, table = false } = $props();
 
   const fmt = (n) => Number(n).toLocaleString("en-US");
   const plural = (n, one, many = one + "s") => `${fmt(n)} ${n === 1 ? one : many}`;
@@ -47,7 +47,7 @@
 <section class="card map-card" aria-label={`Declaration ${A.name[i]}`} data-decl={A.name[i]}>
   <div class="top">
     <div class="names">
-      <h2>{A.short[i]}</h2>
+      <h2 tabindex="-1">{A.short[i]}</h2>
       {#if A.namespace[i]}<div class="ns">{A.namespace[i]}</div>{/if}
     </div>
     <button class="close" type="button" aria-label="Close the card" onclick={close}>×</button>
@@ -80,7 +80,7 @@
     <div><dt>steps from a main result</dt><dd>{steps == null ? "–" : fmt(steps)}</dd></div>
     <div><dt>depth</dt><dd>{fmt(A.depth[i])}</dd></div>
   </dl>
-  <div class="acts" role="group" aria-label="Show on the map">
+  <div class="acts" role="group" aria-label={table ? "List" : "Show on the map"}>
     {#each actions as [key, label, count, off]}
       <button type="button" data-act={key} aria-pressed={act === key} disabled={off} onclick={() => setAct(key)}><span>{label}</span><em>{count}</em></button>
     {/each}
@@ -97,7 +97,7 @@
         </li>
       {/each}
     </ul>
-    {#if hl.list.length > LIST_MAX}<p class="faint small">and {fmt(hl.list.length - LIST_MAX)} more, drawn on the map</p>{/if}
+    {#if hl.list.length > LIST_MAX}<p class="faint small">and {fmt(hl.list.length - LIST_MAX)} more{table ? "" : ", drawn on the map"}</p>{/if}
   {/if}
   <div class="foot">
     <span>{plural(A.column("external", i) || 0, "constant")} outside the project{#if A.column("folded", i)} · {plural(A.column("folded", i), "generated constant")} folded in{/if}{#if A.column("sorry", i)} · mentions <code>sorryAx</code>{/if}</span>
@@ -109,6 +109,8 @@
   .top { display: flex; gap: 8px; align-items: flex-start; justify-content: space-between; }
   .names { min-width: 0; }
   h2 { font: 600 15px/1.3 var(--mono); overflow-wrap: anywhere; }
+  h2:focus { outline: none; }
+  h2:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
   .ns { font: 11.5px var(--mono); color: var(--faint); overflow-wrap: anywhere; margin-top: 2px; }
   .close { flex: none; border: 0; background: none; color: var(--muted); font-size: 20px; line-height: 1; width: 32px; min-height: 32px; cursor: pointer; border-radius: var(--radius); }
   .close:hover { background: var(--surface-2); color: var(--text); }

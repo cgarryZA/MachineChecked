@@ -10,7 +10,7 @@
   import Search from "./components/Search.svelte";
   import TexInline from "./components/TexInline.svelte";
   import Review from "./components/Review.svelte";
-  import MapView from "./components/MapView.svelte";
+  import { loadMapView } from "./lib/mapload.js";
 
   let index = $state(null);
   let error = $state(null);
@@ -141,7 +141,13 @@
   </div>
   <div class="workspace">
   {#if onMap}
-    <MapView {index} />
+    {#await loadMapView()}
+      <main class="page"><p class="muted">Loading the map…</p></main>
+    {:then View}
+      <View.default {index} />
+    {:catch e}
+      <main class="page"><p role="alert">The map could not be loaded: {e.message || e}</p></main>
+    {/await}
   {:else if route.view === "map"}
     <main class="page"><p class="muted">{index.atlas_unavailable || "This site has no map of its formalisation."}</p></main>
   {:else if route.view === "claim" && route.claim}
