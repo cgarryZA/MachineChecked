@@ -55,7 +55,7 @@ const CLAIMS = [
   ["T:thm:triangle", [["Toy.PaperSpec.thm_triangle", "spec"], ["Toy.Acceptance.thm_triangle", "accept"]]],
   ["T:prop:pred", [["Toy.PaperSpec.prop_pred", "spec"], ["Toy.Acceptance.prop_pred", "refute"], ["Toy.PaperSpec.prop_pred_pos", "spec"], ["Toy.Acceptance.prop_pred_pos", "accept"]]],
   ["T:thm:bound", [["Toy.PaperSpec.thm_bound", "spec"], ["Toy.Acceptance.thm_bound", "accept"]]],
-  ["T:cor:even-triangle", [["Toy.PaperSpec.cor_even_triangle", "spec"]]],
+  ["T:cor:even-triangle", [["Toy.PaperSpec.cor_even_triangle", "spec"], ["Toy.triangle", "def"]]],
 ];
 
 export function makeAtlas({ declarations = 48, seed = 7, release = "r-46b17c226b67" } = {}) {
