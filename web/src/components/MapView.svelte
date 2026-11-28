@@ -12,6 +12,9 @@
   import StatusChip from "./StatusChip.svelte";
   let { index } = $props();
 
+  // What an edge is and is not, beside the clusters and the table; the guide says the rest.
+  const EDGE_NOTE = "An edge means Lean's term for one declaration mentions the other. It does not show that a declaration states what the paper states: that takes a reviewer.";
+  const GUIDE = "https://github.com/cgarryZA/MachineChecked/blob/main/docs/GETTING_STARTED.md#see-the-formalisation-as-a-map";
   const ALL_MODES = [["cluster", "Cluster"], ["steps", "Steps"], ["depth", "Depth"], ["claim", "Claim"]];
   const ACTS = ["uses", "users", "chain", "depends", "dependents"];
 
@@ -218,7 +221,9 @@
     if (mains.basis === "accepted-clauses") return "the proofs of accepted claims";
     return mains.basis;
   });
-  const unusedLabel = $derived(A ? `${plural(counts.unused, "declaration")} used by none of the ${plural(A.main.length, "main result")} (${basis})` : "");
+  // The main results "used" and "unused" are relative to, named wherever either is counted.
+  const mainsPhrase = $derived(A ? `the ${plural(A.main.length, "main result")} (${basis})` : "");
+  const unusedLabel = $derived(A ? `${plural(counts.unused, "declaration")} used by none of ${mainsPhrase}` : "");
   const ramp = $derived(code && (mode === "steps" || mode === "depth") ? code.rampStops(mode, dark) : null);
   const pinned = $derived(A?.doc.project?.commit ? A.doc.project.commit.slice(0, 12) : null);
 </script>
@@ -239,7 +244,7 @@
           {:else}<button class="switch" type="button" onclick={() => showTable(false)}>Show the map</button>{/if}
         </header>
         <MapTable {A} {selected} {hrefOf} {swatch} {hasMain} choose={(i) => select(i, false, true)} />
-        <p class="note">An edge means that Lean's term for one declaration mentions the other, in its statement or in its value. It does not show that a declaration states what the paper states: that takes a reviewer.</p>
+        <p class="note" data-map-note>{EDGE_NOTE} <a href={GUIDE} target="_blank" rel="noopener">What the map shows ↗</a></p>
       </div>
     {:else}
     <!-- The map takes a tab stop and its own keys (an application, to a screen reader); its
@@ -306,7 +311,7 @@
               <i style:background={`linear-gradient(90deg, ${ramp.join(",")})`}></i>
               {#if mode === "steps"}
                 <div><span>a main result</span><span>{plural(counts.max_steps, "step")} from one</span></div>
-                <div class="unreached"><i style:background={code.MARKS[dark ? "dark" : "light"].dim}></i><span>used by none of the main results</span></div>
+                <div class="unreached"><i style:background={code.MARKS[dark ? "dark" : "light"].dim}></i><span>used by none of {mainsPhrase}</span></div>
               {:else}
                 <div><span>rests on nothing in the project</span><span>a chain of {fmt(counts.max_depth)} beneath it</span></div>
               {/if}
@@ -335,16 +340,16 @@
       </section>
       <section class="card legend fold">
         <p class="eyebrow first">Clusters</p>
-        <p class="small muted">Declarations in each cluster, and how many of them the main results use. Choose one to bring it forward.</p>
+        <p class="small muted" data-cluster-note>Declarations in each cluster{hasMain ? `, and how many of them ${mainsPhrase} ${A.main.length === 1 ? "uses" : "use"}` : ""}. Choose one to bring it forward.</p>
         <ul class="clusters">
           {#each A.clusters as c, k}
             <li><button type="button" aria-pressed={focus === k} title={c.label} onclick={() => (focus = focus === k ? -1 : k)}>
-              <i style:background={swatch(k)} aria-hidden="true"></i><span>{c.label}</span><em>{fmt(c.size)}{hasMain ? ` · ${fmt(c.used)} used` : ""}{perCluster?.[k] ? ` · ${plural(perCluster[k], "claim")}` : ""}</em>
+              <i style:background={swatch(k)} aria-hidden="true"></i><span>{c.label}</span><em>{fmt(c.size)}{#if hasMain}{" · " + fmt(c.used) + " used"}<span class="sr-only">{" by " + mainsPhrase}</span>{/if}{perCluster?.[k] ? ` · ${plural(perCluster[k], "claim")}` : ""}</em>
             </button></li>
           {/each}
         </ul>
         {#if hasMain}<p class="unused" data-unused>{unusedLabel}</p>{/if}
-        <p class="note">An edge means that Lean's term for one declaration mentions the other, in its statement or in its value. It does not show that a declaration states what the paper states: that takes a reviewer.</p>
+        <p class="note" data-map-note>{EDGE_NOTE} <a href={GUIDE} target="_blank" rel="noopener">What the map shows ↗</a></p>
         <details class="about">
           <summary>About this map</summary>
           <ul>
