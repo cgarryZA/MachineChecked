@@ -179,8 +179,11 @@ or definition body uses (`proof_dependencies`; `value_kind` says which); the con
 the project it uses (`external_dependencies`); and a `closure` summary (`declarations`,
 `deepest`, external constants per package). With `--dependencies`, `closure.members` lists every
 project declaration reachable through statements and proofs, each with its own two lists and its
-`depth` from NAME. Compiler-generated constants (`_proof_1`, `match_1`, equation lemmas) are
-followed but not listed: `closure.generated` counts them.
+`depth` from NAME and how many generated constants were `folded` into it. The declarations
+listed are those of the map: a constant Lean generates (`_proof_1`, `_simp_1`, `match_1`, an
+equation lemma, a structure's constructor, fields and eliminators) stands for the declaration it
+belongs to, its fields' uses in the structure's statement, the others' in the value; one that
+belongs to no declaration is looked through. `closure.generated` counts the constants not listed.
 
 The other records MachineChecked keeps erase proofs, so that fingerprints see statements only;
 `inspect` is the one place proof dependencies appear, and it changes no status. `status` is
@@ -462,8 +465,8 @@ absent:
   page, read with `--after`; `subject.proof.complete: false` (with `cut`) when the walk reached
   its node limit; `auxiliary` lists the lemmas Lean generated for parts of the proof, each to be
   asked about by its own name, and `not_inspected` what the walk does not read.
-- `inspect`: `closure.generated` counts the compiler-generated constants it followed without
-  listing.
+- `inspect`: `closure.generated` counts the compiler-generated constants it folded into the
+  declarations listed or looked through.
 
 A search that finds nothing describes the scope it searched. Report the query, the scope and
 what was not built.

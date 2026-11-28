@@ -103,42 +103,23 @@ def _resolve(root: Path, name: str, module: str | None, built: list[str],
     return None, None
 
 
-def _user_facing(nodes: dict[str, dict]):
-    """Names as a reader knows them: a compiler-generated constant (`_proof_1`, `match_1`, an
-    auxiliary lemma) stands for the user-facing declarations it uses, transitively."""
-    memo: dict[str, set[str]] = {}
-
-    def through(n: str, stack: frozenset[str]) -> set[str]:
-        if n in memo:
-            return memo[n]
-        node = nodes.get(n)
-        if node is None or n in stack:
-            return set()
-        out = set()
-        for d in node["statement_uses"] + node["value_uses"]:
-            out |= collapse([d], stack | {n})
-        memo[n] = out
-        return out
-
-    def collapse(names, stack=frozenset()) -> set[str]:
-        out = set()
-        for d in names:
-            node = nodes.get(d)
-            if node is None:
-                continue
-            out |= {d} if node["user_facing"] else through(d, stack)
-        return out
-
-    return lambda names: sorted(collapse(names))
-
-
 def _assemble(name: str, nodes: list[dict], summary: dict,
               lean_root: Path | None = None) -> dict:
+    """The inspect document of `name` from its `depnode` records. The declarations listed and
+    what each uses are those of the map (`folding.fold`): a constant Lean generated stands for
+    the declaration it belongs to, or, when it belongs to none, for what it uses."""
+    from .folding import fold
     from .layout import module_file
     by = {n["name"]: n for n in nodes}
     root = by[name]
-    uf = _user_facing(by)
-    shown = [n for n in nodes if n["user_facing"] and n["name"] != name]
+    f = fold(nodes)
+    if name in f.index:
+        i = f.index[name]
+        st, va = f.statement[i], f.value[i]
+    else:
+        # A generated constant asked about by its own name: what its own term uses.
+        st, va = f.resolve(root["statement_uses"]), f.resolve(root["value_uses"])
+    shown = [j for j, n in enumerate(f.names) if n != name]
     external: dict[str, int] = {}
     distinct = set()
     for n in nodes:
@@ -149,24 +130,30 @@ def _assemble(name: str, nodes: list[dict], summary: dict,
             "file": module_file(lean_root, root["module"]), "range": root["range"],
             "doc": root["doc"], "statement": root["type"],
             "axioms": summary.get("axioms", []), "sorry": summary.get("sorry", False)}
+
+    def member(j: int) -> dict:
+        n = f.records[j]
+        return {"name": n["name"], "kind": n["kind"], "module": n["module"],
+                "range": n["range"], "depth": n["depth"], "statement": n["type"],
+                "doc": n["doc"],
+                "statement_dependencies": f.names_of(f.statement[j]),
+                "proof_dependencies": f.names_of(f.value[j]),
+                "folded": f.folded[j],
+                "external": len(set(n["statement_external"]) | set(n["value_external"]))}
+
     return {
         "declaration": decl,
         "value_kind": VALUE_KIND.get(root["kind"], "none"),
-        "statement_dependencies": uf(root["statement_uses"]),
-        "proof_dependencies": uf(root["value_uses"]),
+        "statement_dependencies": f.names_of(st),
+        "proof_dependencies": f.names_of(va),
         "external_dependencies": {"statement": sorted(set(root["statement_external"])),
                                   "proof": sorted(set(root["value_external"]))},
         "closure": {
             "declarations": len(shown),
-            "generated": sum(1 for n in nodes if not n["user_facing"]),
-            "deepest": max((n["depth"] for n in shown), default=0),
-            "members": [{"name": n["name"], "kind": n["kind"], "module": n["module"],
-                         "range": n["range"], "depth": n["depth"], "statement": n["type"],
-                         "doc": n["doc"],
-                         "statement_dependencies": uf(n["statement_uses"]),
-                         "proof_dependencies": uf(n["value_uses"]),
-                         "external": len(set(n["statement_external"]) | set(n["value_external"]))}
-                        for n in sorted(shown, key=lambda n: (n["depth"], n["name"]))],
+            "generated": len(nodes) - len(f.names),
+            "deepest": max((f.records[j]["depth"] for j in shown), default=0),
+            "members": [member(j) for j in sorted(
+                shown, key=lambda j: (f.records[j]["depth"], f.names[j]))],
             "external": {"constants": len(distinct),
                          "by_package": dict(sorted(external.items(), key=lambda kv: -kv[1]))},
         },
