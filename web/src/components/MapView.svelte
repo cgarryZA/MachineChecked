@@ -191,7 +191,12 @@
   function flyTo(i) { tick().then(() => { pad(); scene?.flyTo(i); }); }
   function remember() { if (A) history.replaceState(history.state, "", link(selected)); }
   function setMode(m) { mode = m; remember(); }
-  function setAct(a) { act = act === a ? null : a; remember(); }
+  // A highlight chosen on the card is shown whole: the map fits what it draws.
+  function setAct(a) {
+    act = act === a ? null : a;
+    remember();
+    if (act && selected >= 0 && !table) tick().then(() => { if (highlight?.nodes?.length) scene?.fitTo([selected, ...highlight.nodes]); });
+  }
   const hrefOf = (j) => link(j, null);
 
   const hits = $derived(A && q.trim().length >= 2 ? A.search(q, 40) : []);
@@ -321,7 +326,7 @@
           <div class="checks">
             <label><input type="checkbox" bind:checked={labels} /> Labels</label>
             <label><input type="checkbox" bind:checked={edges} /> Every use</label>
-            <label><input type="checkbox" bind:checked={chain} disabled={!A.chain.length} /> Longest chain</label>
+            <label><input type="checkbox" bind:checked={chain} disabled={!A.chain.length} onchange={() => { if (chain) tick().then(() => scene?.fitTo(A.chain)); }} /> Longest chain</label>
             <label><input type="checkbox" bind:checked={grey} disabled={!hasMain} /> Grey what the main results do not use</label>
           </div>
           <p class="eyebrow">Main results</p>
