@@ -9,6 +9,8 @@ import { GL } from "./gl.js";
 import { clusterPalette, rampTable, parseColor, css, MARKS } from "./colours.js";
 
 const MIN_PX = 1.5, MAX_PX = 9;
+// The least radius, in pixels, of a declaration a claim names, in the claim colouring.
+const CLAIM_PX = 4.5;
 // Names appear once the reader has zoomed in this far past the whole map (a factor of 2^k).
 const NAMES_AT = 1.7;
 const MAX_NAMES = 60;
@@ -112,6 +114,12 @@ class Scene {
       star: marks.star, starEdge: marks.starEdge,
       sans: v("--sans") || "system-ui, sans-serif", mono: v("--mono") || "monospace", serif: v("--serif") || "serif",
       palette: clusterPalette(this.A.clusters.length, this.dark),
+      // The reader's status colours (theme.css), for the claim colouring; each is drawn beside
+      // its status's words in the legend and on the card.
+      status: Object.fromEntries(["accepted", "proved", "refuted", "open", "malformed", "unspecified", "out-of-scope"]
+        .map((k) => [k, parseColor(v(`--st-${k}`))]).concat([["declared", parseColor(v("--accent"))], ["caution", parseColor(v("--tier-warning"))]])),
+      // What a claim's declarations rest on: between the text and the page, apart from both.
+      support: mix(parseColor(v("--text")), parseColor(v("--bg")), 0.45),
     };
     this.recolor();
   }
@@ -120,6 +128,10 @@ class Scene {
   baseColor(i) {
     const A = this.A, s = this.state, T = this.T;
     const at = (v, max) => Math.round((255 * Math.min(v, max)) / Math.max(1, max));
+    if (s.mode === "claim") {
+      const k = s.claimKind?.[i];
+      return !k ? T.dim : k === "support" ? T.support : k === "several" ? T.text : T.status[k] || T.dim;
+    }
     if (s.mode === "steps") return A.steps[i] == null ? T.dim : rampTable("steps", this.dark)[at(A.steps[i], A.doc.counts.max_steps)];
     if (s.grey && A.steps[i] == null) return T.dim;
     if (s.mode === "depth") return rampTable("depth", this.dark)[at(A.depth[i], A.doc.counts.max_depth)];
@@ -185,7 +197,7 @@ class Scene {
   set(next) {
     const before = this.state;
     this.state = { ...before, ...next };
-    const keys = ["mode", "grey", "focus", "highlight", "edges", "selected"];
+    const keys = ["mode", "grey", "focus", "highlight", "edges", "selected", "claimKind"];
     if (keys.some((k) => before[k] !== this.state[k])) this.recolor();
     else this.request();
   }
@@ -243,6 +255,18 @@ class Scene {
     this.anim = requestAnimationFrame(step);
   }
 
+  // Fits the declarations given in the room the panels leave, no closer than names are shown.
+  fitTo(nodes) {
+    if (!nodes.length) return;
+    const A = this.A, p = this.pad;
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (const i of nodes) { x0 = Math.min(x0, A.x[i]); x1 = Math.max(x1, A.x[i]); y0 = Math.min(y0, A.y[i]); y1 = Math.max(y1, A.y[i]); }
+    const fw = Math.max(120, this.w - p.l - p.r), fh = Math.max(120, this.h - p.t - p.b);
+    const scale = Math.min(this.base * 2 ** (NAMES_AT + 0.7), Math.max(this.base, 0.85 * Math.min(fw / Math.max(1e-3, x1 - x0), fh / Math.max(1e-3, y1 - y0))));
+    this.moved = true;
+    this.go({ cx: (x0 + x1) / 2 - (p.l - p.r) / 2 / scale, cy: (y0 + y1) / 2 - (p.t - p.b) / 2 / scale, scale });
+  }
+
   // Centres declaration `i`, zoomed in far enough to read names, in the room the panels leave.
   flyTo(i) {
     const p = this.pad;
@@ -276,7 +300,11 @@ class Scene {
     const v = this.view;
     return [(this.A.x[i] - v.cx) * v.scale + this.w / 2, (this.A.y[i] - v.cy) * v.scale + this.h / 2];
   }
-  pxRadius(i) { return Math.max(MIN_PX, Math.min(MAX_PX, this.size[i] * this.view.scale)); }
+  pxRadius(i) {
+    const r = Math.max(MIN_PX, Math.min(MAX_PX, this.size[i] * this.view.scale));
+    const k = this.state.mode === "claim" ? this.state.claimKind?.[i] : null;
+    return k && k !== "support" ? Math.max(CLAIM_PX, r) : r;
+  }
 
   // The declaration under a point of the canvas, within a few pixels; -1 when none is.
   pick(px, py) {
@@ -414,6 +442,22 @@ class Scene {
       ctx.beginPath(); ctx.arc(x, y, this.pxRadius(s.selected) + 3.5, 0, 2 * Math.PI);
       ctx.lineWidth = 2; ctx.strokeStyle = css(this.T.text); ctx.stroke();
     }
+    // In the claim colouring the few declarations claims name are what the reader looks for: they
+    // are drawn again above every other point, at least CLAIM_PX across at any zoom, and ringed.
+    if (s.mode === "claim" && s.claimKind) {
+      for (let i = 0; i < this.A.n; i++) {
+        const k = s.claimKind[i];
+        if (!k || k === "support" || (hl && !this.mark[i])) continue;
+        const [x, y] = this.toScreen(i);
+        if (x < -20 || y < -20 || x > this.w + 20 || y > this.h + 20) continue;
+        const r = Math.max(CLAIM_PX, this.pxRadius(i)), c = this.baseColor(i);
+        ctx.beginPath(); ctx.arc(x, y, r, 0, 2 * Math.PI);
+        ctx.fillStyle = css(c); ctx.fill();
+        ctx.lineWidth = 1.5; ctx.strokeStyle = css(this.T.surface); ctx.stroke();
+        ctx.beginPath(); ctx.arc(x, y, r + 3, 0, 2 * Math.PI);
+        ctx.lineWidth = 1.5; ctx.strokeStyle = css(c, 0.8); ctx.stroke();
+      }
+    }
     for (const m of this.A.main) this.drawStar(m, m === this.A.star ? 15 : 8);
     this.placed = (this.obstacles || []).map((b) => ({ ...b }));
     if (s.labels) {
@@ -454,7 +498,7 @@ class Scene {
     const ctx = this.ctx;
     ctx.font = `${font}`;
     const w = ctx.measureText(text).width + 2 * pad[0], h = size + 2 * pad[1];
-    const left = anchor === "middle" ? x - w / 2 : x;
+    const left = anchor === "middle" ? x - w / 2 : anchor === "end" ? x - w : x;
     const box = { l: left, r: left + w, t: y - h / 2, b: y + h / 2 };
     if (box.r < 0 || box.l > this.w || box.b < 0 || box.t > this.h) return null;
     if (!force && this.placed.some((p) => box.l < p.r + 3 && box.r > p.l - 3 && box.t < p.b + 2 && box.b > p.t - 2)) return null;
@@ -495,9 +539,16 @@ class Scene {
     }
   }
 
+  // The starred main result's name, to the right of its star; on the left when the right would
+  // run off the map or under a panel.
   drawStarLabel(i) {
-    const [x, y] = this.toScreen(i);
-    this.label(this.A.short[i], x + 20, y, { font: `600 19px ${this.T.serif}`, size: 19, anchor: "start", pad: [7, 3], force: true });
+    const [x, y] = this.toScreen(i), font = `600 19px ${this.T.serif}`;
+    this.ctx.font = font;
+    const w = this.ctx.measureText(this.A.short[i]).width + 14, h = 25;
+    const free = (l) => l >= 4 && l + w <= this.w - 4 &&
+      !(this.obstacles || []).some((b) => l < b.r && l + w > b.l && y - h / 2 < b.b && y + h / 2 > b.t);
+    const right = free(x + 20) || !free(x - 20 - w);
+    this.starLabel = this.label(this.A.short[i], right ? x + 20 : x - 20, y, { font, size: 19, anchor: right ? "start" : "end", pad: [7, 3], force: true });
   }
 
   // Once the reader has zoomed in: the names of the declarations in view, the highlighted and
@@ -514,8 +565,13 @@ class Scene {
     for (const i of seen) {
       if (shown >= MAX_NAMES) break;
       if (i === A.star) continue;
-      const [x, y] = this.toScreen(i);
-      if (this.label(A.short[i], x + this.pxRadius(i) + 5, y, { font: `500 11px ${this.T.mono}`, size: 11, anchor: "start", pad: [4, 2], bg: 0.8 })) shown++;
+      const [x, y] = this.toScreen(i), r = this.pxRadius(i) + 5;
+      const opts = { font: `500 11px ${this.T.mono}`, size: 11, pad: [4, 2], bg: 0.8 };
+      // To the right of its point; on the left when that runs off the map or under a panel.
+      this.ctx.font = opts.font;
+      const w = this.ctx.measureText(A.short[i]).width + 8;
+      const right = x + r + w <= this.w - 4 && !(this.obstacles || []).some((b) => x + r < b.r && x + r + w > b.l && y - 9 < b.b && y + 9 > b.t);
+      if (this.label(A.short[i], right ? x + r : x - r, y, { ...opts, anchor: right ? "start" : "end" })) shown++;
     }
   }
 
@@ -552,6 +608,7 @@ function spacing(A) {
   return ls.length >= 8 ? ls[ls.length >> 1] : even;
 }
 
+const mix = (a, b, t) => a.map((x, k) => Math.round(x * t + b[k] * (1 - t)));
 const mod = (a, m) => ((a % m) + m) % m;
 function roundRect(ctx, x, y, w, h, r) {
   ctx.beginPath();

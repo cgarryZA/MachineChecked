@@ -230,3 +230,47 @@ def test_a_new_leaf_moves_only_its_neighbourhood():
     # The leaf is a root of its cluster: only declarations of that cluster can move.
     assert all(n.startswith("Lib.PartA.") for n in moved)
     assert len(moved) <= len([n for n in p if n.startswith("Lib.PartA.")]) // 2
+
+
+# The same picture on every machine: the layout is computed with + - * / and square roots only,
+# which IEEE 754 rounds correctly everywhere, so its positions are the same bits on any platform
+# and Python version. The hash below was computed on one machine; CI's runners must agree.
+LAYOUT_BITS = "29057211a629b638bb461f537db1743ac64c3caf58cec343abda61e2c7725107"
+
+
+def test_the_layout_is_the_same_bits_on_every_machine():
+    import hashlib
+    g = atlas.Graph(project())
+    cl, lst = atlas.computed_clusters([r["module"] for r in g.fold.records])
+    x, y, _, cx, cy, rad = atlas.layout(g.n, g.fold.shown, g.uses, g.users, cl, len(lst),
+                                        g.measures["depth"])
+    bits = " ".join(v.hex() for v in x + y + cx + cy + rad)
+    assert hashlib.sha256(bits.encode()).hexdigest() == LAYOUT_BITS
+
+
+def test_the_layout_calls_no_function_of_the_platforms_mathematical_library():
+    import inspect
+    import re
+    src = "".join(inspect.getsource(f) for f in (atlas.layout, atlas._cos_sin, atlas._ln1p,
+                                                 atlas._norm, atlas.unit))
+    used = set(re.findall(r"math\.(\w+)", src))
+    assert used <= {"sqrt", "floor", "ceil"}, used
+    assert not re.search(r"\*\*\s*[0-9.]*\.", src), "a fractional power"
+    assert abs(atlas._cos_sin(1.0)[0] - 0.5403023058681398) < 1e-12
+    assert abs(atlas._ln1p(9.0) - 2.302585092994046) < 1e-9
+
+
+def test_the_document_does_not_depend_on_the_order_python_hashes_strings_in():
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+    here = Path(__file__).resolve().parent
+    code = ("import json, hashlib\nfrom test_atlas_document import project, doc_of\n"
+            "print(hashlib.sha256(json.dumps(doc_of(project())[0], sort_keys=True)"
+            ".encode()).hexdigest())")
+    outs = {subprocess.run([sys.executable, "-c", code], cwd=here, capture_output=True, text=True,
+                           env={**os.environ, "PYTHONHASHSEED": seed,
+                                "PYTHONPATH": os.pathsep.join([str(here), *sys.path])},
+                           check=True).stdout for seed in ("1", "2")}
+    assert len(outs) == 1

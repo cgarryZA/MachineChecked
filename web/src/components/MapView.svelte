@@ -3,14 +3,19 @@
   // (`index.atlas`). The view, its code and its data are fetched only when it opens
   // (lib/mapload.js, lib/data.js). The map is a display: it shows no status of its own.
   import { untrack, tick } from "svelte";
-  import { loadAtlas, loadAtlasText } from "../lib/data.js";
+  import { loadAtlas, loadAtlasText, shownClaim } from "../lib/data.js";
+  import { recordMapExposure } from "../lib/mapgate.svelte.js";
   import * as mapCode from "../lib/map/atlasmap.js";
   import { route, href } from "../lib/route.svelte.js";
   import MapCard from "./MapCard.svelte";
   import MapTable from "./MapTable.svelte";
+  import StatusChip from "./StatusChip.svelte";
   let { index } = $props();
 
-  const MODES = [["cluster", "Cluster"], ["steps", "Steps"], ["depth", "Depth"]];
+  // What an edge is and is not, beside the clusters and the table; the guide says the rest.
+  const EDGE_NOTE = "An edge means Lean's term for one declaration mentions the other. It does not show that a declaration states what the paper states: that takes a reviewer.";
+  const GUIDE = "https://github.com/cgarryZA/MachineChecked/blob/main/docs/GETTING_STARTED.md#see-the-formalisation-as-a-map";
+  const ALL_MODES = [["cluster", "Cluster"], ["steps", "Steps"], ["depth", "Depth"], ["claim", "Claim"]];
   const ACTS = ["uses", "users", "chain", "depends", "dependents"];
 
   const code = mapCode;
@@ -18,7 +23,7 @@
   let error = $state(null), noGL = $state(null);
   let host = $state(), left = $state(), right = $state(), bar = $state();
   let scene = $state.raw(null);
-  let mode = $state(["steps", "depth"].includes(route.color) ? route.color : "cluster");
+  let mode = $state(["steps", "depth", "claim"].includes(route.color) ? route.color : "cluster");
   let labels = $state(true), edges = $state(false), grey = $state(false), chain = $state(false);
   let focus = $state(-1), selected = $state(-1), act = $state(null), open = $state(false);
   let q = $state(""), cursor = $state(0), hover = $state(null), said = $state("");
@@ -62,8 +67,40 @@
     return () => { s.destroy(); scene = null; };
   });
 
-  const highlight = $derived(A && selected >= 0 && act ? A.highlight(act, selected) : A && chain ? A.longestChain() : null);
-  $effect(() => { scene?.set({ mode, labels, edges, grey, focus, selected, highlight }); });
+  // The claims that name declarations of the map, each with its record as the claim's page shows
+  // it. With none, the claim colouring is not offered.
+  const join = $derived(A ? new code.ClaimJoin(A, (id) => { const c = index.claims?.find((x) => x.id === id); return c ? shownClaim(c) : null; }) : null);
+  const MODES = $derived(ALL_MODES.filter(([m]) => m !== "claim" || join?.any));
+  $effect(() => { if (join && !join.any && mode === "claim") mode = "cluster"; });
+  // A claim whose declarations and everything they depend on are shown (`?for=`).
+  let claimFor = $state(route.forClaim);
+  $effect(() => { claimFor = route.forClaim; });
+  const focusClaim = $derived(join && claimFor ? join.highlight(claimFor) : null);
+  const highlight = $derived(A && selected >= 0 && act ? A.highlight(act, selected) : focusClaim ? focusClaim : A && chain ? A.longestChain() : null);
+  $effect(() => { scene?.set({ mode, labels, edges, grey, focus, selected, highlight, claimKind: join?.kind }); });
+  // Opened for a claim, the map fits what it shows.
+  let flownFor = null;
+  $effect(() => {
+    const f = focusClaim;
+    if (!f || !scene || flownFor === f.claim.id || selected >= 0) return;
+    flownFor = f.claim.id;
+    untrack(() => tick().then(() => { pad(); scene?.fitTo(f.nodes); }));
+  });
+  const claimWord = (c) => c.record.number || c.id;
+  const claimHref = (c) => href(index.release, "read", c.record.paper, c.id);
+  // The statuses the claim colouring shows, each once, with how many claims have it.
+  const statuses = $derived.by(() => {
+    if (!join) return [];
+    const out = new Map();
+    for (const c of join.claims) {
+      const k = c.record.status_code;
+      if (!out.has(k)) out.set(k, { record: c.record, claims: 0 });
+      out.get(k).claims++;
+    }
+    return [...out.values()];
+  });
+  const kindCounts = $derived(join ? join.counts() : new Map());
+  const perCluster = $derived(join?.any ? join.perCluster() : null);
 
   // A declaration chosen by its link (or by Back and Forward).
   $effect(() => {
@@ -76,6 +113,17 @@
       act = i >= 0 && ACTS.includes(route.hl) ? route.hl : null;
       if (i >= 0) { open = false; flyTo(i); }
     });
+  });
+
+  // A card opened in a review session records that the reviewer saw the Lean of the claims that
+  // name its declaration (lib/mapgate.svelte.js).
+  const exposed = new Set();
+  $effect(() => {
+    if (!join || selected < 0) return;
+    const ids = join.of(selected).map((x) => x.claim.id).filter((id) => !exposed.has(id));
+    if (!ids.length) return;
+    ids.forEach((id) => exposed.add(id));
+    untrack(() => recordMapExposure(ids));
   });
 
   // The statements and docstrings, once a card first opens.
@@ -112,6 +160,7 @@
     if (m !== "cluster") query.set("color", m);
     if (i >= 0 && a) query.set("hl", a);
     if (asTable) query.set("as", "table");
+    if (claimFor) query.set("for", claimFor);
     const s = query.toString();
     return href(index.release, "map") + (s ? "?" + s : "");
   }
@@ -142,7 +191,12 @@
   function flyTo(i) { tick().then(() => { pad(); scene?.flyTo(i); }); }
   function remember() { if (A) history.replaceState(history.state, "", link(selected)); }
   function setMode(m) { mode = m; remember(); }
-  function setAct(a) { act = act === a ? null : a; remember(); }
+  // A highlight chosen on the card is shown whole: the map fits what it draws.
+  function setAct(a) {
+    act = act === a ? null : a;
+    remember();
+    if (act && selected >= 0 && !table) tick().then(() => { if (highlight?.nodes?.length) scene?.fitTo([selected, ...highlight.nodes]); });
+  }
   const hrefOf = (j) => link(j, null);
 
   const hits = $derived(A && q.trim().length >= 2 ? A.search(q, 40) : []);
@@ -172,8 +226,10 @@
     if (mains.basis === "accepted-clauses") return "the proofs of accepted claims";
     return mains.basis;
   });
-  const unusedLabel = $derived(A ? `${plural(counts.unused, "declaration")} used by none of the ${plural(A.main.length, "main result")} (${basis})` : "");
-  const ramp = $derived(code && mode !== "cluster" ? code.rampStops(mode, dark) : null);
+  // The main results "used" and "unused" are relative to, named wherever either is counted.
+  const mainsPhrase = $derived(A ? `the ${plural(A.main.length, "main result")} (${basis})` : "");
+  const unusedLabel = $derived(A ? `${plural(counts.unused, "declaration")} used by none of ${mainsPhrase}` : "");
+  const ramp = $derived(code && (mode === "steps" || mode === "depth") ? code.rampStops(mode, dark) : null);
   const pinned = $derived(A?.doc.project?.commit ? A.doc.project.commit.slice(0, 12) : null);
 </script>
 
@@ -193,7 +249,7 @@
           {:else}<button class="switch" type="button" onclick={() => showTable(false)}>Show the map</button>{/if}
         </header>
         <MapTable {A} {selected} {hrefOf} {swatch} {hasMain} choose={(i) => select(i, false, true)} />
-        <p class="note">An edge means that Lean's term for one declaration mentions the other, in its statement or in its value. It does not show that a declaration states what the paper states: that takes a reviewer.</p>
+        <p class="note" data-map-note>{EDGE_NOTE} <a href={GUIDE} target="_blank" rel="noopener">What the map shows ↗</a></p>
       </div>
     {:else}
     <!-- The map takes a tab stop and its own keys (an application, to a screen reader); its
@@ -237,17 +293,30 @@
         </div>
         <div class="fold">
           <p class="eyebrow">Colour by</p>
-          <div class="seg" role="group" aria-label="Colour the map by">
+          <div class="seg" role="group" aria-label="Colour the map by" style:grid-template-columns={`repeat(${MODES.length}, 1fr)`}>
             {#each MODES as [m, label]}
               <button type="button" aria-pressed={mode === m} disabled={m === "steps" && !hasMain} onclick={() => setMode(m)}>{label}</button>
             {/each}
           </div>
+          {#if mode === "claim"}
+            <div class="claim-legend" data-ramp="claim">
+              <p class="small muted">A declaration a claim names takes the claim's status, as its page shows it. What they rest on is marked as used by them.</p>
+              <ul>
+                {#each statuses as s (s.record.status_code)}
+                  <li><StatusChip record={s.record} small /><em>{plural(s.claims, "claim")}</em></li>
+                {/each}
+                {#if kindCounts.get("several")}<li><i style:background="var(--text)" aria-hidden="true"></i><span>named by claims with different statuses</span><em>{fmt(kindCounts.get("several"))}</em></li>{/if}
+                <li><i style:background="color-mix(in srgb, var(--text) 45%, var(--bg))" aria-hidden="true"></i><span>used by the declarations of a claim</span><em>{fmt(kindCounts.get("support") || 0)}</em></li>
+                <li><i style:background={code.MARKS[dark ? "dark" : "light"].dim} aria-hidden="true"></i><span>neither</span></li>
+              </ul>
+            </div>
+          {/if}
           {#if ramp}
             <div class="ramp" data-ramp={mode}>
               <i style:background={`linear-gradient(90deg, ${ramp.join(",")})`}></i>
               {#if mode === "steps"}
                 <div><span>a main result</span><span>{plural(counts.max_steps, "step")} from one</span></div>
-                <div class="unreached"><i style:background={code.MARKS[dark ? "dark" : "light"].dim}></i><span>used by none of the main results</span></div>
+                <div class="unreached"><i style:background={code.MARKS[dark ? "dark" : "light"].dim}></i><span>used by none of {mainsPhrase}</span></div>
               {:else}
                 <div><span>rests on nothing in the project</span><span>a chain of {fmt(counts.max_depth)} beneath it</span></div>
               {/if}
@@ -257,7 +326,7 @@
           <div class="checks">
             <label><input type="checkbox" bind:checked={labels} /> Labels</label>
             <label><input type="checkbox" bind:checked={edges} /> Every use</label>
-            <label><input type="checkbox" bind:checked={chain} disabled={!A.chain.length} /> Longest chain</label>
+            <label><input type="checkbox" bind:checked={chain} disabled={!A.chain.length} onchange={() => { if (chain) tick().then(() => scene?.fitTo(A.chain)); }} /> Longest chain</label>
             <label><input type="checkbox" bind:checked={grey} disabled={!hasMain} /> Grey what the main results do not use</label>
           </div>
           <p class="eyebrow">Main results</p>
@@ -276,16 +345,16 @@
       </section>
       <section class="card legend fold">
         <p class="eyebrow first">Clusters</p>
-        <p class="small muted">Declarations in each cluster, and how many of them the main results use. Choose one to bring it forward.</p>
+        <p class="small muted" data-cluster-note>Declarations in each cluster{hasMain ? `, and how many of them ${mainsPhrase} ${A.main.length === 1 ? "uses" : "use"}` : ""}. Choose one to bring it forward.</p>
         <ul class="clusters">
           {#each A.clusters as c, k}
             <li><button type="button" aria-pressed={focus === k} title={c.label} onclick={() => (focus = focus === k ? -1 : k)}>
-              <i style:background={swatch(k)} aria-hidden="true"></i><span>{c.label}</span><em>{fmt(c.size)}{hasMain ? ` · ${fmt(c.used)} used` : ""}</em>
+              <i style:background={swatch(k)} aria-hidden="true"></i><span>{c.label}</span><em>{fmt(c.size)}{#if hasMain}{" · " + fmt(c.used) + " used"}<span class="sr-only">{" by " + mainsPhrase}</span>{/if}{perCluster?.[k] ? ` · ${plural(perCluster[k], "claim")}` : ""}</em>
             </button></li>
           {/each}
         </ul>
         {#if hasMain}<p class="unused" data-unused>{unusedLabel}</p>{/if}
-        <p class="note">An edge means that Lean's term for one declaration mentions the other, in its statement or in its value. It does not show that a declaration states what the paper states: that takes a reviewer.</p>
+        <p class="note" data-map-note>{EDGE_NOTE} <a href={GUIDE} target="_blank" rel="noopener">What the map shows ↗</a></p>
         <details class="about">
           <summary>About this map</summary>
           <ul>
@@ -305,8 +374,27 @@
 
     <div class="col right" bind:this={right}>
       {#if selected >= 0}
-        <MapCard {A} {index} {text} {textError} i={selected} {act} {setAct} {hrefOf} {swatch} {basis}
+        <MapCard {A} {index} {text} {textError} i={selected} {act} {setAct} {hrefOf} {swatch} {basis} {join} {claimHref}
           {table} go={(j) => select(j, true, true)} close={() => select(-1, false)} />
+      {:else if claimFor}
+        <section class="card claim-focus" aria-label="Claim shown on the map" data-claim={claimFor}>
+          {#if focusClaim}
+            {@const c = focusClaim.claim}
+            <div class="cf-top"><h2><a href={claimHref(c)}>{claimWord(c)}</a></h2>
+              <button class="close" type="button" aria-label="Stop showing the claim" onclick={() => { claimFor = null; remember(); }}>×</button></div>
+            <StatusChip record={c.record} />
+            <p class="small muted">Its declarations, and the {plural(focusClaim.nodes.length - c.decls.length, "declaration")} they depend on, are drawn on the map.</p>
+            <ul class="cf-decls">
+              {#each c.roles as [j, role]}
+                <li><a href={hrefOf(j)} onclick={(e) => { e.preventDefault(); select(j, true, true); }} title={A.name[j]}>{A.name[j]}</a> <small>{code.ROLES[role] || role}</small></li>
+              {/each}
+            </ul>
+            <p class="small"><a href={claimHref(c)}>Open its comparison</a></p>
+          {:else}
+            <p class="small">The claim <code>{claimFor}</code> names no declaration of this map.</p>
+            <button class="switch" type="button" onclick={() => { claimFor = null; remember(); }}>Close</button>
+          {/if}
+        </section>
       {/if}
     </div>
   {/if}
@@ -342,6 +430,18 @@
   .table-pane.carded { padding-right: 412px; }
   .table-head { display: grid; gap: 4px; }
   .table-head .counts { margin: 0; }
+  .claim-legend ul { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 4px; }
+  .claim-legend li { display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--muted); }
+  .claim-legend li > i { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+  .claim-legend em { margin-left: auto; font-style: normal; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .claim-legend .small { margin: 8px 0 0; }
+  .claim-focus { display: grid; gap: 8px; justify-items: start; }
+  .cf-top { display: flex; justify-content: space-between; width: 100%; align-items: flex-start; }
+  .cf-top h2 { font: 600 17px/1.3 var(--serif); }
+  .claim-focus .close { border: 0; background: none; color: var(--muted); font-size: 20px; width: 32px; min-height: 32px; cursor: pointer; }
+  .cf-decls { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; }
+  .cf-decls a { font: 12.5px var(--mono); overflow-wrap: anywhere; }
+  .cf-decls small { color: var(--faint); }
   .keys kbd { font: 11px var(--mono); padding: 0 4px; border: 1px solid var(--border); border-radius: 3px; background: var(--surface-2); }
   .keys { margin-top: 10px; }
 

@@ -55,7 +55,7 @@ const CLAIMS = [
   ["T:thm:triangle", [["Toy.PaperSpec.thm_triangle", "spec"], ["Toy.Acceptance.thm_triangle", "accept"]]],
   ["T:prop:pred", [["Toy.PaperSpec.prop_pred", "spec"], ["Toy.Acceptance.prop_pred", "refute"], ["Toy.PaperSpec.prop_pred_pos", "spec"], ["Toy.Acceptance.prop_pred_pos", "accept"]]],
   ["T:thm:bound", [["Toy.PaperSpec.thm_bound", "spec"], ["Toy.Acceptance.thm_bound", "accept"]]],
-  ["T:cor:even-triangle", [["Toy.PaperSpec.cor_even_triangle", "spec"]]],
+  ["T:cor:even-triangle", [["Toy.PaperSpec.cor_even_triangle", "spec"], ["Toy.triangle", "def"]]],
 ];
 
 export function makeAtlas({ declarations = 48, seed = 7, release = "r-46b17c226b67" } = {}) {
@@ -83,7 +83,7 @@ export function makeAtlas({ declarations = 48, seed = 7, release = "r-46b17c226b
     decls.push({ name, module, kind, st: [], val: [], doc: rnd() < 0.3 ? `A ${pick(WORDS).toLowerCase()} lemma about ${pick(WORDS).toLowerCase()}s.` : null });
   }
   // One docstring with markup in it, which the reader must show as text.
-  if (decls.length > TOY.length) decls[TOY.length].doc = "Markup is text here: <img src=x onerror=\"window.__atlasInjected = 1\"> and <b>bold</b>.";
+  if (decls.length > TOY.length) decls[TOY.length].doc = "Markup is text here: <img src=x onerror=\"window.__atlasInjected = 1\"> and <b>bold</b>, with **strong** words and *emphasis* in `code`.";
   // Order by module, then line, then name, as the engine orders them; lines in module order.
   const modList = [...modules].sort();
   const byModule = new Map(modList.map((m) => [m, []]));
