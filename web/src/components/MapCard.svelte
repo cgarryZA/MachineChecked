@@ -4,7 +4,9 @@
   // and is shown as text.
   import { AUDIT } from "../lib/data.js";
   import { moduleSourceUrl, sourceLabel, sourceTitle } from "../lib/issue.js";
-  let { A, index, text, textError, i, act, setAct, hrefOf, swatch, basis, go, close, table = false } = $props();
+  import StatusChip from "./StatusChip.svelte";
+  import { ROLES } from "../lib/map/claims.js";
+  let { A, index, text, textError, i, act, setAct, hrefOf, swatch, basis, go, close, table = false, join = null, claimHref } = $props();
 
   const fmt = (n) => Number(n).toLocaleString("en-US");
   const plural = (n, one, many = one + "s") => `${fmt(n)} ${n === 1 ? one : many}`;
@@ -19,6 +21,11 @@
   const dependedOnBy = $derived(A.column("depended_on_by", i));
   const isMain = $derived(A.mainSet.has(i));
   const hl = $derived(act ? A.highlight(act, i) : null);
+  // The claims that name it, each with its status as the claim's page shows it; for another
+  // declaration, the claims whose declarations rest on it.
+  const named = $derived(join ? join.of(i) : []);
+  const usedByClaims = $derived(join && !named.length ? join.usedBy(i) : []);
+  const words = (roles) => roles.map((r) => ROLES[r] || r).join(", ");
   // The source at the commit the map was computed from; none outside Git, without a repository,
   // or for a private repository in a published audit.
   const project = $derived({ ...index, project: { ...(index.project || {}), commit: A.doc.project?.commit || null } });
@@ -74,6 +81,21 @@
     {#if cluster}<span class="chip"><i style:background={swatch(A.cluster[i])} aria-hidden="true"></i>cluster {cluster.label}</span>{/if}
     {#if source}<a class="src" href={source} target="_blank" rel="noopener" title={sourceTitle(project)}>{sourceLabel(project)}</a>{/if}
   </div>
+  {#if named.length}
+    <section class="claims" aria-label="Claims that name it">
+      <h3>Claims that name it</h3>
+      <ul>
+        {#each named as x (x.claim.id)}
+          <li data-claim={x.claim.id}>
+            <a href={claimHref(x.claim)}>{x.claim.record.number || x.claim.id}</a><span class="roles">{words(x.roles)}</span>
+            <StatusChip record={x.claim.record} small />
+          </li>
+        {/each}
+      </ul>
+    </section>
+  {:else if usedByClaims.length}
+    <p class="usedby" data-used-by>Used by {#each usedByClaims as c, k (c.id)}{k ? ", " : ""}<a href={claimHref(c)}>{c.record.number || c.id}</a>{/each}<span class="faint">: their Lean rests on it.</span></p>
+  {/if}
   <dl class="stats">
     <div><dt>uses</dt><dd>{fmt(uses.length)}</dd></div>
     <div><dt>used by</dt><dd>{fmt(users.length)}</dd></div>
@@ -124,6 +146,12 @@
   .chip { display: inline-flex; gap: 7px; align-items: center; font: 12px var(--mono); color: var(--text); }
   .chip i { width: 9px; height: 9px; border-radius: 2px; flex: none; }
   .src { font-weight: 500; }
+  .claims { margin: 12px 0 0; }
+  .claims h3 { font: 500 10.5px/1 var(--mono); letter-spacing: .09em; text-transform: uppercase; color: var(--faint); margin: 0 0 6px; }
+  .claims ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+  .claims li { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; font-size: 13px; }
+  .claims .roles { color: var(--muted); font-size: 12px; }
+  .usedby { margin: 10px 0 0; font-size: 12.5px; }
   .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 12px 0 0; padding: 12px 0; border-block: 1px solid var(--border); }
   .stats div { display: flex; flex-direction: column-reverse; justify-content: flex-end; }
   .stats dd { margin: 0; font: 500 18px/1.1 var(--mono); font-variant-numeric: tabular-nums; }
