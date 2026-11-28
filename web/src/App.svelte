@@ -1,4 +1,5 @@
 <script>
+  import { untrack } from "svelte";
   import { loadIndex, canEdit, auditInfo, AUDIT, auditOf } from "./lib/data.js";
   import { project, chooseProject } from "./lib/project.svelte.js";
   import { route, href } from "./lib/route.svelte.js";
@@ -11,11 +12,21 @@
   import TexInline from "./components/TexInline.svelte";
   import Review from "./components/Review.svelte";
   import { loadMapView } from "./lib/mapload.js";
+  import { mapGate, checkMapGate } from "./lib/mapgate.svelte.js";
 
   let index = $state(null);
   let error = $state(null);
   let editable = $state(false);
-  loadIndex().then((i) => { index = i; editable = canEdit(i); }).catch((e) => (error = String(e)));
+  loadIndex().then((i) => { index = i; editable = canEdit(i); checkMapGate(i); }).catch((e) => (error = String(e)));
+  // The review session can change in another tab (a verdict recorded): ask again on each visit
+  // to the map.
+  $effect(() => { if (index && route.view === "map") untrack(() => checkMapGate(index)); });
+  $effect(() => {
+    if (!index?.atlas) return;
+    const again = () => { if (route.view === "map") checkMapGate(index); };
+    addEventListener("focus", again);
+    return () => removeEventListener("focus", again);
+  });
 
   const firstPaper = $derived(index?.papers[0]?.id);
   const paperId = $derived(route.paper || firstPaper);
@@ -98,7 +109,7 @@
     {#if index.review_queue}
       <a class="aux" class:on={route.view === "review"} href={href(index.release, "review")}>Review</a>
     {/if}
-    {#if index.atlas}
+    {#if index.atlas && mapGate.known && !mapGate.closed}
       <a class="aux" class:on={onMap} href={href(index.release, "map")}>Map</a>
     {/if}
     {#if !mapOnly}
@@ -140,7 +151,19 @@
 
   </div>
   <div class="workspace">
-  {#if onMap}
+  {#if onMap && !mapGate.known}
+    <main class="page"><p class="muted">Loading the map…</p></main>
+  {:else if onMap && mapGate.closed}
+    <main class="page map-closed" data-map-closed>
+      <h1>The map opens when your review is done</h1>
+      {#if mapGate.error}
+        <p>The review work in this browser could not be read ({mapGate.error}), so the map stays closed: it shows every declaration's statement and the claims that name it, with their statuses.</p>
+      {:else}
+        <p>This browser holds an independent review, and {mapGate.left} {mapGate.left === 1 ? "unit of its queue has" : "units of its queue have"} no verdict yet. The map shows every declaration's statement and the claims that name it, with their statuses, which a review sees only after its verdict.</p>
+      {/if}
+      <p><a href={href(index.release, "review")}>Continue the review</a></p>
+    </main>
+  {:else if onMap}
     {#await loadMapView()}
       <main class="page"><p class="muted">Loading the map…</p></main>
     {:then View}
@@ -172,6 +195,8 @@
   .workspace { min-width: 0; min-height: 0; }
   /* On a reader route nothing in the workspace lengthens the page or is scrolled into view by it. */
   .reading .workspace { position: relative; overflow: clip; }
+  .map-closed { max-width: 640px; }
+  .map-closed h1 { font: 600 22px/1.25 var(--serif); margin-bottom: 10px; }
   .state { max-width: 640px; margin: 15vh auto; padding: 0 16px; }
   .top {
     position: sticky; top: 0; z-index: 20;

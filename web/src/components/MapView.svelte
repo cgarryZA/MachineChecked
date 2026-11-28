@@ -4,6 +4,7 @@
   // (lib/mapload.js, lib/data.js). The map is a display: it shows no status of its own.
   import { untrack, tick } from "svelte";
   import { loadAtlas, loadAtlasText, shownClaim } from "../lib/data.js";
+  import { recordMapExposure } from "../lib/mapgate.svelte.js";
   import * as mapCode from "../lib/map/atlasmap.js";
   import { route, href } from "../lib/route.svelte.js";
   import MapCard from "./MapCard.svelte";
@@ -109,6 +110,17 @@
       act = i >= 0 && ACTS.includes(route.hl) ? route.hl : null;
       if (i >= 0) { open = false; flyTo(i); }
     });
+  });
+
+  // A card opened in a review session records that the reviewer saw the Lean of the claims that
+  // name its declaration (lib/mapgate.svelte.js).
+  const exposed = new Set();
+  $effect(() => {
+    if (!join || selected < 0) return;
+    const ids = join.of(selected).map((x) => x.claim.id).filter((id) => !exposed.has(id));
+    if (!ids.length) return;
+    ids.forEach((id) => exposed.add(id));
+    untrack(() => recordMapExposure(ids));
   });
 
   // The statements and docstrings, once a card first opens.
