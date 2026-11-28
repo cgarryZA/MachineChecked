@@ -9,7 +9,7 @@ import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { exposureOf } from "../src/lib/review.js";
 
-export async function mapTests({ check, origin, root, dir, atlas, text, release, python, frames, claims: TOYCLAIMS }) {
+export async function mapTests({ check, origin, root, dir, atlas, text, release, python, frames, claims: TOYCLAIMS, browserPath }) {
   const base = `${origin}/${dir}/`;
   const N = atlas.declarations.name;
   const idx = (name) => N.indexOf(name);
@@ -422,6 +422,41 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
       [{ action: "expose", claims: ["T:thm:even-add"], what: ["Lean"], how: "map", reviewer: "human:Reviewer" }]);
   });
 
+  // The presentation view (#827): the map and a caption, from a key, a button or the address.
+  const visibleControls = (pg) => pg.evaluate(() => [...document.querySelectorAll("button, a[href], input, select, textarea, [tabindex]:not(.map-canvas)")]
+    .filter((e) => { const r = e.getBoundingClientRect(), s = getComputedStyle(e); return r.width > 2 && r.height > 2 && s.visibility !== "hidden" && +s.opacity > 0.05; })
+    .map((e) => e.outerHTML.slice(0, 60)));
+  const CAPTION = `${atlas.project.name} · ${atlas.counts.declarations} declarations · ${atlas.counts.dependencies} dependencies · ${atlas.project.repository}`;
+
+  await check("the map's presentation view shows only the map and its caption, from a key, a button or the address", 1300, async (pg) => {
+    await open(pg);
+    // From the keyboard: P presents, and Esc leaves, back on the Present button.
+    await pg.locator(".map-canvas").focus();
+    await pg.keyboard.press("p");
+    await pg.locator("[data-caption]").waitFor();
+    assert.match(await pg.evaluate(() => location.hash), new RegExp(`^#/r/${release}/map\\?present=$`));
+    const caption = await pg.locator("[data-caption]").evaluate((c) => [...c.children].map((e) => e.textContent.trim()).join(" · "));
+    assert.equal(caption, CAPTION);
+    assert.deepEqual(await visibleControls(pg), [], "no control in view");
+    assert.equal(await pg.locator(".top").isVisible(), false, "no header");
+    await pg.keyboard.press("Escape");
+    await pg.locator("[data-caption]").waitFor({ state: "detached" });
+    assert.equal(await pg.evaluate(() => document.activeElement.classList.contains("present-btn")), true);
+    // The button, and the leave control reached with Tab, seen only while it has the focus.
+    await pg.getByRole("button", { name: /^Present/ }).click();
+    await pg.locator("[data-caption]").waitFor();
+    await pg.keyboard.press("Tab");
+    const leave = pg.getByRole("button", { name: "Leave the presentation (Esc)" });
+    for (let k = 0; k < 5 && !(await leave.evaluate((e) => e === document.activeElement)); k++) await pg.keyboard.press("Tab");
+    assert.equal(await leave.evaluate((e) => +getComputedStyle(e).opacity), 1, "seen while focused");
+    await pg.keyboard.press("Enter");
+    await pg.locator("[data-caption]").waitFor({ state: "detached" });
+    // The address, with and without the caption.
+    await open(pg, "?present=bare");
+    assert.equal(await pg.locator("[data-caption]").count(), 0);
+    assert.deepEqual(await visibleControls(pg), []);
+  });
+
   // A browser without WebGL: every canvas refuses a WebGL context.
   const withoutWebGL = (pg) => pg.addInitScript(() => {
     const get = HTMLCanvasElement.prototype.getContext;
@@ -618,6 +653,31 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
     await pg.waitForFunction(() => document.querySelector(".map-card .statement"));
     assert.equal(await card(pg).locator("h2").textContent(), "thm_bound");
     assert.deepEqual(asked, []);
+  });
+
+  await check("machinechecked image saves the toy example's map, with its release and no control in it", 1300, async () => {
+    const out = path.join(root, `${dir}-map.png`);
+    const made = spawnSync(python, ["-m", "prooflens", "image", "--site", path.join(root, dir), "--out", out,
+      "--width", "800", "--height", "450", "--scale", "1", "--theme", "light"], { encoding: "utf8", env: { ...process.env, CHROMIUM: browserPath } });
+    assert.equal(made.status, 0, made.stderr);
+    assert.match(made.stdout, new RegExp(`800 × 450, the map of release ${release}`));
+    const png = fs.readFileSync(out);
+    assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [800, 450]);
+    const text = {};
+    for (let at = 8; at < png.length;) {
+      const n = png.readUInt32BE(at), kind = png.toString("latin1", at + 4, at + 8);
+      if (kind === "tEXt") { const [k, v] = png.toString("latin1", at + 8, at + 8 + n).split("\0"); text[k] = v; }
+      at += 12 + n;
+    }
+    assert.equal(text["machinechecked:release"], release);
+    assert.equal(text["machinechecked:commit"], atlas.project.commit);
+    assert.equal(text.Description, CAPTION, "the caption's counts are the atlas's");
+    // Without a browser, it says what it needs and makes no picture.
+    const none = spawnSync(python, ["-m", "prooflens", "image", "--site", path.join(root, dir), "--out", out + ".none.png"],
+      { encoding: "utf8", env: { ...process.env, CHROMIUM: path.join(root, "no-such-browser") } });
+    assert.equal(none.status, 2);
+    assert.match(none.stderr, /needs Chrome or Chromium/);
+    assert.ok(!fs.existsSync(out + ".none.png"));
   });
 
   await check("a site without a map offers no Map view, and says why when the engine said so", 1300, async (pg) => {

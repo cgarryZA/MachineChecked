@@ -466,6 +466,8 @@ class Scene {
       this.drawNames();
     }
     this.drawGrid();
+    // Drawn at least once: a still image may be taken (`machinechecked image`).
+    if (!this.host.dataset.drawn) this.host.dataset.drawn = "1";
   }
 
   drawChain(nodes) {

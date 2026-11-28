@@ -30,6 +30,9 @@
   // The table instead of the drawing: chosen, or where WebGL is not available.
   let asTable = $state(route.as === "table");
   const table = $derived(asTable || !!noGL);
+  // The presentation view: nothing but the map, with a caption unless it is bare (`&present`).
+  const present = $derived(table ? null : route.present);
+  let caption = $state();
   let dark = $state(matchMedia("(prefers-color-scheme: dark)").matches);
   let phone = $state(matchMedia("(max-width: 820px)").matches);
   const fmt = (n) => Number(n).toLocaleString("en-US");
@@ -137,6 +140,12 @@
   function pad() {
     if (!scene || !host) return;
     const h = host.getBoundingClientRect();
+    if (present) {
+      const c = caption?.getBoundingClientRect();
+      scene.setPadding({ l: 32, r: 32, t: 32, b: c ? h.bottom - c.top + 16 : 32 });
+      scene.setObstacles(c ? [{ l: c.left - h.left, r: c.right - h.left, t: c.top - h.top, b: c.bottom - h.top }] : []);
+      return;
+    }
     const l = left?.getBoundingClientRect(), r = right?.getBoundingClientRect();
     if (phone) scene.setPadding({ l: 12, r: 12, t: bar ? bar.getBoundingClientRect().bottom - h.top + 8 : 12, b: r && selected >= 0 ? h.bottom - r.top + 8 : 12 });
     else scene.setPadding({ l: l ? l.right - h.left + 12 : 16, r: r && selected >= 0 ? h.right - r.left + 12 : 24, t: 20, b: 20 });
@@ -153,14 +162,42 @@
     return () => ro.disconnect();
   });
   $effect(() => { selected; phone; open; requestAnimationFrame(pad); });
+  // Entering or leaving the presentation shows the whole map again, unless the reader has moved it.
+  $effect(() => {
+    present;
+    untrack(() => tick().then(() => { pad(); if (scene && !scene.moved) scene.fit(false); }));
+  });
+  function setPresent(on, bare = false) {
+    const to = link(selected, act, mode, on ? (bare ? "bare" : "caption") : null);
+    if (location.hash !== to) location.hash = to;
+  }
+  // Leaving the presentation puts the focus back on the button that opens it.
+  let wasPresent = false;
+  $effect(() => {
+    const now = !!present;
+    if (wasPresent && !now) tick().then(() => document.querySelector(".map-view .present-btn")?.focus());
+    wasPresent = now;
+  });
+  // P presents the map (or leaves), Esc leaves; not while typing.
+  $effect(() => {
+    const onKey = (e) => {
+      if (e.altKey || e.ctrlKey || e.metaKey || table) return;
+      if (/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || "")) return;
+      if (e.key === "p" || e.key === "P") { e.preventDefault(); setPresent(!present); }
+      else if (e.key === "Escape" && present) { e.preventDefault(); e.stopPropagation(); setPresent(false); }
+    };
+    addEventListener("keydown", onKey, true);
+    return () => removeEventListener("keydown", onKey, true);
+  });
 
-  function link(i, a = act, m = mode) {
+  function link(i, a = act, m = mode, p = present) {
     const query = new URLSearchParams();
     if (i >= 0) { query.set("decl", A.name[i]); if (A.ambiguous(i)) query.set("mod", A.moduleOf(i)); }
     if (m !== "cluster") query.set("color", m);
     if (i >= 0 && a) query.set("hl", a);
     if (asTable) query.set("as", "table");
     if (claimFor) query.set("for", claimFor);
+    if (p) query.set("present", p === "bare" ? "bare" : "");
     const s = query.toString();
     return href(index.release, "map") + (s ? "?" + s : "");
   }
@@ -258,13 +295,22 @@
     <div class="map-canvas" bind:this={host} tabindex="0" role="application" aria-roledescription="map"
       aria-label={`Map of ${fmt(counts.declarations)} declarations. Arrow keys move it, plus and minus zoom, 0 shows it all, N chooses the next declaration in view.`}></div>
     {/if}
-    {#if !table && hover && hover.i !== selected}
+    {#if present}
+      {#if present !== "bare"}
+        <div class="caption" bind:this={caption} data-caption>
+          <b>{A.doc.project?.name || "Map"}</b>
+          <span>{plural(counts.declarations, "declaration")} · {plural(counts.dependencies, "dependency", "dependencies")}{A.doc.project?.repository ? ` · ${A.doc.project.repository}` : ""}</span>
+        </div>
+      {/if}
+      <button class="leave" type="button" onclick={() => setPresent(false)}>Leave the presentation (Esc)</button>
+    {/if}
+    {#if !table && !present && hover && hover.i !== selected}
       <div class="tip" style:left={`${Math.min(hover.x + 14, (host?.clientWidth || 400) - 260)}px`} style:top={`${hover.y + 14}px`}>
         {A.short[hover.i]}<small>{A.kindOf(hover.i)} · {A.clusterOf(hover.i)?.label}</small>
       </div>
     {/if}
 
-    {#if !table}
+    {#if !table && !present}
     <div class="col left" class:open bind:this={left}>
       <section class="card head-card" bind:this={bar}>
         <div class="head">
@@ -274,7 +320,10 @@
           </button>
         </div>
         <p class="counts"><b>{fmt(counts.declarations)}</b> declarations · <b>{fmt(counts.dependencies)}</b> uses between them</p>
-        <button class="switch" type="button" onclick={() => showTable(true)}>Show as a table</button>
+        <div class="switches">
+          <button class="switch" type="button" onclick={() => showTable(true)}>Show as a table</button>
+          <button class="switch present-btn" type="button" onclick={() => setPresent(true)} title="Only the map and a caption, for a talk or a picture; Esc leaves">Present <kbd>P</kbd></button>
+        </div>
         <div class="search">
           <input type="search" bind:value={q} onkeydown={key} autocomplete="off" spellcheck="false" placeholder="Find a declaration"
             aria-label="Find a declaration on the map" role="combobox" aria-expanded={hits.length > 0} aria-controls="map-hits"
@@ -372,7 +421,7 @@
     </div>
     {/if}
 
-    <div class="col right" bind:this={right}>
+    <div class="col right" class:gone={!!present} bind:this={right}>
       {#if selected >= 0}
         <MapCard {A} {index} {text} {textError} i={selected} {act} {setAct} {hrefOf} {swatch} {basis} {join} {claimHref}
           {table} go={(j) => select(j, true, true)} close={() => select(-1, false)} />
@@ -426,6 +475,15 @@
   .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .switch { justify-self: start; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--text); padding: 3px 10px; min-height: 30px; font-size: 12.5px; cursor: pointer; margin: 0 0 10px; }
   .switch:hover { border-color: var(--faint); }
+  .col.gone { display: none; }
+  .switches { display: flex; flex-wrap: wrap; gap: 6px; }
+  .switch kbd { font: 10.5px var(--mono); padding: 0 4px; border: 1px solid var(--border); border-radius: 3px; margin-left: 4px; color: var(--muted); }
+  .caption { position: absolute; left: 32px; bottom: 26px; pointer-events: none; z-index: 2; }
+  .caption b { display: block; font: 400 22px/1.2 var(--serif); }
+  .caption span { display: block; margin-top: 6px; font: 500 10.5px/1.4 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
+  /* Reached from the keyboard; seen only while it has the focus, so that no control is in a picture. */
+  .leave { position: absolute; top: 12px; right: 12px; z-index: 3; opacity: 0; pointer-events: none; padding: 4px 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--text); }
+  .leave:focus-visible { opacity: 1; pointer-events: auto; }
   .table-pane { position: absolute; inset: 0; overflow-x: hidden; overflow-y: auto; padding: 18px 16px 40px; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 12px; }
   .table-pane.carded { padding-right: 412px; }
   .table-head { display: grid; gap: 4px; }
