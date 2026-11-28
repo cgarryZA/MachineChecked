@@ -24,6 +24,7 @@ import "./mainresults.test.mjs";
 import "./names.test.mjs";
 import "./workfile.test.mjs";
 import "./mappalette.test.mjs";
+import "./mapdoc.test.mjs";
 import { chromium } from "playwright";
 import http from "node:http";
 import fs from "node:fs";

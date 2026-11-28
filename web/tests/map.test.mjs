@@ -107,8 +107,11 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
     const marked = N.findIndex((_, k) => (text.doc[k] || "").includes("<img"));
     await clickPoint(pg, N[marked]);
     await pg.waitForFunction((n) => document.querySelector(".map-card")?.dataset.decl === n, N[marked]);
-    assert.equal(await card(pg).locator(".doc").textContent(), text.doc[marked]);
+    // Its marks are drawn, and the rest is its text: the tags are shown, not read.
+    assert.equal(await card(pg).locator(".doc").textContent(), text.doc[marked].replace(/\*\*|\*|`/g, ""));
     assert.equal(await card(pg).locator(".doc img, .doc b").count(), 0);
+    assert.deepEqual(await card(pg).locator(".doc strong, .doc em, .doc code").evaluateAll((es) => es.map((e) => [e.tagName, e.textContent])),
+      [["STRONG", "strong"], ["EM", "emphasis"], ["CODE", "code"]]);
     assert.equal(await pg.evaluate(() => window.__atlasInjected), undefined);
     // Clicking empty paper closes the card.
     await pg.mouse.click(...(await emptySpot(pg)));
