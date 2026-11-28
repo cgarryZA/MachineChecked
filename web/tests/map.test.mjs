@@ -7,6 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
+import { exposureOf } from "../src/lib/review.js";
 
 export async function mapTests({ check, origin, root, dir, atlas, text, release, python, frames, claims: TOYCLAIMS }) {
   const base = `${origin}/${dir}/`;
@@ -329,6 +330,83 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
     await pg.waitForFunction(() => document.querySelector(".map-canvas")?.__scene);
     assert.equal(await pg.getByRole("button", { name: "Claim", exact: true }).count(), 0);
     assert.equal(await pg.getByRole("button", { name: "Cluster", exact: true }).getAttribute("aria-pressed"), "true");
+  });
+
+  // An independent review in this browser (#819): the toy's site with a review queue of two units.
+  const reviewDir = `${dir}-review`;
+  fs.cpSync(path.join(root, dir), path.join(root, reviewDir), { recursive: true });
+  {
+    const ix = JSON.parse(fs.readFileSync(path.join(root, reviewDir, "data/index.json"), "utf8"));
+    ix.review_queue = "data/review-queue.json";
+    fs.writeFileSync(path.join(root, reviewDir, "data/index.json"), JSON.stringify(ix));
+  }
+  const reviewUnits = ["T:thm:bound", "T:thm:even-add"].map((id) => ({ id: `spec:${id}`, kind: "spec", name: id, state: "pending",
+    reason: "Synthetic review", fingerprint: `fp-${id}`, claims: [{ id }], papers: ["T"], paper: "T", section: "2", reveals: { lean: [], author: [] }, author_review: [] }));
+  fs.writeFileSync(path.join(root, reviewDir, "data/review-queue.json"), JSON.stringify({ authors: [], needs_statement: [], units: reviewUnits }));
+  const reviewBase = `${origin}/${reviewDir}/`;
+  const REVIEWER = { kind: "human", name: "Reviewer", id: "human:Reviewer", sameFamily: "no" };
+  // The work a static copy keeps in this browser, with a verdict recorded for the units given.
+  const reviewWork = (done) => ({ reviewer: REVIEWER, drafts: Object.fromEntries(done.map((id) => [`spec:${id}`, { stage: "author", verdict: "agrees" }])),
+    reports: [], skipped: [], exported: 0, exposure: [] });
+  const keepWork = (pg, work) => pg.addInitScript(([w]) => { if (!sessionStorage.getItem("kept")) { localStorage.setItem("prooflens-review:toy-paper", w); sessionStorage.setItem("kept", "1"); } }, [JSON.stringify(work)]);
+  const statementOf = (name) => text.statement[idx(name)];
+
+  await check("in an independent review whose queue is not done the map is closed, and none of it is fetched", 1300, async (pg) => {
+    await keepWork(pg, reviewWork(["T:thm:bound"]));
+    const asked = [];
+    pg.on("request", (r) => asked.push(r.url()));
+    await pg.goto(`${reviewBase}#/r/${release}/read/T/${encodeURIComponent("T:thm:even-add")}`);
+    await pg.waitForSelector(".claim-view h1");
+    await pg.waitForLoadState("networkidle");
+    assert.equal(await pg.getByRole("link", { name: "Map", exact: true }).count(), 0, "no Map link");
+    await pg.getByRole("button", { name: "More" }).click();
+    assert.equal(await pg.getByRole("link", { name: "Show on the map" }).count(), 0, "no Show on the map");
+    await pg.goto(`${reviewBase}#/r/${release}/map?decl=Toy.Acceptance.thm_even_add&color=claim`);
+    await pg.locator("[data-map-closed]").waitFor();
+    assert.match(await pg.locator("[data-map-closed]").textContent(), /1 unit of its queue has no verdict yet/);
+    await pg.waitForLoadState("networkidle");
+    assert.ok(!asked.some((u) => /MapView-[\w-]+\.(js|css)$|\/data\/atlas(-text)?\.json$/.test(u)), "nothing of the map fetched: " + asked.filter((u) => /atlas|MapView/.test(u)));
+    const page = await pg.locator("body").textContent();
+    assert.ok(!page.includes(statementOf("Toy.Acceptance.thm_even_add")), "no statement of the unit without a verdict");
+    assert.ok(!page.includes(statementOf("Toy.Acceptance.thm_bound")));
+  });
+
+  await check("once every unit has a verdict the map opens, and a card records what the reviewer saw through it", 1300, async (pg) => {
+    await keepWork(pg, reviewWork(["T:thm:bound", "T:thm:even-add"]));
+    await pg.goto(`${reviewBase}#/r/${release}/map?decl=Toy.Acceptance.thm_bound`);
+    await pg.waitForFunction(() => document.querySelector(".map-card .statement"));
+    assert.equal(await pg.getByRole("link", { name: "Map", exact: true }).count(), 1);
+    const work = await pg.evaluate(() => JSON.parse(localStorage.getItem("prooflens-review:toy-paper")));
+    assert.deepEqual(work.exposure.map(({ what, claims, how }) => ({ what, claims, how })), [{ what: ["Lean"], claims: ["T:thm:bound"], how: "map" }]);
+    // The report names it as it names other exposures.
+    assert.deepEqual(exposureOf(work, reviewUnits[0]), [{ unit: "review page (map)", what: "Lean" }]);
+    assert.deepEqual(exposureOf(work, reviewUnits[1]), []);
+  });
+
+  await check("under view the engine's review work decides, and exposure through the map is sent to it", 1300, async (pg) => {
+    let state = { workspace: { id: "w1", mode: "independent" }, drafts: {}, reports: [], exposure: [], editable: true };
+    const posts = [];
+    await pg.route(`${reviewBase}data/index.json`, async (route) => {
+      const r = await route.fetch();
+      await route.fulfill({ response: r, json: { ...(await r.json()), editable: true } });
+    });
+    await pg.route(/\/api\/review(\?|$)/, async (route) => {
+      if (route.request().method() === "POST") posts.push(JSON.parse(route.request().postData()));
+      await route.fulfill({ json: state });
+    });
+    await keepWork(pg, { reviewer: REVIEWER });
+    await pg.goto(`${reviewBase}#/r/${release}/map`);
+    await pg.locator("[data-map-closed]").waitFor();
+    assert.match(await pg.locator("[data-map-closed]").textContent(), /2 units of its queue have no verdict yet/);
+    state = { ...state, reports: reviewUnits.map((u) => ({ unit: { id: u.id }, pins: { fingerprint: u.fingerprint } })) };
+    // The review was finished elsewhere (a terminal): the map opens when the reader comes back to it.
+    await pg.evaluate(() => dispatchEvent(new Event("focus")));
+    await pg.locator("[data-map-closed]").waitFor({ state: "detached" });
+    await pg.evaluate((h) => { location.hash = h; }, `#/r/${release}/map?decl=Toy.Acceptance.thm_even_add`);
+    await pg.waitForFunction(() => document.querySelector(".map-card .statement"));
+    for (let k = 0; k < 40 && !posts.length; k++) await pg.waitForTimeout(50);
+    assert.deepEqual(posts.map(({ action, claims, what, how, reviewer }) => ({ action, claims, what, how, reviewer })),
+      [{ action: "expose", claims: ["T:thm:even-add"], what: ["Lean"], how: "map", reviewer: "human:Reviewer" }]);
   });
 
   // A browser without WebGL: every canvas refuses a WebGL context.

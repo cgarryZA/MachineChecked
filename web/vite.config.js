@@ -8,9 +8,10 @@ import { readFileSync } from "node:fs";
 // The Map view (src/components/Map*.svelte and src/lib/map/) is a chunk of its own, fetched when
 // the view opens, so that a reader who never opens the map does not download it. The chunk may
 // import only the reader's own script (a one-file bundle points its imports at that script's Blob
-// URL, lib/mapload.js). What the map leaves in the first load (lib/mapload.js) is held to
+// URL, lib/mapload.js). What the map leaves in the first load (lib/mapload.js, and the review
+// gate that decides whether it opens, lib/mapgate.svelte.js) is held to
 // MAP_FIRST_LOAD bytes of code before minification. The build fails beyond any of these rules.
-export const MAP_FIRST_LOAD = 1_500;
+export const MAP_FIRST_LOAD = 3_500;
 function mapChunk() {
   return {
     name: "map-chunk",
@@ -24,7 +25,7 @@ function mapChunk() {
       const ids = Object.keys(entry.modules);
       const inside = ids.filter((id) => /\/src\/(lib\/map\/|components\/Map\w*\.svelte)/.test(id));
       if (inside.length) throw new Error(`the reader's first load holds the Map view: ${inside.join(", ")}`);
-      const added = ids.filter((id) => /\/src\/lib\/mapload\.js$/.test(id)).reduce((s, id) => s + entry.modules[id].renderedLength, 0);
+      const added = ids.filter((id) => /\/src\/lib\/map(load\.js|gate\.svelte\.js)$/.test(id)).reduce((s, id) => s + entry.modules[id].renderedLength, 0);
       console.log(`map: ${added} bytes of the first load's code; its chunk ${map[0].code.length} bytes`);
       if (added > MAP_FIRST_LOAD) throw new Error(`the Map view adds ${added} bytes to the first load, over its ${MAP_FIRST_LOAD}`);
     },
