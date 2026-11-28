@@ -44,6 +44,8 @@ structure Request where
   facts_within : Option String := none
   /-- For `accept-from`: the propositions the theorem assumes, in order. -/
   assumes : Option (Array String) := none
+  /-- For `atlas`: whether each user-facing constant's statement is printed (the slow part). -/
+  statements : Option Bool := none
   deriving FromJson, Inhabited
 
 structure Query where
@@ -3509,6 +3511,72 @@ def refsRecords (h : IO.FS.Handle) (roots : Array Name) (cache : UsedCache) : Me
       ("kind", kindOf ci), ("user_facing", toJson (userFacing n)),
       ("value_kind", valueKind ci), ("statement", inside st), ("value", inside va)])
 
+/-! ## The map of the project
+
+An `atlas` request answers what a `deps` request answers for every constant of the project's
+libraries at once, reachable from a given root or not: one `atlas-decl` record per constant
+declared in a module of `roots`, then an `atlas` record with their number. The engine folds the
+constants Lean generates into the declarations they belong to (`atlas.py`). -/
+
+/-- What a reader calls a definition or an inductive type beyond its kind: a structure, a class,
+an instance, a structure's projection or an abbreviation; none otherwise. -/
+def detailOf (n : Name) (ci : ConstantInfo) : MetaM Json := do
+  let env ← getEnv
+  match ci with
+  | .inductInfo _ =>
+    return if isClass env n then "class" else if isStructure env n then "structure"
+      else Json.null
+  | .defnInfo _ =>
+    if (env.getProjectionFnInfo? n).isSome then return "projection"
+    if ← isInstance n then return "instance"
+    if (← getReducibilityStatus n) == .reducible then return "abbrev"
+    return Json.null
+  | _ => return Json.null
+
+/-- One constant of the project for the map: its kind, module and source lines, whether a reader
+knows it by name (`user_facing`), the name its author wrote (`user_name`, a private name
+unmangled), its docstring, the project constants its statement and its value mention, how many
+other constants each mentions, and whether either mentions `sorryAx`. With `statements`, a
+user-facing constant's statement as Lean prints it, cut as a `depnode` record cuts it. -/
+def atlasNode (inside : Name → Bool) (statements : Bool) (n : Name) (ci : ConstantInfo) :
+    MetaM Json := do
+  let env ← getEnv
+  let (st, va) := statementAndValueConsts ci
+  let ours := fun (a : Array Name) =>
+    Json.arr ((a.filter fun c => c != n && inside c).map (Json.str ·.toString))
+  let others := fun (a : Array Name) => (a.filter (!inside ·)).size
+  let facing := userFacing n
+  let doc ← if facing then findDocString? env n else pure none
+  let statement ← if statements && facing then
+      -- Each statement printed has its own heartbeat budget: a project holds thousands.
+      withCurrHeartbeats do
+        try
+          let ty := toString (← ppExpr ci.type)
+          pure (Json.str (if ty.length > 4000 then prefixOf ty 4000 ++ " …" else ty))
+        catch _ => pure (Json.str "(not printable)")
+    else pure Json.null
+  return Json.mkObj [("record", "atlas-decl"), ("name", n.toString),
+    ("user_name", (privateToUserName n).toString), ("kind", kindOf ci),
+    ("detail", ← detailOf n ci), ("module", (moduleOf env n).toString),
+    ("range", ← rangeJson n), ("user_facing", toJson facing),
+    ("doc", match doc with | some d => Json.str d | none => Json.null),
+    ("statement", statement),
+    ("statement_uses", ours st), ("value_uses", ours va),
+    ("statement_external", toJson (others st)), ("value_external", toJson (others va)),
+    ("sorry", toJson ((st ++ va).contains ``sorryAx))]
+
+/-- Every constant declared in the modules of `roots`, each once, then their number. -/
+def atlasRecords (h : IO.FS.Handle) (roots : Array Name) (statements : Bool) : MetaM Unit := do
+  let env ← getEnv
+  let inside ← scopeTest roots
+  let mut count := 0
+  for n in ← projectConstants roots do
+    let some ci := env.find? n | continue
+    emit h (← atlasNode inside statements n ci)
+    count := count + 1
+  emit h (Json.mkObj [("record", "atlas"), ("name", ""), ("errors", Json.arr #[]),
+    ("count", toJson count), ("statements", toJson statements)])
+
 /-- The constant a type denies and the form of the denial, when the type is `¬ S` or
 `S → False` with `S` a constant; nothing is unfolded. -/
 def deniedConst (ty : Expr) : Option (Name × String) :=
@@ -3985,6 +4053,7 @@ open ProofLensProbe in
             emit h (Json.mkObj [("record", "defclosure"), ("name", r.name),
               ("errors", toJson #["missing"])])
         | "refs" => refsRecords h roots used
+        | "atlas" => atlasRecords h roots (r.statements.getD false)
         | "negations" => negationRecords h roots (r.names.getD #[])
         | "apps" => appsRecords h roots used r.name.toName r.callers
         | _ => pure ())
