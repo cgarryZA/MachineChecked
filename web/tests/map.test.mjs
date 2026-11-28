@@ -245,6 +245,9 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
     const [, y] = await scene(pg, (s, n) => s.toScreen(s.A.find(n)), "Toy.Acceptance.thm_bound");
     assert.ok(m.y + y < c.y && m.y + y > (await pg.locator(".left").boundingBox()).y, "the declaration shows above the sheet");
     assert.ok(await pg.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), "no sideways scroll");
+    // Every cluster label drawn is whole on the narrow screen.
+    const boxes = await scene(pg, (s) => [s.w, s.clusterBoxes.filter(Boolean)]);
+    for (const b of boxes[1]) assert.ok(b.l >= 0 && b.r <= boxes[0], `a cluster label inside the map: ${JSON.stringify(b)}`);
   }, 800);
 
   await check("the map reads an audit published elsewhere, from its own directory", 1300, async (pg) => {

@@ -500,7 +500,10 @@ class Scene {
     const ctx = this.ctx;
     ctx.font = `${font}`;
     const w = ctx.measureText(text).width + 2 * pad[0], h = size + 2 * pad[1];
-    const left = anchor === "middle" ? x - w / 2 : anchor === "end" ? x - w : x;
+    let left = anchor === "middle" ? x - w / 2 : anchor === "end" ? x - w : x;
+    // A centred label (a cluster's) is moved along its line to stay whole on a narrow screen.
+    if (anchor === "middle" && w < this.w - 8) left = Math.max(4, Math.min(this.w - 4 - w, left));
+    x = anchor === "middle" ? left + w / 2 : x;
     const box = { l: left, r: left + w, t: y - h / 2, b: y + h / 2 };
     if (box.r < 0 || box.l > this.w || box.b < 0 || box.t > this.h) return null;
     if (!force && this.placed.some((p) => box.l < p.r + 3 && box.r > p.l - 3 && box.t < p.b + 2 && box.b > p.t - 2)) return null;
