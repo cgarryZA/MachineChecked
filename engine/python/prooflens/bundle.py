@@ -1,7 +1,9 @@
 """One self-contained HTML file of a site, readable straight from disk.
 
 Browsers refuse `fetch` from pages opened as files, so the bundle carries everything in the page:
-the app's script and styles (fonts as data URIs, WOFF2 only), the pdf.js worker's code, every
+the app's script and styles (fonts as data URIs, WOFF2 only), the Map view's script and styles (a
+chunk a served site fetches when the view opens; the app then runs from a Blob URL, so that the
+chunk can import it), the pdf.js worker's code, every
 data file of the site in `window.__PROOFLENS__` (keyed by the path the app would fetch), and the
 PDFs, base64, in `window.__PROOFLENS_PDF__`. The data scripts come first, so they are defined
 before the app (a deferred module) runs.
@@ -43,6 +45,36 @@ def _inline_css(css: str, assets: Path) -> str:
 CONTENT_LIMIT = 8_000_000
 
 
+def _chunks(site: Path, main: str) -> dict[str, str]:
+    """The app's other script chunks (the Map view, which a served site fetches when the view
+    opens), as text keyed by their path: a bundle runs them from memory (web/src/lib/mapload.js)."""
+    return {str(f.relative_to(site)): f.read_text(encoding="utf-8")
+            for f in sorted((site / "assets").glob("*.js")) if str(f.relative_to(site)) != main}
+
+
+def _app_script(js: str, main: str, chunks: dict[str, str]) -> tuple[list[str], str]:
+    """The head scripts and the body script that run the app. With other chunks, which import
+    the app's own script, the app runs from a Blob URL kept in `window.__PROOFLENS_URLS__`, so
+    that a chunk run later imports that same module (web/src/lib/mapload.js); else inline."""
+    if not chunks:
+        return [], '<script type="module">' + _script_safe(js) + "</script>"
+    texts = {**chunks, main: js}
+    head = ["<script>window.__PROOFLENS_CHUNKS__ = " +
+            _script_safe(json.dumps(texts, ensure_ascii=False)) + ";</script>"]
+    boot = ("const c = window.__PROOFLENS_CHUNKS__, k = " + json.dumps(main) + ";\n"
+            "const u = URL.createObjectURL(new Blob([c[k]], { type: \"text/javascript\" }));\n"
+            "(window.__PROOFLENS_URLS__ ||= {})[k] = u;\n"
+            "import(u);")
+    return head, '<script type="module">' + boot + "</script>"
+
+
+def _chunk_styles(site: Path, main_css: str, assets: Path) -> str:
+    """The styles of the other chunks, which a served site loads with them; a bundle carries them
+    from the start."""
+    return "".join(_inline_css(f.read_text(encoding="utf-8"), assets)
+                   for f in sorted(assets.glob("*.css")) if str(f.relative_to(site)) != main_css)
+
+
 def bundle(site: Path, out: Path, title: str | None = None,
            content_limit: int = CONTENT_LIMIT) -> dict:
     html = (site / "index.html").read_text(encoding="utf-8")
@@ -53,6 +85,7 @@ def bundle(site: Path, out: Path, title: str | None = None,
         raise RuntimeError("the site's index.html does not reference its script and styles")
     js = (site / js_src.group(1)).read_text(encoding="utf-8")
     css = _inline_css((site / css_href.group(1)).read_text(encoding="utf-8"), assets)
+    css += _chunk_styles(site, css_href.group(1), assets)
     worker = next(assets.glob("pdf.worker*.mjs"), None)
 
     data, omitted, left_out = {}, [], set()
@@ -83,6 +116,8 @@ def bundle(site: Path, out: Path, title: str | None = None,
             _script_safe(json.dumps(data, ensure_ascii=False, separators=(",", ":"))) +
             ";</script>",
             "<script>window.__PROOFLENS_PDF__ = " + json.dumps(pdfs) + ";</script>"]
+    app_head, app = _app_script(js, js_src.group(1), _chunks(site, js_src.group(1)))
+    head += app_head
     if worker:
         head.append("<script>window.__PROOFLENS_WORKER__ = " +
                     _script_safe(json.dumps(worker.read_text(encoding="utf-8"))) + ";</script>")
@@ -90,8 +125,7 @@ def bundle(site: Path, out: Path, title: str | None = None,
     html = html.replace(css_href.group(0), "")
     html = html.replace(js_src.group(0), "")
     html = html.replace("</head>", "\n".join(head) + "\n</head>", 1)
-    html = html.replace("</body>", '<script type="module">' + _script_safe(js) +
-                        "</script>\n</body>", 1)
+    html = html.replace("</body>", app + "\n</body>", 1)
     if title:
         html = re.sub(r"<title>.*?</title>", f"<title>{title}</title>", html, count=1)
     out.parent.mkdir(parents=True, exist_ok=True)

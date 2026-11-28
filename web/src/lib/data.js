@@ -328,3 +328,19 @@ export async function askUses(name, module, within = null) {
   if (!r.ok) throw new Error(out.error || r.statusText);
   return out;
 }
+
+// The map of the formalisation (`data/atlas.json`, docs/DATA_MODEL.md), which `index.atlas`
+// names; fetched only when the Map view opens.
+export function loadAtlas(index) {
+  if (!index?.atlas) return Promise.reject(new Error("This site has no map."));
+  if (!inside(index.atlas)) return Promise.reject(new Error(`${index.atlas}: outside the audit's directory`));
+  return getJson(index.atlas);
+}
+
+// The map's Lean text (statements and docstrings), which the atlas names in `text`; fetched when
+// the first card opens. Null when the Lean text is withheld.
+export function loadAtlasText(atlas) {
+  if (!atlas?.text) return Promise.resolve(null);
+  if (!inside(atlas.text)) return Promise.reject(new Error(`${atlas.text}: outside the audit's directory`));
+  return getJson(atlas.text);
+}

@@ -10,6 +10,7 @@
   import Search from "./components/Search.svelte";
   import TexInline from "./components/TexInline.svelte";
   import Review from "./components/Review.svelte";
+  import { loadMapView } from "./lib/mapload.js";
 
   let index = $state(null);
   let error = $state(null);
@@ -35,6 +36,9 @@
   // With the audits shown together: the default audit, and how the audits are ordered.
   const lead = $derived(project.combined ? auditOf(index, project.repo) : null);
   const byStars = $derived(index?.audit_order_by === "stars");
+  // A Lake project with no paper has only its map.
+  const mapOnly = $derived(!!index?.atlas && !index.papers?.length);
+  const onMap = $derived(!!index?.atlas && (route.view === "map" || (mapOnly && route.view === "read")));
 </script>
 
 {#if error}
@@ -42,7 +46,7 @@
 {:else if !index}
   <main class="state"><p class="muted">Loading…</p></main>
 {:else}
-  <div class="app-shell" class:reading={route.view === "read"}>
+  <div class="app-shell" class:reading={route.view === "read" || route.view === "map"}>
   <div class="shell-top">
   <header class="top">
     <a class="brand" href={index.mode === "paper" ? "/" : href(index.release, "read", firstPaper)} aria-label={index.mode === "paper" ? "MachineChecked home" : "Back to the paper"}>
@@ -94,7 +98,12 @@
     {#if index.review_queue}
       <a class="aux" class:on={route.view === "review"} href={href(index.release, "review")}>Review</a>
     {/if}
+    {#if index.atlas}
+      <a class="aux" class:on={onMap} href={href(index.release, "map")}>Map</a>
+    {/if}
+    {#if !mapOnly}
     <a class="aux" class:on={route.view === "coverage"} href={href(index.release, "coverage")}>Overview</a>
+    {/if}
     {/if}
     <Search {index} />
   </header>
@@ -131,7 +140,17 @@
 
   </div>
   <div class="workspace">
-  {#if route.view === "claim" && route.claim}
+  {#if onMap}
+    {#await loadMapView()}
+      <main class="page"><p class="muted">Loading the map…</p></main>
+    {:then View}
+      <View.default {index} />
+    {:catch e}
+      <main class="page"><p role="alert">The map could not be loaded: {e.message || e}</p></main>
+    {/await}
+  {:else if route.view === "map"}
+    <main class="page"><p class="muted">{index.atlas_unavailable || "This site has no map of its formalisation."}</p></main>
+  {:else if route.view === "claim" && route.claim}
     <main class="page"><Passport {index} claimId={route.claim} full {editable} /></main>
   {:else if route.view === "coverage"}
     <Coverage {index} />

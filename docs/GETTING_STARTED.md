@@ -569,9 +569,41 @@ With submitted findings in a workspace, each unit also has a line counted in fin
 `check --json` gives the whole summary as `semantic`, and each claim's readings as its own
 `semantic`. The summary changes no status.
 
-## See the whole formalisation: the map
+## See the formalisation as a map
 
-`view` and `build` also write a map of the formalisation (`data/atlas.json`): every declaration
+When the build has mapped the Lean project, the header offers **Map**: every declaration of the
+project is a point, placed in a burst with the others of its module, and its link to the
+declaration it hangs from is drawn faintly. Drag to move, scroll or pinch to zoom; names appear
+once you zoom in.
+
+- **Find a declaration** searches names, the most used first, and flies to the one chosen.
+- **Colour by** cluster, by **steps** from the nearest main result, or by **depth** (the
+  longest chain of uses beneath a declaration). The main results are starred; **Grey what the
+  main results do not use**, **Every use** and **Longest chain** are on request.
+- Choose a point to open its card: its docstring and statement, its kind, length, module and
+  source at the commit the map was computed from, and what it uses (marking the uses in its
+  statement) and what uses it. Each list, the shortest chain from a main result, everything it
+  depends on and everything that depends on it can be drawn on the map.
+- The address names the declaration, the colouring and the highlight, pinned to the release, so
+  a link opens the same view.
+- **Show as a table** lists the same declarations with their kind, cluster, uses, users, depth,
+  steps from a main result, and what they depend on and what depends on them; sort by any
+  column, filter by name or cluster, and choose a row to open its card. In the card, what a
+  declaration uses and what uses it are links, so the graph can be walked without the picture.
+  Where the browser cannot draw the map (no WebGL), the table is the view.
+- With the map focused, the arrow keys move it, <kbd>+</kbd> and <kbd>−</kbd> zoom, <kbd>0</kbd>
+  shows it all, <kbd>N</kbd> chooses the next declaration in view (<kbd>Shift</kbd>+<kbd>N</kbd>
+  the one before) and <kbd>Esc</kbd> closes the card. With reduced motion set, the map jumps
+  instead of flying.
+- Clusters are named on the map, on the card and in the table, so colour is never the only sign
+  of one. The colours of steps and depth keep their order in lightness, which the tests check for
+  the common colour-vision deficiencies in both themes.
+
+The map's code is loaded only when the view opens; a one-file bundle carries it.
+
+### How the map is made
+
+`view` and `build` write the map (`data/atlas.json`) with the rest of the site: every declaration
 of the project's built modules is a point, and every use of one declaration in another's
 statement or proof is an edge. The constants Lean generates (`_proof_1`, equation lemmas, a
 structure's constructor and fields) count as the declaration they belong to. For each

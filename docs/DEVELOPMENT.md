@@ -45,6 +45,7 @@ The agent guides' commands are tested: `tests/simple/test_agent_guide.py` runs e
 | `engine/python/prooflens/bundle.py` | Portable HTML |
 | `engine/python/prooflens/export.py` | Explicitly approved public exports |
 | `web/src/` | Browser reader |
+| `web/src/components/Map*.svelte`, `web/src/lib/map/` | The Map view and its drawing (a hand-written WebGL layer and the atlas model): a chunk of its own with its styles, fetched when the view opens (`lib/mapload.js`). A one-file bundle carries every chunk as text and runs the reader's own script from a Blob URL, so that the chunk imports the same modules (`bundle.py`). The first load holds none of the view; what the map leaves there is held to `MAP_FIRST_LOAD` bytes of code, and the build fails otherwise (`web/vite.config.js`) |
 | `.github/actions/browser/` | CI's Chromium: the browser of the pinned Playwright version and the system packages it needs, with bounded, retried downloads kept in caches |
 | `.github/workflows/pages.yml` | Publishes the toy audit CI built (its data only) for machinechecked.org's demo; the site itself is the `cgarryZA/machinechecked.org` repository |
 | `.github/workflows/paper-a.yml` | The status regression on the public Paper A (below) |
