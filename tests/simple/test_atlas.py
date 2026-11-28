@@ -165,3 +165,107 @@ def test_a_failed_request_or_module_is_an_error_not_a_smaller_map(tmp_path, monk
     out = atlas.extract(root)
     # A constant of a module outside the session's own (an import) is its own library's.
     assert [r["name"] for r in out["records"]] == ["A.x"] and not out["cache"]["hit"]
+
+
+# Folding (#812) against Lean: a synthetic project with each kind of generated constant.
+FOLD = """namespace Fold
+
+def helper (n : Nat) : Nat := n + 0
+
+theorem helper_eq (n : Nat) : helper n = n := rfl
+
+@[simp] theorem helper_simp (n : Nat) : helper n = n := rfl
+
+theorem helper_le (n : Nat) : helper n ≤ n := Nat.le_of_eq (helper_eq n)
+
+/-- Proved by `simp` with a lemma that is not an equation: Lean makes an auxiliary lemma. -/
+theorem bound (n : Nat) : helper n ≤ n ∧ True := by
+  simp [-helper_simp, helper_le]
+
+def pick : Nat → Nat
+  | 0 => 1
+  | n + 1 => pick n + helper n
+
+theorem pick_succ (n : Nat) : pick (n + 1) = pick n + helper n := by simp [pick]
+
+def Bound : Nat := 7
+
+structure Pair where
+  fst : Nat
+  snd : Nat := helper 3
+  le : fst ≤ fst + Bound := by omega
+
+def Pair.sum (p : Pair) : Nat := p.fst + p.snd
+
+private theorem secret (n : Nat) : helper n + 0 = n := by simp [helper_eq]
+
+theorem uses_secret (n : Nat) : helper n + 0 = n := secret n
+
+notation "⟪" n "⟫" => helper n
+
+theorem notated (n : Nat) : ⟪n⟫ = n := helper_eq n
+
+end Fold
+"""
+
+
+@pytest.fixture(scope="module", params=[None, "leanprover/lean4:v4.24.0"])
+def fold_project(request, tmp_path_factory):
+    root = tmp_path_factory.mktemp("fold") / "fold"
+    (root / "Fold").mkdir(parents=True)
+    toolchain = request.param or (TOY / "lean" / "lean-toolchain").read_text().strip()
+    if subprocess.run(["elan", "toolchain", "list"], capture_output=True,
+                      text=True).stdout.find(toolchain) < 0:
+        pytest.skip(f"{toolchain} is not installed")
+    (root / "lean-toolchain").write_text(toolchain + "\n")
+    (root / "lakefile.toml").write_text('name = "fold"\ndefaultTargets = ["Fold"]\n\n'
+                                        '[[lean_lib]]\nname = "Fold"\n')
+    (root / "Fold.lean").write_text("import Fold.Basic\n")
+    (root / "Fold" / "Basic.lean").write_text(FOLD)
+    subprocess.run(["lake", "build"], cwd=root, check=True, capture_output=True, timeout=900)
+    return root
+
+
+@needs_lean
+def test_generated_constants_fold_into_their_declarations(fold_project):
+    from prooflens.folding import fold
+    recs = atlas.extract(fold_project)["records"]
+    f = fold(recs)
+    shown = set(f.shown)
+    uses = lambda n: ({f.shown[j] for j in f.statement[f.index[n]]},  # noqa: E731
+                      {f.shown[j] for j in f.value[f.index[n]]})
+    assert shown == {f"Fold.{n}" for n in (
+        "helper", "helper_eq", "helper_simp", "helper_le", "bound", "pick", "pick_succ", "Bound",
+        "Pair", "Pair.sum", "secret", "uses_secret", "«term⟪_⟫»", "notated")}
+    # The auxiliary lemma `simp` made is part of `bound`'s proof.
+    aux = [n for n in f.owner if n.startswith("Fold.bound._simp")]
+    assert aux and all(f.shown[f.owner[n]] == "Fold.bound" for n in aux)
+    assert "Fold.helper_le" in uses("Fold.bound")[1]
+    # Equation lemmas and matchers belong to `pick`.
+    assert {f.shown[f.owner[n]] for n in f.owner if "pick." in n} == {"Fold.pick"}
+    assert f.folded[f.index["Fold.pick"]] >= 3
+    # The structure holds its constructor, fields and eliminators; what its fields state is in
+    # its statement, a field's default in its value.
+    assert all(f.shown[f.owner[f"Fold.Pair.{p}"]] == "Fold.Pair"
+               for p in ("mk", "fst", "snd", "le", "rec", "casesOn"))
+    assert uses("Fold.Pair")[0] == {"Fold.Bound"} and "Fold.helper" in uses("Fold.Pair")[1]
+    assert uses("Fold.Pair.sum")[1] == {"Fold.Pair"}
+    # The private theorem is known by its own name.
+    mangled = f.names[f.shown.index("Fold.secret")]
+    assert mangled.startswith("_private.") and uses("Fold.uses_secret")[1] == {"Fold.secret"}
+    # The notation's macro rules belong to no declaration and are looked through.
+    assert any(o is None and "macroRules" in n for n, o in f.owner.items())
+
+
+@needs_lean
+def test_inspect_lists_the_declarations_the_map_has(fold_project):
+    from prooflens.deps import inspect
+    doc = inspect(fold_project, "Fold.Pair.sum")
+    members = {m["name"]: m for m in doc["closure"]["members"]}
+    assert "Fold.Pair" in members and not any(n.startswith("Fold.Pair.") for n in members)
+    assert doc["statement_dependencies"] == ["Fold.Pair"]
+    assert members["Fold.Pair"]["statement_dependencies"] == ["Fold.Bound"]
+    assert members["Fold.Pair"]["folded"] > 0 and doc["closure"]["generated"] > 0
+    proof = inspect(fold_project, "Fold.bound")
+    assert "Fold.helper_le" in proof["proof_dependencies"]
+    assert not any("_simp" in m["name"] for m in proof["closure"]["members"])
