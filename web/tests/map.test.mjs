@@ -8,7 +8,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 
-export async function mapTests({ check, origin, root, dir, atlas, text, release, python, frames }) {
+export async function mapTests({ check, origin, root, dir, atlas, text, release, python, frames, claims: TOYCLAIMS }) {
   const base = `${origin}/${dir}/`;
   const N = atlas.declarations.name;
   const idx = (name) => N.indexOf(name);
@@ -241,6 +241,94 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
     await pg.waitForFunction(() => document.querySelector(".map-card .statement"));
     assert.ok(asked.some((u) => u === `${base}data/atlas.json`));
     assert.ok(asked.some((u) => /\/toy\/assets\/MapView-[\w-]+\.js$/.test(u)), "the reader's own chunk");
+  });
+
+  // The join to the audit (#818).
+  const named = new Map();
+  for (const c of atlas.claims) for (const [i] of c.declarations) named.set(i, [...(named.get(i) || []), c.id]);
+  const chipOf = async (loc) => ({ code: await loc.getAttribute("data-status"), words: (await loc.textContent()).trim() });
+
+  await check("a status on the map is exactly the one the claim's page shows", 1300, async (pg) => {
+    for (const c of atlas.claims) {
+      const i = c.declarations[0][0];
+      await open(pg, `?decl=${encodeURIComponent(N[i])}`);
+      await card(pg).waitFor();
+      const onMap = await chipOf(card(pg).locator(`li[data-claim="${c.id}"] [data-status]`));
+      // The claim's page: the status code its header carries, and the chip of its audit details.
+      await pg.goto(`${base}#/r/${release}/claim/${encodeURIComponent(c.id)}`);
+      const head = pg.locator(".passport .chipbtn [data-status]").first();
+      await head.waitFor();
+      assert.equal(onMap.code, await head.getAttribute("data-status"), c.id);
+      await head.click();
+      const chip = pg.locator(".passport .details .chip[data-status]").first();
+      await chip.waitFor();
+      assert.deepEqual(onMap, await chipOf(chip), c.id);
+    }
+  });
+
+  await check("the claim colouring draws a claim's status, two claims' declarations as such, and support as used by", 1300, async (pg) => {
+    await open(pg, "?color=claim&decl=Toy.triangle");
+    await card(pg).waitFor();
+    // Named by two claims, it shows both, with their statuses.
+    const ids = await card(pg).locator("li[data-claim]").evaluateAll((ls) => ls.map((l) => l.dataset.claim));
+    assert.deepEqual(new Set(ids), new Set(named.get(idx("Toy.triangle"))));
+    assert.equal(await card(pg).locator("li[data-claim] [data-status]").count(), 2);
+    // Its point is drawn as named by claims of different statuses; thm_bound's in its status colour.
+    const colour = (n) => scene(pg, (s, n) => { const i = s.A.find(n); return Array.from(s.colors.slice(4 * i, 4 * i + 3)); }, n);
+    const css = (v) => pg.evaluate((v) => { const e = document.createElement("i"); e.style.color = `var(${v})`; document.querySelector(".map-view").append(e); const c = getComputedStyle(e).color; e.remove(); return c.match(/\d+/g).slice(0, 3).map(Number); }, v);
+    assert.deepEqual(await colour("Toy.triangle"), await css("--text"));
+    const bound = TOYCLAIMS.find((c) => c.id === "T:thm:bound");
+    assert.deepEqual(await colour("Toy.Acceptance.thm_bound"), await css(`--st-${bound.class}`));
+    // At overview, a declaration a claim names is drawn at least 9 pixels across, above the rest.
+    await pg.keyboard.press("Escape");
+    await scene(pg, (s) => s.fit(false));
+    await frames(pg, 2);
+    const top = await scene(pg, (s, n) => {
+      const i = s.A.find(n), [x, y] = s.toScreen(i), d = s.dpr;
+      return { r: s.pxRadius(i), px: Array.from(s.ctx.getImageData(Math.round(x * d), Math.round(y * d), 1, 1).data.slice(0, 3)) };
+    }, "Toy.Acceptance.thm_bound");
+    assert.ok(top.r >= 4.5, `radius ${top.r}`);
+    assert.deepEqual(top.px, await css(`--st-${bound.class}`), "drawn above the other points");
+    // A declaration the claims' Lean rests on, named by none: used by them, with no status.
+    const support = N.findIndex((_, i) => !named.has(i) && usesOf(thmBound).includes(i));
+    await open(pg, `?color=claim&decl=${encodeURIComponent(N[support])}`);
+    await card(pg).waitFor();
+    assert.match(await card(pg).locator("[data-used-by]").textContent(), /^Used by .*Theorem 2\.5/);
+    assert.equal(await card(pg).locator("[data-status]").count(), 0, "no status on a supporting declaration");
+    const legend = await pg.locator("[data-ramp=claim]").textContent();
+    assert.match(legend, /used by the declarations of a claim/);
+    assert.equal(await pg.locator("[data-ramp=claim] [data-status]").count(), new Set(atlas.claims.map((c) => TOYCLAIMS.find((t) => t.id === c.id).status_code)).size);
+    // Each cluster says how many claims have declarations in it.
+    const k = atlas.clusters.list.findIndex((c) => c.label === "PaperSpec");
+    const inPaperSpec = atlas.claims.filter((c) => c.declarations.some(([i]) => atlas.declarations.cluster[i] === k)).length;
+    assert.match(await pg.locator(".clusters li", { hasText: "PaperSpec" }).textContent(), new RegExp(`· ${inPaperSpec} claims`));
+  });
+
+  await check("Show on the map opens the map on a claim's declarations and what they depend on", 1300, async (pg) => {
+    await pg.goto(`${base}#/r/${release}/read/T/${encodeURIComponent("T:thm:bound")}`);
+    await pg.waitForSelector(".claim-view h1");
+    await pg.getByRole("button", { name: "More" }).click();
+    await pg.getByRole("link", { name: "Show on the map" }).click();
+    await pg.locator(".claim-focus[data-claim='T:thm:bound']").waitFor();
+    assert.match(await pg.evaluate(() => location.hash), /map\?for=T%3Athm%3Abound$/);
+    await pg.waitForFunction(() => document.querySelector(".map-canvas")?.__scene);
+    const decls = atlas.claims.find((c) => c.id === "T:thm:bound").declarations.map(([i]) => i);
+    const want = new Set(decls), q = [...decls];
+    for (let k = 0; k < q.length; k++) for (const w of usesOf(q[k])) if (!want.has(w)) { want.add(w); q.push(w); }
+    await pg.waitForFunction(() => document.querySelector(".map-canvas").__scene.state.highlight);
+    assert.deepEqual(new Set(await scene(pg, (s) => s.state.highlight.nodes.slice())), want);
+    assert.match(await pg.locator(".claim-focus").textContent(), new RegExp(`the ${want.size - decls.length} declarations they depend on`));
+    assert.equal(await pg.locator(".claim-focus [data-status]").count(), 1);
+  });
+
+  await check("without claims the map offers no claim colouring", 1300, async (pg) => {
+    const bare = path.join(root, `${dir}-noclaims`);
+    fs.cpSync(path.join(root, dir), bare, { recursive: true });
+    fs.writeFileSync(path.join(bare, "data/atlas.json"), JSON.stringify({ ...atlas, claims: [] }));
+    await pg.goto(`${origin}/${dir}-noclaims/#/r/${release}/map?color=claim`);
+    await pg.waitForFunction(() => document.querySelector(".map-canvas")?.__scene);
+    assert.equal(await pg.getByRole("button", { name: "Claim", exact: true }).count(), 0);
+    assert.equal(await pg.getByRole("button", { name: "Cluster", exact: true }).getAttribute("aria-pressed"), "true");
   });
 
   // A browser without WebGL: every canvas refuses a WebGL context.

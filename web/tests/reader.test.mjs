@@ -5635,7 +5635,7 @@ for (const width of [1300, 390]) {
   });
 }
 
-await mapTests({ check, origin, root, dir: "atlas", atlas: ATLAS.atlas, text: ATLAS.text, release: TOY.release, python: process.env.PYTHON || "python3", frames });
+await mapTests({ check, origin, root, dir: "atlas", atlas: ATLAS.atlas, text: ATLAS.text, release: TOY.release, python: process.env.PYTHON || "python3", frames, claims: TOY.claims });
 
 await browser.close();
 server.close();
