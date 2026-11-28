@@ -586,6 +586,18 @@ once you zoom in.
   depends on and everything that depends on it can be drawn on the map.
 - The address names the declaration, the colouring and the highlight, pinned to the release, so
   a link opens the same view.
+- **Show as a table** lists the same declarations with their kind, cluster, uses, users, depth,
+  steps from a main result, and what they depend on and what depends on them; sort by any
+  column, filter by name or cluster, and choose a row to open its card. In the card, what a
+  declaration uses and what uses it are links, so the graph can be walked without the picture.
+  Where the browser cannot draw the map (no WebGL), the table is the view.
+- With the map focused, the arrow keys move it, <kbd>+</kbd> and <kbd>−</kbd> zoom, <kbd>0</kbd>
+  shows it all, <kbd>N</kbd> chooses the next declaration in view (<kbd>Shift</kbd>+<kbd>N</kbd>
+  the one before) and <kbd>Esc</kbd> closes the card. With reduced motion set, the map jumps
+  instead of flying.
+- Clusters are named on the map, on the card and in the table, so colour is never the only sign
+  of one. The colours of steps and depth keep their order in lightness, which the tests check for
+  the common colour-vision deficiencies in both themes.
 
 The map's code is loaded only when the view opens; a one-file bundle carries it.
 

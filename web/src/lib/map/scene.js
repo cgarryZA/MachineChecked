@@ -6,12 +6,14 @@
 // (`onSelect`), what is under the pointer (`onHover`) and that the view moved (`onView`).
 
 import { GL } from "./gl.js";
-import { clusterPalette, rampTable, parseColor, css } from "./colours.js";
+import { clusterPalette, rampTable, parseColor, css, MARKS } from "./colours.js";
 
 const MIN_PX = 1.5, MAX_PX = 9;
 // Names appear once the reader has zoomed in this far past the whole map (a factor of 2^k).
 const NAMES_AT = 1.7;
 const MAX_NAMES = 60;
+// A cluster this small has its label beside its points, not over them.
+const SMALL = 24;
 
 export class NoWebGL extends Error {}
 
@@ -37,6 +39,7 @@ class Scene {
       throw new NoWebGL("This browser cannot draw the map (WebGL is not available).");
     }
     this.ctx = this.overlay.getContext("2d");
+    this.on(this.canvas, "webglcontextlost", (e) => { e.preventDefault(); this.lost = true; this.cb.onLost?.(); });
     this.state = { mode: "cluster", labels: true, edges: false, grey: false, focus: -1, selected: -1, highlight: null };
     this.pad = { l: 16, r: 16, t: 16, b: 16 };
     this.view = { cx: 0, cy: 0, scale: 1 };
@@ -83,6 +86,9 @@ class Scene {
     const items = new Int32Array(n), fill = counts.slice(0, gx * gy);
     for (let i = 0; i < n; i++) items[fill[cellOf(i)]++] = i;
     this.grid = { cell, gx, gy, x0: b.x0, y0: b.y0, start: counts, items };
+    // The members of each small cluster, whose label must not hide them.
+    this.small = A.clusters.map((c) => (c.size <= SMALL ? [] : null));
+    for (let i = 0; i < n; i++) this.small[A.cluster[i]]?.push(i);
   }
 
   radius(i) {
@@ -99,10 +105,11 @@ class Scene {
   readTheme() {
     const cs = getComputedStyle(this.host);
     const v = (name) => cs.getPropertyValue(name).trim();
-    this.dark = cs.getPropertyValue("color-scheme").includes("dark") || v("--map-dark") === "1";
+    this.dark = cs.getPropertyValue("color-scheme").includes("dark");
+    const marks = MARKS[this.dark ? "dark" : "light"];
     this.T = {
-      text: parseColor(v("--text")), surface: parseColor(v("--surface")), dim: parseColor(v("--map-dim")),
-      star: v("--map-star") || "#74d13c", starEdge: v("--map-star-edge") || "#17451f",
+      text: parseColor(v("--text")), surface: parseColor(v("--surface")), dim: parseColor(marks.dim),
+      star: marks.star, starEdge: marks.starEdge,
       sans: v("--sans") || "system-ui, sans-serif", mono: v("--mono") || "monospace", serif: v("--serif") || "serif",
       palette: clusterPalette(this.A.clusters.length, this.dark),
     };
@@ -298,6 +305,29 @@ class Scene {
     return out;
   }
 
+  // The declaration after `from` (before it, with `back`) among those in view, in reading order:
+  // rows of the screen from the top, each from the left.
+  nextInView(from, back) {
+    const row = 24, xs = this.inView().map((i) => { const [x, y] = this.toScreen(i); return [Math.floor(y / row), x, i]; });
+    if (!xs.length) return -1;
+    xs.sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]);
+    const k = xs.findIndex((e) => e[2] === from);
+    const next = k < 0 ? (back ? xs.length - 1 : 0) : (k + (back ? xs.length - 1 : 1)) % xs.length;
+    return xs[next][2];
+  }
+
+  // Keys of the focused map: arrows move it (Shift moves further), + and - zoom, 0 shows it all.
+  // Returns whether the key was the map's.
+  key(e) {
+    const step = e.shiftKey ? 240 : 60;
+    const moves = { ArrowLeft: [step, 0], ArrowRight: [-step, 0], ArrowUp: [0, step], ArrowDown: [0, -step] };
+    if (moves[e.key]) { this.panBy(...moves[e.key]); return true; }
+    if (e.key === "+" || e.key === "=") { this.zoomBy(1.5); return true; }
+    if (e.key === "-" || e.key === "_") { this.zoomBy(1 / 1.5); return true; }
+    if (e.key === "0") { this.fit(); return true; }
+    return false;
+  }
+
   // ---- input ---------------------------------------------------------------------------------
 
   bind() {
@@ -349,6 +379,7 @@ class Scene {
       const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
       this.zoomBy(Math.exp(-dy * (e.ctrlKey ? 0.01 : 0.0022)), x, y);
     }, { passive: false });
+    this.on(this.host, "keydown", (e) => this.cb.onKey?.(e));
     this.on(el, "dblclick", (e) => { const [x, y] = local(e); this.zoomBy(2, x, y); });
   }
 
@@ -371,6 +402,7 @@ class Scene {
   }
 
   render() {
+    if (this.lost) return;
     const s = this.state, hl = s.highlight;
     this.gl.draw(this.view, ["tree", "all", "hl"], [MIN_PX, MAX_PX]);
     const ctx = this.ctx, dpr = this.dpr;
@@ -417,34 +449,49 @@ class Scene {
     ctx.lineWidth = r > 10 ? 1.6 : 1.1; ctx.strokeStyle = this.T.starEdge; ctx.lineJoin = "round"; ctx.stroke();
   }
 
-  // A label in a box, unless it would cover one already placed. Returns whether it was drawn.
+  // A label in a box, unless it would cover one already placed. Returns its box, or null.
   label(text, x, y, { font, size, anchor = "middle", pad = [6, 3], alpha = 1, bg = 0.88, force = false }) {
     const ctx = this.ctx;
     ctx.font = `${font}`;
     const w = ctx.measureText(text).width + 2 * pad[0], h = size + 2 * pad[1];
     const left = anchor === "middle" ? x - w / 2 : x;
     const box = { l: left, r: left + w, t: y - h / 2, b: y + h / 2 };
-    if (box.r < 0 || box.l > this.w || box.b < 0 || box.t > this.h) return false;
-    if (!force && this.placed.some((p) => box.l < p.r + 3 && box.r > p.l - 3 && box.t < p.b + 2 && box.b > p.t - 2)) return false;
+    if (box.r < 0 || box.l > this.w || box.b < 0 || box.t > this.h) return null;
+    if (!force && this.placed.some((p) => box.l < p.r + 3 && box.r > p.l - 3 && box.t < p.b + 2 && box.b > p.t - 2)) return null;
     this.placed.push(box);
     ctx.fillStyle = css(this.T.surface, bg * alpha);
     roundRect(ctx, box.l, box.t, w, h, 4); ctx.fill();
     ctx.fillStyle = css(this.T.text, alpha);
     ctx.textBaseline = "middle"; ctx.textAlign = "left";
     ctx.fillText(text, left + pad[0], y + 0.5);
-    return true;
+    return box;
   }
 
   // Cluster labels, the largest cluster first; one that would cover a label already placed waits
   // until the reader zooms in.
   drawClusterLabels() {
     const s = this.state, v = this.view, alpha = s.highlight ? 0.55 : 1;
+    this.clusterBoxes = [];
     const order = this.A.clusters.map((c, k) => k).sort((a, b) => this.A.clusters[b].size - this.A.clusters[a].size || a - b);
     for (const k of order) {
       if (s.focus >= 0 && k !== s.focus) continue;
-      const c = this.A.clusters[k];
-      const x = (c.x - v.cx) * v.scale + this.w / 2, y = (c.y - v.cy) * v.scale + this.h / 2;
-      this.label(String(c.label), x, y, { font: `500 12.5px ${this.T.sans}`, size: 12.5, alpha });
+      const c = this.A.clusters[k], font = `500 12.5px ${this.T.sans}`;
+      let x = (c.x - v.cx) * v.scale + this.w / 2, y = (c.y - v.cy) * v.scale + this.h / 2;
+      const members = this.small[k];
+      if (members?.length) {
+        // Over a small cluster's points the label would hide them: it goes above them instead.
+        this.ctx.font = font;
+        const hw = this.ctx.measureText(String(c.label)).width / 2 + 10, hh = 14;
+        let top = Infinity, l = Infinity, r = -Infinity, covers = false;
+        for (const i of members) {
+          const [px, py] = this.toScreen(i), pr = this.pxRadius(i);
+          top = Math.min(top, py - pr); l = Math.min(l, px); r = Math.max(r, px);
+          if (Math.abs(px - x) < hw + pr && Math.abs(py - y) < hh + pr) covers = true;
+        }
+        if (covers) { x = (l + r) / 2; y = top - 14; }
+      }
+      const box = this.label(String(c.label), x, y, { font, size: 12.5, alpha });
+      if (box) this.clusterBoxes[k] = box;
     }
   }
 

@@ -1,7 +1,6 @@
 // pdf.js, loaded once, with its worker bundled beside the site.
 import * as pdfjs from "pdfjs-dist";
 import "pdfjs-dist/web/pdf_viewer.css";
-import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { resolve } from "./data.js";
 
 // In a one-file bundle the worker's code and the PDFs are carried in the page.
@@ -9,7 +8,8 @@ if (window.__PROOFLENS_WORKER__) {
   const blob = new Blob([window.__PROOFLENS_WORKER__], { type: "text/javascript" });
   pdfjs.GlobalWorkerOptions.workerSrc = URL.createObjectURL(blob);
 } else {
-  pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
+  // Resolved only here: a bundle runs this module from a Blob URL, against which no path resolves.
+  pdfjs.GlobalWorkerOptions.workerSrc = new URL("../../node_modules/pdfjs-dist/build/pdf.worker.min.mjs", import.meta.url).href;
 }
 
 const docs = new Map();

@@ -1,34 +1,36 @@
 <script>
   // The Map view: every declaration of the formalisation a point, drawn from the atlas document
-  // (`index.atlas`). Its code and its data are fetched only when the view opens
+  // (`index.atlas`). The view, its code and its data are fetched only when it opens
   // (lib/mapload.js, lib/data.js). The map is a display: it shows no status of its own.
   import { untrack, tick } from "svelte";
   import { loadAtlas, loadAtlasText } from "../lib/data.js";
-  import { loadMapCode } from "../lib/mapload.js";
+  import * as mapCode from "../lib/map/atlasmap.js";
   import { route, href } from "../lib/route.svelte.js";
   import MapCard from "./MapCard.svelte";
+  import MapTable from "./MapTable.svelte";
   let { index } = $props();
 
   const MODES = [["cluster", "Cluster"], ["steps", "Steps"], ["depth", "Depth"]];
   const ACTS = ["uses", "users", "chain", "depends", "dependents"];
 
-  let code = $state.raw(null), A = $state.raw(null), text = $state.raw(null), textError = $state(null);
+  const code = mapCode;
+  let A = $state.raw(null), text = $state.raw(null), textError = $state(null);
   let error = $state(null), noGL = $state(null);
   let host = $state(), left = $state(), right = $state(), bar = $state();
   let scene = $state.raw(null);
   let mode = $state(["steps", "depth"].includes(route.color) ? route.color : "cluster");
   let labels = $state(true), edges = $state(false), grey = $state(false), chain = $state(false);
   let focus = $state(-1), selected = $state(-1), act = $state(null), open = $state(false);
-  let q = $state(""), cursor = $state(0), hover = $state(null);
+  let q = $state(""), cursor = $state(0), hover = $state(null), said = $state("");
+  // The table instead of the drawing: chosen, or where WebGL is not available.
+  let asTable = $state(route.as === "table");
+  const table = $derived(asTable || !!noGL);
   let dark = $state(matchMedia("(prefers-color-scheme: dark)").matches);
   let phone = $state(matchMedia("(max-width: 820px)").matches);
   const fmt = (n) => Number(n).toLocaleString("en-US");
   const plural = (n, one, many = one + "s") => `${fmt(n)} ${n === 1 ? one : many}`;
 
-  Promise.all([loadMapCode(), loadAtlas(index)]).then(([m, doc]) => {
-    code = m;
-    A = new m.Atlas(doc);
-  }).catch((e) => { error = String(e.message || e); });
+  loadAtlas(untrack(() => index)).then((doc) => { A = new code.Atlas(doc); }).catch((e) => { error = String(e.message || e); });
 
   // The colours follow the reader's theme and width.
   $effect(() => {
@@ -46,6 +48,8 @@
       s = code.createScene(host, A, {
         onSelect: (i) => select(i, false),
         onHover: (i, x, y) => { hover = i >= 0 ? { i, x, y } : null; },
+        onKey: mapKey,
+        onLost: () => { noGL = "The browser stopped drawing the map, so its declarations are listed instead."; },
       });
     } catch (e) {
       if (e instanceof code.NoWebGL) noGL = e.message; else error = String(e.message || e);
@@ -107,17 +111,32 @@
     if (i >= 0) { query.set("decl", A.name[i]); if (A.ambiguous(i)) query.set("mod", A.moduleOf(i)); }
     if (m !== "cluster") query.set("color", m);
     if (i >= 0 && a) query.set("hl", a);
+    if (asTable) query.set("as", "table");
     const s = query.toString();
     return href(index.release, "map") + (s ? "?" + s : "");
   }
   // Choosing a declaration is a step of the reader's history; a colouring or a highlight only
   // changes the link of the step.
-  function select(i, fly) {
+  function select(i, fly, focusCard = false) {
     if (i !== selected) act = null;
     selected = i;
-    if (i >= 0) open = false;
+    if (i >= 0) { open = false; said = `${A.short[i]}: ${A.kindOf(i)} in cluster ${A.clusterOf(i)?.label ?? ""}`; }
     if (location.hash !== link(i)) location.hash = link(i);
-    if (i >= 0 && fly) flyTo(i);
+    if (i >= 0 && fly && !table) flyTo(i);
+    // Chosen from a list, the card takes the focus, so that the keyboard goes on from there.
+    if (i >= 0 && focusCard) tick().then(() => document.querySelector(".map-card h2")?.focus());
+  }
+  function showTable(on) { asTable = on; remember(); }
+  // The map's keys, while it has the focus: those of the scene, then N for the next declaration in
+  // view (Shift+N the one before) and Esc to close the card.
+  function mapKey(e) {
+    if (!scene || e.altKey || e.ctrlKey || e.metaKey) return;
+    if (scene.key(e)) { e.preventDefault(); return; }
+    if (e.key === "n" || e.key === "N") {
+      const j = scene.nextInView(selected, e.shiftKey);
+      if (j >= 0) select(j, false);
+      e.preventDefault();
+    } else if (e.key === "Escape" && selected >= 0) { select(-1, false); e.preventDefault(); }
   }
   // Flies once the card is drawn, so that the declaration lands in the room it leaves.
   function flyTo(i) { tick().then(() => { pad(); scene?.flyTo(i); }); }
@@ -164,16 +183,32 @@
   {:else if !A}
     <p class="state muted">Loading the map…</p>
   {:else}
-    <div class="map-canvas" bind:this={host}></div>
-    {#if noGL}
-      <p class="state nogl" role="alert">{noGL}</p>
+    <p class="sr-only" aria-live="polite">{said}</p>
+    {#if table}
+      <div class="table-pane" class:carded={selected >= 0}>
+        <header class="table-head">
+          <h1>{A.doc.project?.name || "Map"}</h1>
+          <p class="counts"><b>{fmt(counts.declarations)}</b> declarations · <b>{fmt(counts.dependencies)}</b> uses between them{hasMain ? " · " + unusedLabel : ""}</p>
+          {#if noGL}<p class="nogl" role="status">{noGL}</p>
+          {:else}<button class="switch" type="button" onclick={() => showTable(false)}>Show the map</button>{/if}
+        </header>
+        <MapTable {A} {selected} {hrefOf} {swatch} {hasMain} choose={(i) => select(i, false, true)} />
+        <p class="note">An edge means that Lean's term for one declaration mentions the other, in its statement or in its value. It does not show that a declaration states what the paper states: that takes a reviewer.</p>
+      </div>
+    {:else}
+    <!-- The map takes a tab stop and its own keys (an application, to a screen reader); its
+         content is in the table and the card, which are reached without it. -->
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+    <div class="map-canvas" bind:this={host} tabindex="0" role="application" aria-roledescription="map"
+      aria-label={`Map of ${fmt(counts.declarations)} declarations. Arrow keys move it, plus and minus zoom, 0 shows it all, N chooses the next declaration in view.`}></div>
     {/if}
-    {#if hover && hover.i !== selected}
+    {#if !table && hover && hover.i !== selected}
       <div class="tip" style:left={`${Math.min(hover.x + 14, (host?.clientWidth || 400) - 260)}px`} style:top={`${hover.y + 14}px`}>
         {A.short[hover.i]}<small>{A.kindOf(hover.i)} · {A.clusterOf(hover.i)?.label}</small>
       </div>
     {/if}
 
+    {#if !table}
     <div class="col left" class:open bind:this={left}>
       <section class="card head-card" bind:this={bar}>
         <div class="head">
@@ -183,6 +218,7 @@
           </button>
         </div>
         <p class="counts"><b>{fmt(counts.declarations)}</b> declarations · <b>{fmt(counts.dependencies)}</b> uses between them</p>
+        <button class="switch" type="button" onclick={() => showTable(true)}>Show as a table</button>
         <div class="search">
           <input type="search" bind:value={q} onkeydown={key} autocomplete="off" spellcheck="false" placeholder="Find a declaration"
             aria-label="Find a declaration on the map" role="combobox" aria-expanded={hits.length > 0} aria-controls="map-hits"
@@ -211,7 +247,7 @@
               <i style:background={`linear-gradient(90deg, ${ramp.join(",")})`}></i>
               {#if mode === "steps"}
                 <div><span>a main result</span><span>{plural(counts.max_steps, "step")} from one</span></div>
-                <div class="unreached"><i></i><span>used by none of the main results</span></div>
+                <div class="unreached"><i style:background={code.MARKS[dark ? "dark" : "light"].dim}></i><span>used by none of the main results</span></div>
               {:else}
                 <div><span>rests on nothing in the project</span><span>a chain of {fmt(counts.max_depth)} beneath it</span></div>
               {/if}
@@ -235,6 +271,7 @@
           {:else}
             <p class="small muted">No main results are named, so no declaration is measured from them.</p>
           {/if}
+          <p class="small muted keys">With the map focused: arrow keys move it, <kbd>+</kbd> and <kbd>−</kbd> zoom, <kbd>0</kbd> shows it all, <kbd>N</kbd> chooses the next declaration in view (<kbd>Shift</kbd>+<kbd>N</kbd> the one before) and <kbd>Esc</kbd> closes its card.</p>
         </div>
       </section>
       <section class="card legend fold">
@@ -264,11 +301,12 @@
         </details>
       </section>
     </div>
+    {/if}
 
     <div class="col right" bind:this={right}>
       {#if selected >= 0}
         <MapCard {A} {index} {text} {textError} i={selected} {act} {setAct} {hrefOf} {swatch} {basis}
-          go={(j) => select(j, true)} close={() => select(-1, false)} />
+          {table} go={(j) => select(j, true, true)} close={() => select(-1, false)} />
       {/if}
     </div>
   {/if}
@@ -276,16 +314,15 @@
 
 <style>
   .map-view {
-    --map-dim: #c4cad2; --map-star: #74d13c; --map-star-edge: #17451f;
     --map-grid: color-mix(in srgb, var(--border) 45%, var(--bg));
     --map-grid-strong: color-mix(in srgb, var(--border) 80%, var(--bg));
     --map-shadow: 0 1px 2px rgba(20, 20, 18, .06), 0 8px 28px rgba(20, 20, 18, .08);
     position: relative; height: 100%; min-height: 420px; overflow: hidden; font-size: 13px; line-height: 1.45;
   }
   @media (prefers-color-scheme: dark) {
-    :global(:root:not([data-theme="light"])) .map-view { --map-dim: #3d4442; --map-star: #7fdc45; --map-star-edge: #0e2a14; --map-shadow: 0 1px 2px rgba(0,0,0,.3), 0 10px 30px rgba(0,0,0,.35); }
+    :global(:root:not([data-theme="light"])) .map-view { --map-shadow: 0 1px 2px rgba(0,0,0,.3), 0 10px 30px rgba(0,0,0,.35); }
   }
-  :global(:root[data-theme="dark"]) .map-view { --map-dim: #3d4442; --map-star: #7fdc45; --map-star-edge: #0e2a14; --map-shadow: 0 1px 2px rgba(0,0,0,.3), 0 10px 30px rgba(0,0,0,.35); }
+  :global(:root[data-theme="dark"]) .map-view { --map-shadow: 0 1px 2px rgba(0,0,0,.3), 0 10px 30px rgba(0,0,0,.35); }
   .map-canvas {
     position: absolute; inset: 0; touch-action: none;
     background-color: var(--bg);
@@ -296,7 +333,17 @@
   .map-canvas :global(canvas) { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
   .map-canvas :global(.map-overlay) { cursor: grab; }
   .state { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; padding: 16px; text-align: center; }
-  .nogl { pointer-events: none; color: var(--muted); }
+  .nogl { color: var(--muted); margin: 0; }
+  .map-canvas:focus-visible { outline: 2px solid var(--focus); outline-offset: -3px; }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .switch { justify-self: start; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--text); padding: 3px 10px; min-height: 30px; font-size: 12.5px; cursor: pointer; margin: 0 0 10px; }
+  .switch:hover { border-color: var(--faint); }
+  .table-pane { position: absolute; inset: 0; overflow-x: hidden; overflow-y: auto; padding: 18px 16px 40px; display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 12px; }
+  .table-pane.carded { padding-right: 412px; }
+  .table-head { display: grid; gap: 4px; }
+  .table-head .counts { margin: 0; }
+  .keys kbd { font: 11px var(--mono); padding: 0 4px; border: 1px solid var(--border); border-radius: 3px; background: var(--surface-2); }
+  .keys { margin-top: 10px; }
 
   .col { position: absolute; top: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 12px; pointer-events: none; z-index: 2; }
   .left { left: 16px; width: 340px; }
@@ -331,7 +378,7 @@
   .ramp > i { display: block; height: 8px; border-radius: 2px; margin-bottom: 4px; }
   .ramp div { display: flex; justify-content: space-between; gap: 8px; }
   .ramp .unreached { justify-content: flex-start; align-items: center; margin-top: 4px; }
-  .ramp .unreached i { width: 10px; height: 10px; border-radius: 2px; background: var(--map-dim); }
+  .ramp .unreached i { width: 10px; height: 10px; border-radius: 2px; }
   .checks { display: flex; flex-wrap: wrap; gap: 4px 14px; }
   .checks label { display: inline-flex; gap: 6px; align-items: center; color: var(--muted); cursor: pointer; }
   .checks input { accent-color: var(--accent); margin: 0; min-height: 0; }
@@ -367,5 +414,7 @@
     .left:not(.open) .fold { display: none; }
     .left.open .legend { max-height: 40vh; }
     .right { top: auto; bottom: 10px; left: 12px; right: 12px; width: auto; max-height: 58%; }
+    .table-pane.carded { padding-right: 12px; padding-bottom: 60%; }
+    .table-pane { padding: 12px 12px 40px; }
   }
 </style>

@@ -29,11 +29,21 @@ export function clusterPalette(k, dark) {
 }
 
 const hex = (h) => [1, 3, 5].map((k) => parseInt(h.slice(k, k + 2), 16));
+const toHex = (rgb) => "#" + rgb.map((v) => v.toString(16).padStart(2, "0")).join("");
+// Each ramp runs through hues at one chroma with its lightness falling (rising, for depth in the
+// dark theme) evenly, so that its order reads in lightness alone, whatever the reader's colour
+// vision; and it stays clear of the grey of what the main results do not use.
+function oklchRamp([l0, l1], [h0, h1], c) {
+  return Array.from({ length: 6 }, (_, k) => toHex(oklch(l0 + ((l1 - l0) * k) / 5, c, h0 + ((h1 - h0) * k) / 5)));
+}
 export const RAMPS = {
-  steps: { light: ["#f2b33d", "#ee7a45", "#d9476b", "#a43392", "#5d2f9d", "#1e2a6c"],
-           dark: ["#ffe08a", "#fdb25b", "#f57c6b", "#d55aa0", "#9a6be0", "#6f8df5"] },
-  depth: { light: ["#9fdcd6", "#56bcc4", "#2b97b8", "#2a6ea9", "#2d478f", "#241f5d"],
-           dark: ["#3f5873", "#3d7ba4", "#3fa3bd", "#58c7c4", "#93e2c9", "#d6f7d5"] },
+  steps: { light: oklchRamp([0.8, 0.34], [85, 290], 0.16), dark: oklchRamp([0.95, 0.56], [90, 285], 0.13) },
+  depth: { light: oklchRamp([0.75, 0.3], [190, 275], 0.11), dark: oklchRamp([0.55, 0.94], [250, 160], 0.1) },
+};
+// The grey of what the main results do not use, and the main results' star.
+export const MARKS = {
+  light: { dim: "#dadde2", star: "#74d13c", starEdge: "#17451f" },
+  dark: { dim: "#3a403e", star: "#7fdc45", starEdge: "#0e2a14" },
 };
 export function rampStops(mode, dark) { return RAMPS[mode][dark ? "dark" : "light"]; }
 export function ramp(mode, dark, t) {

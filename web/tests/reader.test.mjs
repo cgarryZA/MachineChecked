@@ -23,6 +23,7 @@ import "./impact.test.mjs";
 import "./mainresults.test.mjs";
 import "./names.test.mjs";
 import "./workfile.test.mjs";
+import "./mappalette.test.mjs";
 import { chromium } from "playwright";
 import http from "node:http";
 import fs from "node:fs";
@@ -5634,7 +5635,7 @@ for (const width of [1300, 390]) {
   });
 }
 
-await mapTests({ check, origin, root, dir: "atlas", atlas: ATLAS.atlas, text: ATLAS.text, release: TOY.release, python: process.env.PYTHON || "python3" });
+await mapTests({ check, origin, root, dir: "atlas", atlas: ATLAS.atlas, text: ATLAS.text, release: TOY.release, python: process.env.PYTHON || "python3", frames });
 
 await browser.close();
 server.close();
