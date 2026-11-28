@@ -569,6 +569,54 @@ With submitted findings in a workspace, each unit also has a line counted in fin
 `check --json` gives the whole summary as `semantic`, and each claim's readings as its own
 `semantic`. The summary changes no status.
 
+## See the whole formalisation: the map
+
+`view` and `build` also write a map of the formalisation (`data/atlas.json`): every declaration
+of the project's built modules is a point, and every use of one declaration in another's
+statement or proof is an edge. The constants Lean generates (`_proof_1`, equation lemmas, a
+structure's constructor and fields) count as the declaration they belong to. For each
+declaration the map gives what it uses and what uses it, its depth (the longest chain of uses
+beneath it), how many declarations it rests on and how many rest on it, and its steps from the
+main results.
+
+**Main results.** Steps, and "used by none of the main results", are relative to the main
+results the map names: those you save with `machinechecked workspace main`, else the proofs of
+the accepted claims (a full assessment) or the declarations your links name (zero
+configuration), else the theorems nothing uses that rest on the most, which the map says the
+tool chose. A declaration no main result uses may be a library's other result, an example or
+an interface lemma.
+
+**Clusters** come from module names. Directories are the first levels, and the words of a file
+name further ones (`Ito/JumpFormulaClosure.lean` has the levels `Ito`, `Jump`, `Formula`,
+`Closure`; `C12Mollify` is `C12`, `Mollify`). Starting from the first level, the largest
+cluster is cut at its next level until there are about thirty and none holds more than a
+twelfth of the declarations; what a cut leaves too small to stand stays with its parent, as
+`Ito · other`. A label keeps directories apart and joins the words the members share
+(`Ito · JumpFormula`). The rule depends only on the module names, so the same project gets the
+same clusters. To name them yourself, list module prefixes in `machinechecked.toml`:
+
+```toml
+[[atlas.clusters]]
+label = "Bounds"
+prefixes = ["Toy.Bounds"]
+```
+
+Each declaration then goes to the longest prefix of its module; modules no prefix covers are
+listed as such and drawn as one cluster of their own.
+
+**Positions** are computed by the build, with no randomness but a hash of each declaration's
+name: the same project gives the same picture, and adding a lemma moves only declarations of
+its own cluster. Each declaration hangs from the declaration of its cluster that uses it most
+immediately; the declarations nothing in the cluster uses sit in rings around its centre, single
+declarations inside and large trees outside, and what each rests on fans outwards from it, a
+chain of lemmas in a line. Clusters that use one another lie near one another. For 100,000
+synthetic declarations with 600,000 uses the map takes about 22 seconds and 480 MB on one core
+(12 seconds of it counting what each declaration rests on); for 5,000 declarations, under a
+second.
+
+An edge means that Lean's term for one declaration mentions the other. It does not show that a
+declaration states what the paper states: that takes a reviewer. The map changes no status.
+
 ## Share or publish
 
 ```sh

@@ -477,6 +477,50 @@ The export keeps a passage's places and text only when its paper publishes its s
 Lean `text` only when every paper publishes its Lean, and a marker's `file` and `line` only
 with the reviews.
 
+## The map (`machinechecked/atlas@1`, `machinechecked/atlas-text@1`), derived
+
+`data/atlas.json` and `data/atlas-text.json` of a site, which `build` and `view` write in both
+modes and the index names as `atlas` (`atlas.schema.json`, `atlas-text.schema.json`; written by
+`atlas.py`). They are derived from the Lean facts the build's index keeps (the probe's `atlas`
+request, asked in the same sessions as the index) and from the site data written before them;
+no status, fingerprint or gate reads them. When the build has no map, the index gives the reason
+as `atlas_unavailable` (the project is not built, a module could not be loaded, or the stored
+facts predate the map).
+
+Declarations are numbered from 0; each per-declaration field is an array with one entry per
+declaration, and a declaration is referred to by its number. They are the declarations someone
+wrote, with what Lean generated folded into them (`folding.py`), in order of module, line and
+name.
+
+| Field | Content |
+|---|---|
+| `release`, `project` | the release of the site data, and the project's `name`, `commit`, `dirty` and `repository` |
+| `form` | `single`: everything in these two files |
+| `text` | the path of the text document |
+| `layout.version` | the version of the layout rule; positions change only with it, or with the project |
+| `closures` | how `depends_on` and `depended_on_by` were counted: `bitsets`, one set per strongly connected component (up to 20,000 declarations), or `batched` with its `batch`, 4,096 declarations at a time with no set per declaration kept; the counts are exact either way |
+| `counts` | `constants` (what the probe returned), `generated` (folded or looked through), `declarations`, `dependencies` (uses, each pair once), `statement_dependencies`, `used` and `unused` (reached from the main results or not), `max_depth`, `max_steps` |
+| `main_results` | `basis` (`saved`: an auditor's selection, with its `workspace`, `reviewer`, `by`, `at`, `pins` and `selected` as saved; `accepted-clauses`; `links`; `tool`), `rule` (the sentence of a basis other than `saved`), `problems` (as the saved selection reports them), `note`, `declarations`, `claims_of` (per main result, the claims it stands for), `left_out` (names the map has no declaration for), `star` |
+| `chain` | one longest chain of uses from `star` |
+| `kinds`, `modules` | the codes `declarations.kind` and `declarations.module` index |
+| `clusters` | `source` (`modules` or `configured`), `rule`, `unmatched_modules`, and `list`: each cluster's `label`, `size`, `used`, centre `x`, `y`, radius `r` and module `prefixes` |
+| `declarations` | `name` (as its author wrote it), `private`, `kind`, `module`, `line`, `end_line`, `cluster`, `x`, `y`, `tree` (the declaration it hangs from in the layout, or -1), `depth` (the longest chain beneath it, a cycle counting as one step), `steps` (from the nearest main result; null when none reaches it), `depends_on`, `depended_on_by`, `external` (constants outside the project its own terms mention), `folded`, `sorry` |
+| `edges` | `uses` (`offsets`, `targets`, and `statement`: 1 for a use in the declaration's statement) and `used_by` (`offsets`, `targets`): what declaration `i` uses is `targets[offsets[i]]` to `targets[offsets[i+1] - 1]` |
+| `claims` | per claim that names a mapped declaration, in the index's order: `id` and `declarations`, each `[number, role]`, the role the field that names it (`spec`, `accept`, `refute`, `witness`, `accept_from`, `def`, `link`); statuses are the index's |
+
+The main results are, in order: those the one workspace that saves any saves (`workspace main`;
+when several do, none of them, and `note` names them); else, in a full assessment, the proofs of
+the clauses of the formal claims whose status is accepted, and in zero configuration the
+declarations the links name; else the theorems no declaration uses that rest on the most (at
+most five), chosen by the tool and said to be. A saved selection is used even when the build
+lacks some of what it names; those are `left_out` and in `problems`. Saving other main results
+and writing the site again (`build`, or `site` from stored evidence) recomputes the steps and the
+unused count from the stored facts, with no Lean session.
+
+The text document holds, per declaration, `statement` (as Lean prints it, cut after 4,000
+characters with ` …` as `inspect`'s are, `statement_cut` 1 then; null when the index prints
+none) and `doc`, the docstring.
+
 ## Version map (`prooflens/version-map@1`), derived
 
 `machinechecked changes --map --json` (`engine/python/prooflens/version_map.py`). It matches the
