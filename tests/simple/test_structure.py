@@ -777,6 +777,14 @@ def test_the_readers_copy_ignores_what_the_tex_build_decides(tmp_path):
     write(tmp_path / "d" / "data", b"%PDF miktex", 102.25, "v-2", "f x", page=2)
     assert make.differences(tmp_path / "a" / "data", tmp_path / "d" / "data") == \
         ["index.json: differs (claims[0].anchor.page: 1 here, 2 committed)"]
+    # The version of MachineChecked that wrote the map names the build: a release changes it.
+    for d, version, x in (("a", "0.1.21", 1.5), ("b", "0.1.27", 1.5), ("c", "0.1.27", 2.5)):
+        (tmp_path / d / "data" / "atlas.json").write_text(json.dumps(
+            {"tool": {"name": "machinechecked", "version": version}, "x": [x]}))
+    assert make.differences(tmp_path / "a" / "data", tmp_path / "b" / "data") == []
+    assert make.differences(tmp_path / "a" / "data", tmp_path / "c" / "data") == \
+        ["atlas.json: differs (x[0]: 1.5 here, 2.5 committed)", "decls/k.json: differs "
+         '(value.text: "f x" here, "@f _ x" committed)']
 
 
 @needs_lean

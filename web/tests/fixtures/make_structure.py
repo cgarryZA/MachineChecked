@@ -68,8 +68,9 @@ def _without_tex(v, in_anchor: bool = False):
 
 def _comparable(p: Path) -> bytes:
     """A file's content as the check compares it: without the time of the build that wrote it
-    (the index's `created`) or what the TeX installation decides (`_without_tex`); a PDF is
-    compared by its presence only."""
+    (the index's `created`), the version of MachineChecked that wrote the map (`atlas.json`'s
+    `tool.version`) or what the TeX installation decides (`_without_tex`); a PDF is compared by
+    its presence only."""
     if p.suffix == ".pdf":
         return b""
     data = p.read_bytes()
@@ -78,6 +79,10 @@ def _comparable(p: Path) -> bytes:
     v = json.loads(data)
     if p.name == "index.json" and p.parent.name == "data":
         v.pop("created", None)
+    if p.name == "atlas.json" and isinstance(v.get("tool"), dict):
+        # The version of MachineChecked that wrote the map names the build, as the release
+        # does: a new version of the engine is not a change of the data.
+        v["tool"] = {k: x for k, x in v["tool"].items() if k != "version"}
     return json.dumps(_without_tex(v), sort_keys=True).encode()
 
 
