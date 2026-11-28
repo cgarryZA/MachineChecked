@@ -9,6 +9,10 @@
 //                            choose the readings shown and filter the claims
 //   #/claim/<claim>          the passport alone
 //   #/changes                what changed between releases
+//   #/map                    the map of the formalisation; `?decl=<name>` (with `&mod=<module>`
+//                            when several modules declare the name) chooses a declaration,
+//                            `&color=steps|depth` a colouring and `&hl=<action>` its card's
+//                            highlight (lib/map/atlas.js `highlight`)
 //   #/review                 the review queue; `?unit=<unit id>` or `?claim=<claim>` opens it at
 //                            that unit, or at the first unit of that claim
 //
@@ -23,6 +27,7 @@ function parse(hash) {
   const [path, query = ""] = hash.split("?");
   const params = new URLSearchParams(query);
   const state = { inspection: params.getAll("inspect"), at: params.get("at"), target: params.get("claim"), unit: params.get("unit"), show: params.get("show"), readerSeen: params.get("seen") === "lean",
+    decl: params.get("decl"), mod: params.get("mod"), color: params.get("color"), hl: params.get("hl"),
     filters: Object.fromEntries(OVERVIEW_FILTERS.map((k) => [k, params.get(k)])) };
   let parts = path.replace(/^#\/?/, "").split("/").map((s) => { try { return decodeURIComponent(s); } catch { return s; } });
   let release = null;
@@ -35,6 +40,7 @@ function parse(hash) {
   if (view === "claim") return { ...state, release, view: "claim", claim: rest.join("/") };
   if (view === "changes") return { ...state, release, view: "changes" };
   if (view === "review") return { ...state, release, view: "review" };
+  if (view === "map") return { ...state, release, view: "map" };
   if (view === "overview" || view === "coverage") return { ...state, release, view: "coverage" };
   return { ...state, release, view: "read", paper: null, claim: null };
 }
