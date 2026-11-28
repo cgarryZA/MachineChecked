@@ -396,6 +396,38 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
   const made = spawnSync(python, ["-c", "import sys; from pathlib import Path; from prooflens.bundle import bundle; bundle(Path(sys.argv[1]), Path(sys.argv[2]))",
     path.join(root, dir), bundled], { encoding: "utf8" });
   if (made.status !== 0) throw new Error("the engine could not bundle the map's site:\n" + made.stderr);
+  // The ordinary views of the same bundle, then the map, in one page: the reader's own script
+  // runs from memory in a bundle, and the pdf.js worker from the page's own code.
+  await check("a one-file bundle of the toy example works from disk: overview, comparison, PDF and map", 1300, async (pg) => {
+    const asked = [];
+    pg.on("request", (r) => { if (!/^(file|data|blob):/.test(r.url())) asked.push(r.url()); });
+    const page = pathToFileURL(bundled).href;
+    await pg.goto(page + `#/r/${release}/overview`);
+    await pg.locator(".coverage .claims li").first().waitFor();
+    // A claim's comparison: the paper's passage beside its Lean.
+    await pg.evaluate((h) => { location.hash = h; }, `#/r/${release}/read/T/${encodeURIComponent("T:thm:bound")}`);
+    await pg.waitForSelector(".claim-view h1");
+    await pg.locator(".claim-view section.paper").first().waitFor();
+    assert.match(await pg.locator(".claim-view section.paper").first().textContent(), /\S/, "the paper's passage");
+    await pg.locator(".claim-view .lean .block").first().waitFor();
+    assert.match(await pg.locator(".claim-view .lean").first().textContent(), /thm_bound/, "its Lean");
+    // The paper's PDF: a page drawn, and its text read by the worker.
+    await pg.evaluate((h) => { location.hash = h; }, `#/r/${release}/read/T`);
+    await pg.locator(".pdf [data-page] .textLayer span").first().waitFor({ timeout: 15000 });
+    const drawn = await pg.locator(".pdf [data-page] canvas").first().evaluate((c) => {
+      const d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
+      for (let k = 0; k < d.length; k += 4) if (d[k] < 200 || d[k + 1] < 200 || d[k + 2] < 200) return true;
+      return false;
+    });
+    assert.ok(drawn, "a page of the PDF is drawn");
+    // Then the map, in the same page.
+    await pg.getByRole("link", { name: "Map", exact: true }).click();
+    await pg.waitForFunction(() => document.querySelector(".map-canvas")?.__scene, null, { timeout: 15000 });
+    await clickPoint(pg, "Toy.Acceptance.thm_bound");
+    await pg.waitForFunction(() => document.querySelector(".map-card .statement"));
+    assert.deepEqual(asked, []);
+  });
+
   await check("a one-file bundle opens the map with no request", 1300, async (pg) => {
     const asked = [];
     pg.on("request", (r) => { if (!/^(file|data|blob):/.test(r.url())) asked.push(r.url()); });
