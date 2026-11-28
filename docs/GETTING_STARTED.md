@@ -646,6 +646,10 @@ synthetic declarations with 600,000 uses the map takes about 22 seconds and 480 
 (12 seconds of it counting what each declaration rests on); for 5,000 declarations, under a
 second.
 
+In a Lake project with no paper, `view` and `build` show the map alone. `machinechecked inspect
+--all` prints the same measures from the last build, for scripts and agents
+([AGENTS.md](AGENTS.md#the-map-what-rests-on-what)).
+
 An edge means that Lean's term for one declaration mentions the other. It does not show that a
 declaration states what the paper states: that takes a reviewer. The map changes no status.
 
