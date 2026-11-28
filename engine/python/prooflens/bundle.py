@@ -1,7 +1,8 @@
 """One self-contained HTML file of a site, readable straight from disk.
 
 Browsers refuse `fetch` from pages opened as files, so the bundle carries everything in the page:
-the app's script and styles (fonts as data URIs, WOFF2 only), the pdf.js worker's code, every
+the app's script and styles (fonts as data URIs, WOFF2 only), the code of the Map view (a chunk
+a served site fetches when the view opens), the pdf.js worker's code, every
 data file of the site in `window.__PROOFLENS__` (keyed by the path the app would fetch), and the
 PDFs, base64, in `window.__PROOFLENS_PDF__`. The data scripts come first, so they are defined
 before the app (a deferred module) runs.
@@ -41,6 +42,13 @@ def _inline_css(css: str, assets: Path) -> str:
 
 
 CONTENT_LIMIT = 8_000_000
+
+
+def _chunks(site: Path, main: str) -> dict[str, str]:
+    """The app's other script chunks (the Map view's code, fetched by a served site when the view
+    opens), as text keyed by their path: a bundle runs them from memory (web/src/lib/mapload.js)."""
+    return {str(f.relative_to(site)): f.read_text(encoding="utf-8")
+            for f in sorted((site / "assets").glob("*.js")) if str(f.relative_to(site)) != main}
 
 
 def bundle(site: Path, out: Path, title: str | None = None,
@@ -83,6 +91,10 @@ def bundle(site: Path, out: Path, title: str | None = None,
             _script_safe(json.dumps(data, ensure_ascii=False, separators=(",", ":"))) +
             ";</script>",
             "<script>window.__PROOFLENS_PDF__ = " + json.dumps(pdfs) + ";</script>"]
+    chunks = _chunks(site, js_src.group(1))
+    if chunks:
+        head.append("<script>window.__PROOFLENS_CHUNKS__ = " +
+                    _script_safe(json.dumps(chunks, ensure_ascii=False)) + ";</script>")
     if worker:
         head.append("<script>window.__PROOFLENS_WORKER__ = " +
                     _script_safe(json.dumps(worker.read_text(encoding="utf-8"))) + ";</script>")

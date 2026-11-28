@@ -569,6 +569,26 @@ With submitted findings in a workspace, each unit also has a line counted in fin
 `check --json` gives the whole summary as `semantic`, and each claim's readings as its own
 `semantic`. The summary changes no status.
 
+## See the formalisation as a map
+
+When the build has mapped the Lean project, the header offers **Map**: every declaration of the
+project is a point, placed in a burst with the others of its module, and its link to the
+declaration it hangs from is drawn faintly. Drag to move, scroll or pinch to zoom; names appear
+once you zoom in.
+
+- **Find a declaration** searches names, the most used first, and flies to the one chosen.
+- **Colour by** cluster, by **steps** from the nearest main result, or by **depth** (the
+  longest chain of uses beneath a declaration). The main results are starred; **Grey what the
+  main results do not use**, **Every use** and **Longest chain** are on request.
+- Choose a point to open its card: its docstring and statement, its kind, length, module and
+  source at the commit the map was computed from, and what it uses (marking the uses in its
+  statement) and what uses it. Each list, the shortest chain from a main result, everything it
+  depends on and everything that depends on it can be drawn on the map.
+- The address names the declaration, the colouring and the highlight, pinned to the release, so
+  a link opens the same view.
+
+The map's code is loaded only when the view opens; a one-file bundle carries it.
+
 ## Share or publish
 
 ```sh
