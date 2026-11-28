@@ -586,6 +586,14 @@ once you zoom in.
   depends on and everything that depends on it can be drawn on the map.
 - The address names the declaration, the colouring and the highlight, pinned to the release, so
   a link opens the same view.
+- **Claim** colours the declarations the audit's claims name (a statement, a proof, a witness,
+  a refutation, a definition mapped to the paper) with each claim's status, exactly as the
+  claim's page shows it; a declaration two claims name is drawn as such, and its card shows both.
+  What those declarations rest on is marked as used by them, which is a use in Lean, not a
+  status. The card names each claim with its status chip and links to its comparison, and each
+  cluster says how many claims have declarations in it.
+- From a claim's comparison, **Show on the map** (in its ⋯ menu) opens the map on the claim's
+  declarations and everything they depend on.
 - **Show as a table** lists the same declarations with their kind, cluster, uses, users, depth,
   steps from a main result, and what they depend on and what depends on them; sort by any
   column, filter by name or cluster, and choose a row to open its card. In the card, what a
