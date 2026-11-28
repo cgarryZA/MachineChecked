@@ -6,6 +6,7 @@
   import { moduleSourceUrl, sourceLabel, sourceTitle } from "../lib/issue.js";
   import StatusChip from "./StatusChip.svelte";
   import { ROLES } from "../lib/map/claims.js";
+  import { paragraphs } from "../lib/map/doc.js";
   let { A, index, text, textError, i, act, setAct, hrefOf, swatch, basis, go, close, table = false, join = null, claimHref } = $props();
 
   const fmt = (n) => Number(n).toLocaleString("en-US");
@@ -30,8 +31,8 @@
   // or for a private repository in a published audit.
   const project = $derived({ ...index, project: { ...(index.project || {}), commit: A.doc.project?.commit || null } });
   const source = $derived(AUDIT && index.project?.repository_private ? null : moduleSourceUrl(project, A.moduleOf(i), A.column("line", i)));
-  // Docstring text: paragraphs, and `code` in backquotes set in the code face.
-  const paragraphs = $derived((t?.doc || "").trim().split(/\n{2,}/).filter(Boolean).map((p) => p.split("`")));
+  // Docstring text: paragraphs, with `code`, **strong** and *emphasis* drawn as such, as text.
+  const docParagraphs = $derived(paragraphs(t?.doc));
   const actions = $derived([
     ["uses", "What it uses", uses.length ? `${fmt(uses.length)} · ${fmt(inStatement.size)} in its statement` : "none", !uses.length],
     ["users", "What uses it", users.length ? fmt(users.length) : "none", !users.length],
@@ -61,8 +62,8 @@
   </div>
   {#if t?.doc}
     <div class="doc">
-      {#each paragraphs as parts}
-        <p>{#each parts as part, k}{#if k % 2}<code>{part}</code>{:else}{part}{/if}{/each}</p>
+      {#each docParagraphs as runs}
+        <p>{#each runs as r}{#if r.mark === "code"}<code>{r.text}</code>{:else if r.mark === "strong"}<strong>{r.text}</strong>{:else if r.mark === "em"}<em>{r.text}</em>{:else}{r.text}{/if}{/each}</p>
       {/each}
     </div>
   {/if}

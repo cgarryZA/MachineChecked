@@ -107,8 +107,11 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
     const marked = N.findIndex((_, k) => (text.doc[k] || "").includes("<img"));
     await clickPoint(pg, N[marked]);
     await pg.waitForFunction((n) => document.querySelector(".map-card")?.dataset.decl === n, N[marked]);
-    assert.equal(await card(pg).locator(".doc").textContent(), text.doc[marked]);
+    // Its marks are drawn, and the rest is its text: the tags are shown, not read.
+    assert.equal(await card(pg).locator(".doc").textContent(), text.doc[marked].replace(/\*\*|\*|`/g, ""));
     assert.equal(await card(pg).locator(".doc img, .doc b").count(), 0);
+    assert.deepEqual(await card(pg).locator(".doc strong, .doc em, .doc code").evaluateAll((es) => es.map((e) => [e.tagName, e.textContent])),
+      [["STRONG", "strong"], ["EM", "emphasis"], ["CODE", "code"]]);
     assert.equal(await pg.evaluate(() => window.__atlasInjected), undefined);
     // Clicking empty paper closes the card.
     await pg.mouse.click(...(await emptySpot(pg)));
@@ -160,6 +163,16 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
     const unused = await pg.locator("[data-unused]").textContent();
     assert.equal(unused, `${atlas.counts.unused} declarations used by none of the 1 main result (the proofs of accepted claims)`);
     assert.doesNotMatch(await pg.locator(".map-view").textContent(), /\bdead\b/i);
+    // Beside the clusters: what an edge is and is not, with the guide; every count of use by the
+    // main results names them.
+    const note = pg.locator(".legend [data-map-note]");
+    assert.equal((await note.textContent()).replace(/\s+/g, " ").trim(), "An edge means Lean's term for one declaration mentions the other. It does not show that a declaration states what the paper states: that takes a reviewer. What the map shows ↗");
+    assert.match(await note.getByRole("link").getAttribute("href"), /docs\/GETTING_STARTED\.md#see-the-formalisation-as-a-map$/);
+    const mains = "the 1 main result (the proofs of accepted claims)";
+    assert.match(await pg.locator("[data-cluster-note]").textContent(), new RegExp(`how many of them ${mains.replace(/[()]/g, "\\$&")} uses`));
+    for (const row of await pg.locator(".clusters em").allTextContents()) assert.ok(row.includes(` used by ${mains}`), row);
+    await pg.getByRole("button", { name: "Steps", exact: true }).click();
+    assert.ok((await pg.locator("[data-ramp=steps]").textContent()).includes(`used by none of ${mains}`));
   });
 
   await check("the map's three colourings each have a legend and a link", 1300, async (pg) => {
@@ -179,7 +192,7 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
       if (mode === "steps") {
         const dim = await scene(pg, (s, k) => [s.T.dim, Array.from(s.colors.slice(4 * k, 4 * k + 3))], unreached);
         assert.deepEqual(dim[1], dim[0], "what no main result reaches is grey");
-        assert.match(await pg.locator("[data-ramp=steps]").textContent(), /used by none of the main results/);
+        assert.match(await pg.locator("[data-ramp=steps]").textContent(), /used by none of the 1 main result \(the proofs of accepted claims\)/);
       }
     }
     assert.deepEqual(await colours(), byCluster);

@@ -83,7 +83,7 @@ export function makeAtlas({ declarations = 48, seed = 7, release = "r-46b17c226b
     decls.push({ name, module, kind, st: [], val: [], doc: rnd() < 0.3 ? `A ${pick(WORDS).toLowerCase()} lemma about ${pick(WORDS).toLowerCase()}s.` : null });
   }
   // One docstring with markup in it, which the reader must show as text.
-  if (decls.length > TOY.length) decls[TOY.length].doc = "Markup is text here: <img src=x onerror=\"window.__atlasInjected = 1\"> and <b>bold</b>.";
+  if (decls.length > TOY.length) decls[TOY.length].doc = "Markup is text here: <img src=x onerror=\"window.__atlasInjected = 1\"> and <b>bold</b>, with **strong** words and *emphasis* in `code`.";
   // Order by module, then line, then name, as the engine orders them; lines in module order.
   const modList = [...modules].sort();
   const byModule = new Map(modList.map((m) => [m, []]));

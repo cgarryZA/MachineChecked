@@ -498,7 +498,7 @@ class Scene {
     const ctx = this.ctx;
     ctx.font = `${font}`;
     const w = ctx.measureText(text).width + 2 * pad[0], h = size + 2 * pad[1];
-    const left = anchor === "middle" ? x - w / 2 : x;
+    const left = anchor === "middle" ? x - w / 2 : anchor === "end" ? x - w : x;
     const box = { l: left, r: left + w, t: y - h / 2, b: y + h / 2 };
     if (box.r < 0 || box.l > this.w || box.b < 0 || box.t > this.h) return null;
     if (!force && this.placed.some((p) => box.l < p.r + 3 && box.r > p.l - 3 && box.t < p.b + 2 && box.b > p.t - 2)) return null;
@@ -539,9 +539,16 @@ class Scene {
     }
   }
 
+  // The starred main result's name, to the right of its star; on the left when the right would
+  // run off the map or under a panel.
   drawStarLabel(i) {
-    const [x, y] = this.toScreen(i);
-    this.label(this.A.short[i], x + 20, y, { font: `600 19px ${this.T.serif}`, size: 19, anchor: "start", pad: [7, 3], force: true });
+    const [x, y] = this.toScreen(i), font = `600 19px ${this.T.serif}`;
+    this.ctx.font = font;
+    const w = this.ctx.measureText(this.A.short[i]).width + 14, h = 25;
+    const free = (l) => l >= 4 && l + w <= this.w - 4 &&
+      !(this.obstacles || []).some((b) => l < b.r && l + w > b.l && y - h / 2 < b.b && y + h / 2 > b.t);
+    const right = free(x + 20) || !free(x - 20 - w);
+    this.starLabel = this.label(this.A.short[i], right ? x + 20 : x - 20, y, { font, size: 19, anchor: right ? "start" : "end", pad: [7, 3], force: true });
   }
 
   // Once the reader has zoomed in: the names of the declarations in view, the highlighted and
@@ -558,8 +565,13 @@ class Scene {
     for (const i of seen) {
       if (shown >= MAX_NAMES) break;
       if (i === A.star) continue;
-      const [x, y] = this.toScreen(i);
-      if (this.label(A.short[i], x + this.pxRadius(i) + 5, y, { font: `500 11px ${this.T.mono}`, size: 11, anchor: "start", pad: [4, 2], bg: 0.8 })) shown++;
+      const [x, y] = this.toScreen(i), r = this.pxRadius(i) + 5;
+      const opts = { font: `500 11px ${this.T.mono}`, size: 11, pad: [4, 2], bg: 0.8 };
+      // To the right of its point; on the left when that runs off the map or under a panel.
+      this.ctx.font = opts.font;
+      const w = this.ctx.measureText(A.short[i]).width + 8;
+      const right = x + r + w <= this.w - 4 && !(this.obstacles || []).some((b) => x + r < b.r && x + r + w > b.l && y - 9 < b.b && y + 9 > b.t);
+      if (this.label(A.short[i], right ? x + r : x - r, y, { ...opts, anchor: right ? "start" : "end" })) shown++;
     }
   }
 
