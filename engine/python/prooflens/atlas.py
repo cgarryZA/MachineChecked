@@ -376,6 +376,38 @@ SPREAD, GRAVITY_X, GRAVITY_Y = 0.98, 0.006, 0.011
 STEPS = 600
 
 
+# The layout uses only + - * / and square roots, which IEEE 754 rounds correctly on every
+# machine, so that the same project gives bit for bit the same positions everywhere; directions
+# and lengths come from the functions below, not from the platform's mathematical library.
+TAU = 6.283185307179586
+
+
+def _cos_sin(a: float) -> tuple[float, float]:
+    """The cosine and sine of `a`: the angle reduced to a turn, divided by 2**10, a Taylor
+    series there, then doubled back ten times."""
+    a = a - TAU * math.floor(a / TAU)
+    h = a / 1024.0
+    h2 = h * h
+    c = 1.0 - h2 / 2.0 * (1.0 - h2 / 12.0 * (1.0 - h2 / 30.0 * (1.0 - h2 / 56.0)))
+    s = h * (1.0 - h2 / 6.0 * (1.0 - h2 / 20.0 * (1.0 - h2 / 42.0 * (1.0 - h2 / 72.0))))
+    for _ in range(10):
+        c, s = c * c - s * s, 2.0 * s * c
+    return c, s
+
+
+def _ln1p(x: float) -> float:
+    """log(1 + x) for x >= 0: twenty square roots, then a short series."""
+    y = 1.0 + x
+    for _ in range(20):
+        y = math.sqrt(y)
+    t = y - 1.0
+    return 1048576.0 * t * (1.0 - t * (0.5 - t * (1.0 / 3.0 - t / 4.0)))
+
+
+def _norm(dx: float, dy: float) -> float:
+    return math.sqrt(dx * dx + dy * dy)
+
+
 def unit(name: str, salt: str = "") -> float:
     """A number in [0, 1) fixed by a name: the layout's only randomness."""
     h = hashlib.sha256((salt + "\0" + name).encode()).digest()
@@ -423,8 +455,9 @@ def layout(n: int, names: list[str], uses: list[list[int]], users: list[list[int
             room = -(-len(bands[b]) // 4) * 4
             for r in sorted(bands[b], key=lambda v: names[v]):
                 rad = ROOT_STEP * math.sqrt(inner + 0.35 + unit(names[r], "ring") * room)
-                ang = 2 * math.pi * unit(names[r], "root")
-                x[r], y[r] = rad * math.cos(ang), rad * math.sin(ang)
+                ang = TAU * unit(names[r], "root")
+                co, si = _cos_sin(ang)
+                x[r], y[r] = rad * co, rad * si
                 stack.append((r, ang))
             inner += room
         while stack:
@@ -440,14 +473,15 @@ def layout(n: int, names: list[str], uses: list[list[int]], users: list[list[int
                 off = 0.0 if k == 1 else cone * (s / (k - 1) - 0.5)
                 wobble = (unit(names[v], "angle") - 0.5) * (0.5 if k == 1 else 0.5 * cone / k)
                 a = direction + off + wobble
-                reach = CHAIN_STEP if k == 1 else BRANCH_STEP + BRANCH_GROW * math.log1p(size[v])
+                reach = CHAIN_STEP if k == 1 else BRANCH_STEP + BRANCH_GROW * _ln1p(size[v])
                 length = reach * (0.75 + 0.5 * unit(names[v], "len"))
-                x[v] = x[p] + length * math.cos(a)
-                y[v] = y[p] + length * math.sin(a)
+                co, si = _cos_sin(a)
+                x[v] = x[p] + length * co
+                y[v] = y[p] + length * si
                 stack.append((v, a))
     radius = []
     for c in range(n_clusters):
-        rs = sorted(math.hypot(x[v], y[v]) for v in members[c]) or [1.0]
+        rs = sorted(_norm(x[v], y[v]) for v in members[c]) or [1.0]
         # Rounded up to a quarter, so that a small change in a cluster moves no centre.
         radius.append(max(1.5, math.ceil(rs[int(0.8 * (len(rs) - 1))] * 4) / 4))
     weight: Counter = Counter()
@@ -457,10 +491,11 @@ def layout(n: int, names: list[str], uses: list[list[int]], users: list[list[int
                 weight[tuple(sorted((cluster[v], cluster[w])))] += 1
     # The pull between two clusters grows with the uses between them in powers of two.
     weight = Counter({k: 1 << (w.bit_length() - 1) for k, w in weight.items()})
-    golden = math.pi * (3 - math.sqrt(5))
+    golden = TAU / 2.0 * (3.0 - math.sqrt(5.0))
     scale = sum(radius) / max(1, n_clusters)
-    cx = [1.9 * scale * math.sqrt(c) * math.cos(c * golden) for c in range(n_clusters)]
-    cy = [1.9 * scale * math.sqrt(c) * math.sin(c * golden) for c in range(n_clusters)]
+    turn = [_cos_sin(c * golden) for c in range(n_clusters)]
+    cx = [1.9 * scale * math.sqrt(c) * turn[c][0] for c in range(n_clusters)]
+    cy = [1.9 * scale * math.sqrt(c) * turn[c][1] for c in range(n_clusters)]
     top = max(weight.values(), default=1)
     pairs = sorted(weight.items())
     for step in range(STEPS):
@@ -468,8 +503,8 @@ def layout(n: int, names: list[str], uses: list[list[int]], users: list[list[int
         fx, fy = [0.0] * n_clusters, [0.0] * n_clusters
         for (a, b), wt in pairs:
             dx, dy = cx[b] - cx[a], cy[b] - cy[a]
-            d = math.hypot(dx, dy) or 1e-9
-            pull = 0.02 * (wt / top) ** 0.5 * max(0.0, d - (radius[a] + radius[b]))
+            d = _norm(dx, dy) or 1e-9
+            pull = 0.02 * math.sqrt(wt / top) * max(0.0, d - (radius[a] + radius[b]))
             fx[a] += pull * dx / d
             fy[a] += pull * dy / d
             fx[b] -= pull * dx / d
@@ -479,7 +514,7 @@ def layout(n: int, names: list[str], uses: list[list[int]], users: list[list[int
             fy[a] -= GRAVITY_Y * cy[a]
             for b in range(a + 1, n_clusters):
                 dx, dy = cx[b] - cx[a], cy[b] - cy[a]
-                d = math.hypot(dx, dy) or 1e-9
+                d = _norm(dx, dy) or 1e-9
                 gap = SPREAD * (radius[a] + radius[b]) - d
                 if gap > 0:
                     push = 0.5 * gap

@@ -772,9 +772,11 @@ def test_the_readers_copy_ignores_what_the_tex_build_decides(tmp_path):
     write(tmp_path / "b" / "data", b"%PDF miktex", 102.25, "v-2", "f x")
     assert make.differences(tmp_path / "a" / "data", tmp_path / "b" / "data") == []
     write(tmp_path / "c" / "data", b"%PDF miktex", 102.25, "v-2", "@f _ x")
-    assert make.differences(tmp_path / "a" / "data", tmp_path / "c" / "data") ==         ["decls/k.json: differs"]
+    assert make.differences(tmp_path / "a" / "data", tmp_path / "c" / "data") == \
+        ['decls/k.json: differs (value.text: "f x" here, "@f _ x" committed)']
     write(tmp_path / "d" / "data", b"%PDF miktex", 102.25, "v-2", "f x", page=2)
-    assert make.differences(tmp_path / "a" / "data", tmp_path / "d" / "data") == ["index.json: differs"]
+    assert make.differences(tmp_path / "a" / "data", tmp_path / "d" / "data") == \
+        ["index.json: differs (claims[0].anchor.page: 1 here, 2 committed)"]
 
 
 @needs_lean

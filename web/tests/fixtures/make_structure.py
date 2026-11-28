@@ -81,16 +81,38 @@ def _comparable(p: Path) -> bytes:
     return json.dumps(_without_tex(v), sort_keys=True).encode()
 
 
+def _paths(a, b, at: str = "", out: list | None = None, limit: int = 5) -> list[str]:
+    """The first `limit` places where two JSON values differ, as dotted paths."""
+    out = [] if out is None else out
+    if len(out) >= limit:
+        return out
+    if isinstance(a, dict) and isinstance(b, dict):
+        for k in sorted(set(a) | set(b)):
+            _paths(a.get(k), b.get(k), f"{at}.{k}" if at else k, out, limit)
+    elif isinstance(a, list) and isinstance(b, list) and len(a) == len(b):
+        for i, (x, y) in enumerate(zip(a, b)):
+            _paths(x, y, f"{at}[{i}]", out, limit)
+    elif a != b:
+        out.append(f"{at or '(top)'}: {json.dumps(a)[:60]} here, {json.dumps(b)[:60]} committed")
+    return out
+
+
 def differences(made: Path, committed: Path) -> list[str]:
     """How the data `made` and the data `committed` differ: the files only one of them has, and
-    those whose content is not the same (`_comparable`)."""
+    those whose content is not the same (`_comparable`), with the first places a JSON file
+    differs."""
     def files(d):
         return {p.relative_to(d).as_posix() for p in d.rglob("*") if p.is_file()}
     a, b = files(made), files(committed)
-    return ([f"{f}: not committed" for f in sorted(a - b)]
-            + [f"{f}: committed, no longer made" for f in sorted(b - a)]
-            + [f"{f}: differs" for f in sorted(a & b)
-               if _comparable(made / f) != _comparable(committed / f)])
+    out = ([f"{f}: not committed" for f in sorted(a - b)]
+           + [f"{f}: committed, no longer made" for f in sorted(b - a)])
+    for f in sorted(a & b):
+        x, y = _comparable(made / f), _comparable(committed / f)
+        if x == y:
+            continue
+        where = _paths(json.loads(x), json.loads(y)) if f.endswith(".json") else []
+        out.append(f"{f}: differs" + (f" ({'; '.join(where)})" if where else ""))
+    return out
 
 
 def main() -> None:
