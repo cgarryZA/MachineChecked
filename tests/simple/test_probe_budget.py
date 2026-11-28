@@ -43,7 +43,8 @@ def test_a_large_closure_and_a_failing_request_do_not_stop_the_probe(tmp_path, t
     query = {"scope_roots": ["Big"], "spec_prefix": "", "accept_prefix": "",
              "allowed_axioms": [], "max_heartbeats": BUDGET,
              "requests": [{"kind": "link", "name": n} for n in ("Big.top", "Big.huge", "Big.small")]
-             + [{"kind": "index", "name": ""}, {"kind": "deps", "name": "Big.huge"}]}
+             + [{"kind": "index", "name": ""}, {"kind": "deps", "name": "Big.huge"},
+                {"kind": "atlas", "name": "", "statements": True}]}
     recs = probe.lean_session(root, ["Big"], query, lambda ls: [json.loads(l) for l in ls])
     links = {r["name"]: r for r in recs if r["record"] == "link"}
     assert links["Big.top"]["errors"] == [] and len(links["Big.top"]["closure"]) == CHAIN
@@ -56,6 +57,14 @@ def test_a_large_closure_and_a_failing_request_do_not_stop_the_probe(tmp_path, t
     assert set(nodes) == {"Big.huge", "Big.d0"} and nodes["Big.d0"]["type"] == "Nat"
     (deps,) = [r for r in recs if r["record"] == "deps"]
     assert deps["errors"] == [] and deps["reached"] == 2
+    # The map's request prints each statement under its own budget: the one too deep to print
+    # gets what Lean could print of it, and every constant is still answered.
+    (atlas,) = [r for r in recs if r["record"] == "atlas"]
+    decls = {r["name"]: r for r in recs if r["record"] == "atlas-decl"}
+    assert atlas["errors"] == [] and atlas["count"] == len(decls) >= CHAIN + 3
+    assert decls["Big.small"]["statement"] == "Big.d0 = Big.d0"
+    assert isinstance(decls["Big.huge"]["statement"], str)
+    assert decls["Big.d1"]["value_uses"] == ["Big.d0"]
     assert recs[-1]["record"] == "done"
 
 
