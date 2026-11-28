@@ -52,18 +52,20 @@ def reached(by: dict, roots: list[str]) -> set[str]:
 
 @needs_lean
 def test_every_constant_once_with_what_it_uses(toy_lean):
-    out = atlas.extract(toy_lean, statements=True)
+    out = atlas.extract(toy_lean)
     recs = out["records"]
     by = {r["name"]: r for r in recs}
-    # One record per constant, and the session's own count agrees.
-    assert len(by) == len(recs) == out["constants"] == sum(out["counts"].values())
+    # One record per constant.
+    assert len(by) == len(recs) == out["constants"]
     assert out["modules"] == ["Toy", "Toy.Acceptance", "Toy.Defs", "Toy.PaperSpec"]
     thm = by["Toy.Acceptance.thm_bound"]
     assert thm["kind"] == "theorem" and thm["module"] == "Toy.Acceptance" and thm["user_facing"]
     assert thm["range"]["line"] < thm["range"]["end_line"]
     assert thm["statement_uses"] == ["Toy.PaperSpec.thm_bound"]
-    assert thm["statement"] == "Toy.PaperSpec.thm_bound" and not thm["sorry"]
-    assert thm["value_external"] > 0
+    assert not thm["sorry"] and thm["value_external"] > 0
+    # The index sessions ask for no statement: the index prints them, complete.
+    assert thm["statement"] is None
+    assert out["statements"]["Toy.Acceptance.thm_bound"] == "Toy.PaperSpec.thm_bound"
     spec = by["Toy.PaperSpec.thm_bound"]
     assert spec["doc"].startswith("Theorem 2.4") and "Toy.triangle" in spec["value_uses"]
     # The witness: the map lists it, though no main result's walk reaches it.
@@ -72,7 +74,7 @@ def test_every_constant_once_with_what_it_uses(toy_lean):
     # What Lean generates for `triangle` is there, and is not user-facing.
     gen = [n for n in by if n.startswith("Toy.triangle.") or ".triangle.match_1" in n]
     assert "Toy.triangle.match_1" in gen and not any(by[n]["user_facing"] for n in gen)
-    assert all(by[n]["statement"] is None and by[n]["doc"] is None for n in gen)
+    assert all(by[n]["doc"] is None for n in gen)
     private = [r for r in recs if r["name"].startswith("_private.")]
     assert all(not r["user_name"].startswith("_private.") for r in private)
     assert by["Toy.IsEven"]["kind"] == "def" and by["Toy.IsEven"]["detail"] is None
@@ -89,31 +91,20 @@ def test_a_walk_from_a_main_result_misses_what_the_map_lists(toy_lean):
 
 
 @needs_lean
-def test_statements_are_left_out_unless_asked_for(toy_lean):
-    out = atlas.extract(toy_lean, statements=False)
-    assert not out["statements"]
-    assert all(r["statement"] is None for r in out["records"])
-    assert any(r["doc"] for r in out["records"])
-
-
-@needs_lean
 def test_the_answer_is_kept_until_a_module_changes(tmp_path):
     root = lean_copy(tmp_path / "lean")
     first = atlas.extract(root)
     assert not first["cache"]["hit"]
-    # A second request, and one without statements after one with, start no Lean session.
+    # A second request starts no Lean session.
     again = atlas.extract(root, lake="/bin/false")
     assert again["cache"]["hit"] and again["records"] == first["records"]
-    with_text = atlas.extract(root, statements=True)
-    assert not with_text["cache"]["hit"]
-    assert atlas.extract(root, lake="/bin/false")["cache"]["hit"]
     # An edit to a module, built, reopens the answer.
     defs = root / "Toy" / "Defs.lean"
     defs.write_text(defs.read_text().replace(
         "end Toy", "theorem lonely : triangle 0 = 0 := rfl\n\nend Toy"))
     subprocess.run(["lake", "build"], cwd=root, check=True, capture_output=True, timeout=900)
     with pytest.raises(ViewError):
-        atlas.extract(root, lake="/bin/false")
+        atlas.extract(root, reuse_only=True)
     fresh = atlas.extract(root)
     assert not fresh["cache"]["hit"]
     lonely = next(r for r in fresh["records"] if r["name"] == "Toy.lonely")
@@ -132,38 +123,48 @@ def test_a_long_statement_is_cut_as_inspect_cuts_it(tmp_path):
     (root / "Long.lean").write_text(f'theorem Long.t : "{text}" = "{text}" := rfl\n')
     subprocess.run(["lake", "build"], cwd=root, check=True, capture_output=True, timeout=900)
     from prooflens.deps import statement_cut
-    (t,) = [r for r in atlas.extract(root, statements=True)["records"] if r["name"] == "Long.t"]
-    assert statement_cut(t["statement"]) and t["statement"].startswith('"xxx')
+    f = atlas.extract(root)
+    assert len(f["statements"]["Long.t"]) > 10000
+    d, t = atlas.document(f["records"], release=None, project={"name": "l", "commit": None,
+                                                                "repository": None},
+                          tool={"name": "machinechecked", "version": "0"},
+                          statements=f["statements"])
+    i = d["declarations"]["name"].index("Long.t")
+    assert statement_cut(t["statement"][i]) and t["statement"][i].startswith('"xxx')
+    assert t["statement_cut"][i] == 1
 
 
 def test_a_failed_request_or_module_is_an_error_not_a_smaller_map(tmp_path, monkeypatch):
-    """A map with a library missing would call its declarations unused: a request that fails,
-    or a module that does not load, stops the extraction, and nothing is stored."""
+    """A map with a module missing would call its declarations unused: a module that does not
+    load, or an `atlas` request that failed, gives no map."""
     from prooflens import simple
     root = tmp_path / "p"
     (root / "A").mkdir(parents=True)
     (root / "lakefile.toml").write_text('name = "p"\n\n[[lean_lib]]\nname = "A"\n')
     monkeypatch.setattr(atlas, "built_modules", lambda r, l: (["A"], []))
+    monkeypatch.setattr(simple, "built_modules", lambda r, l: (["A"], []))
 
     def answer(records, failed=None):
         def probe(root, modules, libs, requests, lake="lake", log=None, work=None,
                   sessions=None, **k):
             sessions["A"] = ["A"]
-            return [dict(r, probe_group="A") for r in records], failed or {}
+            base = [{"record": "module", "name": "A", "imports": []}, {"record": "done"}]
+            return [dict(r, probe_group="A") for r in records + base], failed or {}
         return probe
-    monkeypatch.setattr(atlas, "probe_modules", answer(
-        [{"record": "atlas", "name": "", "errors": ["probe-error: maximum recursion depth"]}]))
-    with pytest.raises(ViewError, match="probe-error"):
-        atlas.extract(root)
-    monkeypatch.setattr(atlas, "probe_modules", answer([], {"A": "error: unknown module"}))
+    monkeypatch.setattr(simple, "probe_modules", answer(
+        [{"record": "atlas-decl", "name": "A.x", "module": "A"},
+         {"record": "atlas", "name": "", "errors": ["probe-error: maximum recursion depth"]}]))
+    with pytest.raises(ViewError, match="not extracted"):
+        atlas.extract(root, refresh=True)
+    monkeypatch.setattr(simple, "probe_modules", answer([], {"A": "error: unknown module"}))
     with pytest.raises(ViewError):
-        atlas.extract(root)
+        atlas.extract(root, refresh=True)
     ok = [{"record": "atlas-decl", "name": "A.x", "module": "A"},
           {"record": "atlas-decl", "name": "B.y", "module": "B"},
           {"record": "atlas", "name": "", "errors": [], "count": 2}]
-    monkeypatch.setattr(atlas, "probe_modules", answer(ok))
-    out = atlas.extract(root)
-    # A constant of a module outside the session's own (an import) is its own library's.
+    monkeypatch.setattr(simple, "probe_modules", answer(ok))
+    out = atlas.extract(root, refresh=True)
+    # Each module's records are its own: a constant of another module is kept with that one.
     assert [r["name"] for r in out["records"]] == ["A.x"] and not out["cache"]["hit"]
 
 
@@ -269,3 +270,154 @@ def test_inspect_lists_the_declarations_the_map_has(fold_project):
     proof = inspect(fold_project, "Fold.bound")
     assert "Fold.helper_le" in proof["proof_dependencies"]
     assert not any("_simp" in m["name"] for m in proof["closure"]["members"])
+
+
+# The map in the build's site data (#813–#816, #818, #823): written by `build` in both modes,
+# from the facts the build's index keeps, with no Lean session of its own.
+
+@pytest.fixture(scope="module")
+def toy_built(tmp_path_factory):
+    from conftest import build
+    dst = tmp_path_factory.mktemp("toybuilt") / "toy"
+    shutil.copytree(TOY, dst, ignore=shutil.ignore_patterns(".machinechecked", ".prooflens"),
+                    symlinks=True)
+    index, body, cfg = build(dst)
+    return dst, index, cfg
+
+
+def site_json(cfg, name):
+    import json
+    return json.loads((cfg.out_dir / "site" / "data" / name).read_text(encoding="utf-8"))
+
+
+@needs_lean
+def test_build_writes_the_map_into_the_site_data(toy_built):
+    from prooflens.schemas import validate
+    _, index, cfg = toy_built
+    written = site_json(cfg, "index.json")
+    assert written["atlas"] == index["atlas"] == "data/atlas.json"
+    assert "atlas_unavailable" not in written
+    doc, text = site_json(cfg, "atlas.json"), site_json(cfg, "atlas-text.json")
+    validate(doc, "atlas")
+    validate(text, "atlas-text")
+    d = doc["declarations"]
+    names = d["name"]
+    assert doc["release"] == written["release"] and doc["counts"]["declarations"] == len(names)
+    assert doc["project"]["commit"] == written["project"]["commit"]
+    assert UNUSED in names and "Toy.triangle.match_1" not in names
+    # The main results: no workspace saves any, so the proofs of the accepted formal claims.
+    mr = doc["main_results"]
+    accepted = {c["id"] for c in written["claims"] if c["status_code"] == "formal.accepted"}
+    assert mr["basis"] == "accepted-clauses" and set(sum(mr["claims_of"], [])) == accepted
+    assert all(d["steps"][i] == 0 for i in mr["declarations"])
+    # Claims carry their declarations and roles, and no status.
+    bound = next(c for c in doc["claims"] if c["id"] == "T:thm:bound")
+    roles = {(names[i], r) for i, r in bound["declarations"]}
+    assert roles == {("Toy.PaperSpec.thm_bound", "spec"), ("Toy.Acceptance.thm_bound", "accept")}
+    assert '"status' not in json_text(doc) and '"class"' not in json_text(doc)
+    pred = next(c for c in doc["claims"] if c["id"] == "T:prop:pred")
+    assert ("Toy.Acceptance.prop_pred", "refute") in {(names[i], r) for i, r in pred["declarations"]}
+    # The Lean text is a file of its own.
+    i = names.index("Toy.Acceptance.thm_even_add_hypotheses")
+    assert text["statement"][i].startswith("Toy.IsEven 2") and text["doc"][i].startswith("The hyp")
+
+
+def json_text(doc):
+    import json
+    return json.dumps(doc)
+
+
+@needs_lean
+def test_saved_main_results_remeasure_the_map_without_lean(toy_built, monkeypatch):
+    """An auditor's saved main results replace the fallback the next time the site is written,
+    from the stored facts: no Lean session starts."""
+    from prooflens import pipeline, simple
+    from prooflens import review_cli as rc
+    from prooflens import workspace as wsp
+    from prooflens.targets import Snapshot
+    _, _, cfg = toy_built
+    snap = Snapshot(cfg.out_dir / "site" / "data")
+    p = wsp.open_for(cfg.out_dir, rc.parse_reviewer("human:A-Auditor"), "informed",
+                     sources=snap.sources())
+    wsp.update(p, [{"op": wsp.MAIN_OP, "main": ["T:thm:bound"]}], snap, cfg.lean_root)
+
+    def no_lean(*a, **k):
+        raise AssertionError("a Lean session started")
+    monkeypatch.setattr(simple, "probe_modules", no_lean)
+    pipeline.rebuild_site(cfg)
+    doc = site_json(cfg, "atlas.json")
+    mr, names = doc["main_results"], doc["declarations"]["name"]
+    assert mr["basis"] == "saved" and mr["workspace"] == wsp.read(p)["id"]
+    assert [names[i] for i in mr["declarations"]] == ["Toy.Acceptance.thm_bound"]
+    assert mr["claims_of"] == [["T:thm:bound"]] and mr["pins"]["release"]
+    steps = dict(zip(names, doc["declarations"]["steps"]))
+    assert steps["Toy.triangle"] is not None and steps[UNUSED] is None
+    assert steps["Toy.Acceptance.thm_even_add"] is None
+    wsp.update(p, [{"op": wsp.MAIN_OP, "main": []}], snap, cfg.lean_root)
+
+
+@needs_lean
+def test_a_new_leaf_moves_only_its_neighbourhood_on_the_toy_example(tmp_path):
+    """The positions of two builds of the toy example's Lean, before and after a lemma that
+    nothing uses is added: only declarations of the new lemma's cluster may move."""
+    root = lean_copy(tmp_path / "lean")
+
+    def positions():
+        f = atlas.extract(root)
+        d, _ = atlas.document(f["records"], release=None, project={"name": "t", "commit": None,
+                                                                    "repository": None},
+                              tool={"name": "machinechecked", "version": "0"})
+        dd = d["declarations"]
+        return {n: (x, y, dd["cluster"][i]) for i, (n, x, y) in
+                enumerate(zip(dd["name"], dd["x"], dd["y"]))}
+
+    before, again = positions(), positions()
+    assert before == again
+    defs = root / "Toy" / "Defs.lean"
+    defs.write_text(defs.read_text().replace(
+        "end Toy", "theorem lonely : triangle 0 = 0 := rfl\n\nend Toy"))
+    subprocess.run(["lake", "build"], cwd=root, check=True, capture_output=True, timeout=900)
+    after = positions()
+    moved = [n for n in before
+             if abs(before[n][0] - after[n][0]) + abs(before[n][1] - after[n][1]) > 0.05]
+    lonely = after["Toy.lonely"][2]
+    assert all(after[n][2] == lonely for n in moved), moved
+
+
+@needs_lean
+def test_zero_configuration_writes_the_map_with_its_links_as_main_results(tmp_path):
+    import json
+    from prooflens.simple import build_view, save_link, write_view_site
+    plain = tmp_path / "plain"
+    shutil.copytree(TOY.parent / "plain-paper", plain, symlinks=True, ignore=shutil.ignore_patterns(
+        ".prooflens", ".machinechecked", "prooflens.links.json", "machinechecked.links.json"))
+    paper = plain / "paper/main.tex"
+    first = build_view(plain, paper, plain / ".machinechecked", log=lambda m: None)
+    claim = next(c for c in first["body"]["claims"] if c["kind"] == "theorem")
+    save_link(plain, "paper/main.tex", claim["key"], ["Plain.odd_add_odd"])
+    view = build_view(plain, paper, plain / ".machinechecked", log=lambda m: None)
+    site = plain / ".machinechecked" / "site"
+    index = write_view_site(view, site, None, plain, site.parent)
+    assert index["atlas"] == "data/atlas.json"
+    doc = json.loads((site / "data" / "atlas.json").read_text(encoding="utf-8"))
+    names = doc["declarations"]["name"]
+    mr = doc["main_results"]
+    assert mr["basis"] == "links" and [names[i] for i in mr["declarations"]] == ["Plain.odd_add_odd"]
+    linked = next(c for c in doc["claims"] if c["id"] == claim["id"])
+    assert [(names[i], r) for i, r in linked["declarations"]] == [("Plain.odd_add_odd", "link")]
+    assert {"Plain.Odd", "Plain.oddSum", "Plain.oddSum_eq_sq"} <= set(names)
+
+
+@needs_lean
+def test_an_unbuilt_project_says_why_it_has_no_map(tmp_path):
+    from prooflens.simple import build_view, write_view_site
+    plain = tmp_path / "plain"
+    shutil.copytree(TOY.parent / "plain-paper", plain, symlinks=True, ignore=shutil.ignore_patterns(
+        ".lake", ".prooflens", ".machinechecked", "prooflens.links.json",
+        "machinechecked.links.json"))
+    view = build_view(plain, plain / "paper/main.tex", plain / ".machinechecked",
+                      log=lambda m: None)
+    site = plain / ".machinechecked" / "site"
+    index = write_view_site(view, site, None, plain, site.parent)
+    assert "atlas" not in index and index["atlas_unavailable"].startswith("The map was not")
+    assert not (site / "data" / "atlas.json").exists()
