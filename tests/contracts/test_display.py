@@ -29,3 +29,38 @@ def test_display_overlay(toy):
     assert labels["as printed"] == "as printed"
     tri = json.loads((cfg.out_dir / "site/data/claims" / c["T:thm:triangle"]["file"]).read_text())
     assert tri["number_note"] == "a test correction"
+
+
+def _statuses(index):
+    return [(c["id"], c["status"]) for c in index["claims"]]
+
+
+@needs_lean
+@needs_tex
+def test_map_is_a_display(toy, monkeypatch):
+    """Building with the map, with clusters named by hand, and with no map gives the same
+    assessment and statuses: no status is derived from the map."""
+    from prooflens import pipeline
+    before, body0, cfg = build(toy)
+    data = cfg.out_dir / "site" / "data"
+    assert (data / "atlas.json").is_file()
+    doc = json.loads((data / "atlas.json").read_text())
+    assert doc["declarations"]
+
+    with open(toy / "machinechecked.toml", "a") as f:
+        f.write('\n[[atlas.clusters]]\nlabel = "Everything"\nprefixes = ["Toy"]\n')
+    clustered, body1, cfg = build(toy)
+    assert body1["assessment"] == body0["assessment"]
+    assert _statuses(clustered) == _statuses(before)
+    assert [c["label"] for c in json.loads((data / "atlas.json").read_text())["clusters"]
+            ["list"]][:1] == ["Everything"]
+
+    monkeypatch.setattr(pipeline, "atlas_facts",
+                        lambda *a, **k: {"unavailable": "No map, for the test."})
+    without, body2, cfg = build(toy)
+    assert body2["assessment"] == body0["assessment"]
+    assert _statuses(without) == _statuses(before)
+    assert not (data / "atlas.json").exists()
+    site_index = json.loads((data / "index.json").read_text())
+    assert site_index.get("atlas_unavailable") == "No map, for the test."
+    assert "atlas" not in site_index
