@@ -7,6 +7,7 @@
 // (`onSelect`), what is under the pointer (`onHover`) and that the view moved (`onView`).
 
 import { GL } from "./gl.js";
+import { ringGeometry, ringMarks, placeRingNames } from "./ring.js";
 import { clusterPalette, rampTable, parseColor, css, MARKS, CHANGE_MARKS } from "./colours.js";
 import { drawMark } from "./changemarks.js";
 
@@ -26,6 +27,11 @@ const MAX_NAMES = 70;
 export const TUNED_AT = 7.5;
 // A WebGL line is one pixel wide: a thread drawn thinner is drawn at that share of its opacity.
 const TREE_W = 0.7, WEB_W = 0.6;
+// A thread from one library's map to another's is long and one of thousands: it is drawn at
+// BRIDGE of a thread within a map in apart, by its length and the use of the declaration it ends
+// at, far below one step of a colour's opacity, so its colour holds FINE times its opacity and
+// the layer divides it out again.
+export const BRIDGE = 0.7, FINE = 40;
 // The move between the two arrangements, and how the threads between clusters fade out and back
 // in during it (they are redrawn once, for the arrangement the map is going to, while hidden).
 const MOVE_MS = 1300, FADE = 0.3;
@@ -117,6 +123,8 @@ class Scene {
     this.webBuilt = false;
     this.webPairs = new Uint32Array(0);
     this.webFade = new Float32Array(0);
+    this.bridgePairs = new Uint32Array(0);
+    this.bridgeFade = new Float32Array(0);
     this.gl.setPoints(this.pos, this.size, this.colors);
     // Spatial index for picking, one for each arrangement: a grid of cells holding the
     // declarations whose points lie in them.
@@ -140,22 +148,28 @@ class Scene {
   // Every use that is not a tree link: a thread each, once the map has its dependencies (a map
   // in parts fetches them later, lib/map/parts.js).
   webThreads() {
-    const A = this.A, web = [];
+    const A = this.A, web = [], bridge = [];
     this.webBuilt = true;
     if (A.hasUses) {
       for (let i = 0; i < A.n; i++) {
-        for (let e = A.usesOff[i]; e < A.usesOff[i + 1]; e++) { const j = A.usesTo[e]; if (A.tree[j] !== i) web.push(i, j); }
+        for (let e = A.usesOff[i]; e < A.usesOff[i + 1]; e++) {
+          const j = A.usesTo[e];
+          if (A.lib && A.lib[i] !== A.lib[j]) bridge.push(i, j);
+          else if (A.tree[j] !== i) web.push(i, j);
+        }
       }
     }
     this.webPairs = Uint32Array.from(web);
+    this.bridgePairs = Uint32Array.from(bridge);
     // In *apart* a long thread, or one that ends at a much-used declaration, is fainter, so that
-    // hubs do not become searchlights.
-    const ap = A.at[1];
+    // hubs do not become searchlights. Within a map, its uses are those of its own library, so
+    // that a map looks the same with another beside it.
+    const ap = A.at[1], within = A.within || A.usedByCount;
+    const fade = (i, j, used) => Math.min(1, 9 / (Math.hypot(ap.x[i] - ap.x[j], ap.y[i] - ap.y[j]) + 3)) / (1 + 0.12 * Math.sqrt(used));
     this.webFade = new Float32Array(web.length / 2);
-    for (let k = 0; k < web.length; k += 2) {
-      const i = web[k], j = web[k + 1];
-      this.webFade[k / 2] = Math.min(1, 9 / (Math.hypot(ap.x[i] - ap.x[j], ap.y[i] - ap.y[j]) + 3)) / (1 + 0.12 * Math.sqrt(A.usedByCount[j]));
-    }
+    for (let k = 0; k < web.length; k += 2) this.webFade[k / 2] = fade(web[k], web[k + 1], within[web[k + 1]]);
+    this.bridgeFade = new Float32Array(bridge.length / 2);
+    for (let k = 0; k < bridge.length; k += 2) this.bridgeFade[k / 2] = fade(bridge[k], bridge[k + 1], A.usedByCount[bridge[k + 1]]);
   }
 
   // What a map in parts has just received: its dependencies (which size the points and give the
@@ -178,7 +192,9 @@ class Scene {
 
   // A point's radius in map units (the layout's units, #815): by how many declarations use it.
   radius(i) {
-    return 0.085 + 0.032 * Math.sqrt(Math.min(this.A.usedByCount[i], 140)) + (this.A.mainSet.has(i) ? 0.1 : 0);
+    // (With other maps beside it, what its own library's declarations use.)
+    const used = this.A.within ? this.A.within[i] : this.A.usedByCount[i];
+    return 0.085 + 0.032 * Math.sqrt(Math.min(used, 140)) + (this.A.mainSet.has(i) ? 0.1 : 0);
   }
 
   // The ends of the given pairs of declarations, where they are drawn now (or in arrangement `at`).
@@ -292,6 +308,12 @@ class Scene {
       const pos = this.pairPositions(this.webPairs, this.webAt);
       this.gl.setLines("web", pos, lines(this.webPairs, (i, j) => WEB_W * w * (apart ? this.webFade[e++] : 1) * this.pres[i] * this.pres[j]));
     } else this.gl.clearLines("web");
+    if (s.edges && !hl && this.bridgePairs?.length) {
+      let e = 0;
+      const w = this.dark ? 34 : 40;
+      this.gl.setLines("bridge", this.pairPositions(this.bridgePairs, this.webAt),
+        lines(this.bridgePairs, (i, j) => Math.min(255, FINE * w * this.bridgeFade[e++] * this.pres[i] * this.pres[j])));
+    } else this.gl.clearLines("bridge");
     if (hl && hl.edges.length && !hl.thick) {
       const pairs = Uint32Array.from(hl.edges), a = pairs.length > 3000 ? 70 : 150;
       const pc = new Uint8Array(4 * pairs.length);
@@ -339,8 +361,16 @@ class Scene {
 
   // The view that shows the whole map inside the padding the owner's panels leave.
   fitted() {
-    const b = this.A.at[this.apart ? 1 : 0].bounds, p = this.pad;
-    const fw = Math.max(120, this.w - p.l - p.r), fh = Math.max(120, this.h - p.t - p.b);
+    const own = this.A.at[this.apart ? 1 : 0].bounds, p = this.pad;
+    // With the outer ring drawn, the whole map is the ring too.
+    const R = this.state.ring, b = { ...own };
+    if (R) for (const j of R.on) {
+      const x = this.apart ? R.apart_x[j] : R.x[j], y = this.apart ? R.apart_y[j] : R.y[j];
+      b.x0 = Math.min(b.x0, x); b.x1 = Math.max(b.x1, x); b.y0 = Math.min(b.y0, y); b.y1 = Math.max(b.y1, y);
+    }
+    // (and room outside it for its names).
+    const nameW = R ? Math.min(90, 0.12 * this.w) : 0, nameH = R ? 26 : 0;
+    const fw = Math.max(120, this.w - p.l - p.r - 2 * nameW), fh = Math.max(120, this.h - p.t - p.b - 2 * nameH);
     const scale = Math.min(fw / Math.max(1e-3, b.x1 - b.x0), fh / Math.max(1e-3, b.y1 - b.y0));
     const cx = (b.x0 + b.x1) / 2 - (p.l - p.r) / 2 / scale, cy = (b.y0 + b.y1) / 2 - (p.t - p.b) / 2 / scale;
     return { cx, cy, scale };
@@ -568,7 +598,8 @@ class Scene {
       this.overlay.style.cursor = "";
       if (was && pts.size === 0 && down && down.moved < 6 && e.type === "pointerup") {
         const [x, y] = local(e);
-        this.cb.onSelect?.(this.pick(x, y));
+        const i = this.pick(x, y), j = i < 0 && this.state.ring ? this.pickRing(x, y) : -1;
+        if (j >= 0) this.cb.onRing?.(j); else this.cb.onSelect?.(i);
       }
       if (pts.size === 0) down = null;
     };
@@ -607,7 +638,8 @@ class Scene {
     if (this.lost) return;
     const s = this.state, hl = s.highlight, dark = this.dark;
     const zin = this.zin(), G = gainsAt(this.view.scale / TUNED_AT), lit = dark ? 1 : 0.8;
-    const passes = [{ lines: "web", gain: G.thread * this.webShown }, { lines: "tree", gain: G.thread }, { lines: "hl", gain: G.marked }];
+    const passes = [{ lines: "web", gain: G.thread * this.webShown }, { lines: "bridge", gain: (G.thread * this.webShown * BRIDGE) / FINE },
+      { lines: "tree", gain: G.thread }, { lines: "hl", gain: G.marked }];
     // A soft halo under each point, in the dark: 3.4 times its radius, at 6%.
     if (dark) passes.push({ points: true, sizeMul: 3.4, px: [1.6, 9 + 1.5 * zin], alpha: 15 / 255, floor: 0, gain: G.halo(zin) });
     passes.push({ points: true, sizeMul: 1, px: [MIN_PX, maxPx(zin)], alpha: (165 / 255) * lit, floor: 0.14, gain: G.point });
@@ -640,6 +672,7 @@ class Scene {
     // A comparison with an earlier release: what depends on a change quietly, then each
     // declaration added, changed or moved, and each removed one where the earlier map had it.
     if (s.changes) this.drawChanges(s.changes);
+    if (s.ring) this.drawRing(s.ring);
     // The main results: small gold stars, the first larger, with a faint glow in the dark.
     for (const m of this.A.main) {
       const big = m === this.A.star;
@@ -669,6 +702,45 @@ class Scene {
       const x = (wx - v.cx) * v.scale + this.w / 2, y = (wy - v.cy) * v.scale + this.h / 2;
       if (on(x, y)) drawMark(ctx, "removed", x, y, col.removed);
     }
+  }
+
+  // The outer ring (#848): the declarations outside the project its declarations use, of the
+  // libraries not shown as maps, dimmer than the project's own; the links of the declaration
+  // chosen only. `ring`: {x, y, apart_x, apart_y, on (the ones drawn), chosen (a ring point or
+  // -1), links ([project declaration, ring point] pairs)}.
+  ringAt(R, j) {
+    const t = this.mixT, v = this.view;
+    const wx = R.x[j] + (R.apart_x[j] - R.x[j]) * t, wy = R.y[j] + (R.apart_y[j] - R.y[j]) * t;
+    return [(wx - v.cx) * v.scale + this.w / 2, (wy - v.cy) * v.scale + this.h / 2];
+  }
+  drawRing(R) {
+    const ctx = this.ctx, ink = this.T.text, on = (x, y) => x > -10 && y > -10 && x < this.w + 10 && y < this.h + 10;
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = css(ink, 0.35);
+    for (const [i, j] of R.links) {
+      const [x0, y0] = this.toScreen(i), [x1, y1] = this.ringAt(R, j);
+      ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+    }
+    // Small points, as bright as their crowding allows at this scale, in one path: no halo.
+    const m = ringMarks(R, this.view.scale, this.dark);
+    ctx.fillStyle = css(ink, m.a);
+    ctx.beginPath();
+    for (const j of R.on) {
+      const [x, y] = this.ringAt(R, j);
+      if (!on(x, y)) continue;
+      ctx.moveTo(x + m.r, y); ctx.arc(x, y, m.r, 0, 2 * Math.PI);
+    }
+    ctx.fill();
+    if (R.chosen >= 0) {
+      const [x, y] = this.ringAt(R, R.chosen);
+      ctx.beginPath(); ctx.arc(x, y, 6, 0, 2 * Math.PI); ctx.lineWidth = 1; ctx.strokeStyle = css(ink, 0.86); ctx.stroke();
+    }
+  }
+  pickRing(px, py) {
+    const R = this.state.ring;
+    let best = -1, bestD = 7;
+    for (const j of R.on) { const [x, y] = this.ringAt(R, j), d = Math.hypot(x - px, y - py); if (d < bestD) { bestD = d; best = j; } }
+    return best;
   }
 
   drawChain(nodes, gain) {
@@ -742,7 +814,20 @@ class Scene {
       // Cluster names under their bursts, fewer when the map is small on the screen.
       const b = A.at[this.apart ? 1 : 0].bounds, across = Math.min(this.w, (b.x1 - b.x0) * v.scale);
       const most = Math.round(clamp(across / 130, 3, 10) + 10 * zin);
-      const order = A.clusters.map((c, k) => k).sort((a, c) => A.clusters[c].size - A.clusters[a].size || a - c);
+      // With other maps beside it, every library gets its largest clusters named, and each map
+      // its title above it.
+      const order = A.libraries
+        ? A.clusters.map((c, k) => k).sort((a, c) => (A.clusters[a].rank ?? 0) - (A.clusters[c].rank ?? 0) || A.clusters[c].size - A.clusters[a].size || a - c)
+        : A.clusters.map((c, k) => k).sort((a, c) => A.clusters[c].size - A.clusters[a].size || a - c);
+      if (A.libraries && A.libraries.length > 1) {
+        A.libraries.forEach((L, k) => {
+          const t = this.mixT, x = L.top[0][0] + (L.top[1][0] - L.top[0][0]) * t, y = L.top[0][1] + (L.top[1][1] - L.top[0][1]) * t;
+          const text = String(L.title), font = `400 15px ${this.fonts.serif}`, w = this.measure(text, font) + 2;
+          // (A title, like every label, never covers the title, the tools, a panel or the card.)
+          const box = this.place(w, 18, (x - v.cx) * v.scale + this.w / 2, (y - v.cy) * v.scale + this.h / 2, "middle", false);
+          if (box) out.push({ key: "t" + k, kind: "l-title", text, box });
+        });
+      }
       let shown = 0;
       for (const k of order) {
         if (s.focus >= 0 ? k !== s.focus : shown >= most) continue;
@@ -766,6 +851,22 @@ class Scene {
         shown++;
         this.clusterBoxes[k] = box;
         out.push({ key: "c" + k, kind: "l-cluster", text: c.label, box, color: css(mix(this.T.palette[k], this.T.text, this.dark ? 0.5 : 0.7)) });
+      }
+      // The outer ring's names, outside it and dimmer than the clusters': every library, then
+      // the top-level modules whose names fit their arcs (lib/map/ring.js).
+      if (s.ring?.groups?.length) {
+        const R = s.ring, fonts = [`500 8.5px ${this.fonts.sans}`, `500 7.5px ${this.fonts.sans}`];
+        const outer = ringGeometry(R).outer, t = this.mixT, rw = outer[0] + (outer[1] - outer[0]) * t;
+        const names = placeRingNames(R, t > 0.5, v.scale, {
+          at: (a) => { const c = Math.cos(a), sn = Math.sin(a); return [(rw * c - v.cx) * v.scale + this.w / 2, (rw * sn - v.cy) * v.scale + this.h / 2, c, sn]; },
+          size: (text, mod) => [this.measure(text.toUpperCase(), fonts[mod ? 1 : 0], mod ? 0.6 : 0.85) + 2, mod ? 10 : 11],
+          put: (box) => {
+            if (box.l < 2 || box.r > this.w - 2 || box.t < 2 || box.b > this.h - 2) return false;
+            if (this.placed.some((p) => box.l < p.r + 6 && box.r > p.l - 6 && box.t < p.b + 4 && box.b > p.t - 4)) return false;
+            this.placed.push(box);
+            return true;
+          } });
+        for (const p of names) out.push({ key: "r" + p.key, kind: p.module ? "l-ring l-ring-module" : "l-ring", text: p.name, box: p.box });
       }
       // Declarations' names once the reader has zoomed in two levels (or a highlight is shown):
       // the highlighted first, then main results, then the most used.

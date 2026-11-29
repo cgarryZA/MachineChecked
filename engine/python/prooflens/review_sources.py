@@ -292,8 +292,9 @@ def migration(cfg, inventory: dict | None = None) -> tuple[list[dict], list[dict
     """For each marker without digests, the digests of the claims whose passages are shown
     unchanged since it was written (the attributes to add), and the claims left out, with why."""
     from .reviews import load_reviews
-    inv = inventory if inventory is not None else json.loads(
-        cfg.inventory.read_text(encoding="utf-8"))
+    if inventory is None:
+        from .pipeline import load_inventory
+    inv = inventory if inventory is not None else load_inventory(cfg)
     reviews, _ = load_reviews(cfg.reviews, cfg.ai_reviewers, cfg.root)
     hist = History(cfg.root, cfg.inventory, inv)
     add, keep = [], []

@@ -299,7 +299,8 @@ def main(argv=None) -> int:
     from . import evidence as ev
     try:
         cfg = load(args.config)
-        inventory = json.loads(cfg.inventory.read_text(encoding="utf-8"))
+        from .pipeline import load_inventory
+        inventory = load_inventory(cfg)
         reviews, _ = load_reviews(cfg.reviews, cfg.ai_reviewers, cfg.root)
         lean = None
         last = ev.latest(cfg.out_dir) if args.markers else None
