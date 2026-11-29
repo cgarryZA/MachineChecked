@@ -6,6 +6,7 @@
 
 import { gainsAt, TUNED_AT, BRIDGE } from "./scene.js";
 import { CHANGE_MARKS, parseColor } from "./colours.js";
+import { ringGeometry, ringMarks, placeRingNames } from "./ring.js";
 
 export const U = 8;
 const LEFT = 60, TOP = 60, BOTTOM = 104;
@@ -44,6 +45,8 @@ export function picture(scene, meta, floor) {
     const x = scene.apart ? s.ring.apart_x[j] : s.ring.x[j], y = scene.apart ? s.ring.apart_y[j] : s.ring.y[j];
     B.x0 = Math.min(B.x0, x); B.x1 = Math.max(B.x1, x); B.y0 = Math.min(B.y0, y); B.y1 = Math.max(B.y1, y);
   }
+  // With room outside the ring for its names.
+  if (s.ring && s.labels) { B.x0 -= 90 / U; B.x1 += 90 / U; B.y0 -= 24 / U; B.y1 += 24 / U; }
   // The page is as wide as the map, or as its caption when that is wider; the map is centred.
   const captionW = Math.max(helvetica(meta.counts.toUpperCase(), 7.5, 0.9), 0.5 * 19 * [...String(meta.title)].length,
     meta.beside ? helvetica(meta.beside, 7.5, 0) : 0);
@@ -109,7 +112,8 @@ export function picture(scene, meta, floor) {
   if (s.ring) {
     const R = s.ring, rx = (j) => wx(scene.apart ? R.apart_x[j] : R.x[j]), ry = (j) => wy(scene.apart ? R.apart_y[j] : R.y[j]);
     if (R.links.length) add("line", false, 0.8, [{ col: T.text, a: 0.35, items: R.links.map(([i, j]) => [X(i), Y(i), rx(j), ry(j)]) }]);
-    add("disc", false, 0, [{ col: T.text, a: 0.32, items: R.on.map((j) => [rx(j), ry(j), 1.6]) }].filter((g) => g.items.length));
+    const m = ringMarks(R, U, dark);
+    add("disc", false, 0, [{ col: T.text, a: m.a, ring: true, items: R.on.map((j) => [rx(j), ry(j), m.r]) }].filter((g) => g.items.length));
   }
   if (s.changes) {
     const C = s.changes, col = (k) => parseColor(CHANGE_MARKS[dark ? "dark" : "light"][k]);
@@ -146,6 +150,24 @@ export function picture(scene, meta, floor) {
       placed.push({ x, y, w, h: 11 });
       say("label", 8.5, 0.85, mix(T.palette[k] || T.text, T.text, dark ? 0.5 : 0.3), x - w / 2, y, str, hl ? 0.45 : 1, w, true, true);
     });
+  }
+  // The outer ring's names, as the screen places them: every library, then the modules whose
+  // names fit their arcs, outside the ring and dimmer than the clusters'.
+  if (s.labels && s.ring?.groups?.length) {
+    const R = s.ring, rw = ringGeometry(R).outer[scene.apart ? 1 : 0], ink = mix(T.text, T.sky, 0.45);
+    const names = placeRingNames(R, scene.apart, U, {
+      at: (a) => [wx(rw * Math.cos(a)), wy(rw * Math.sin(a)), Math.cos(a), Math.sin(a)],
+      size: (str, mod) => [helvetica(str.toUpperCase(), mod ? 7.5 : 8.5, mod ? 0.6 : 0.85), mod ? 10 : 11],
+      put: (b) => {
+        const x = (b.l + b.r) / 2, y = (b.t + b.b) / 2, w = b.r - b.l, h = b.b - b.t;
+        if (b.l < 2 || b.r > W - 2 || b.t < 2 || b.b > H - 2 || !free(x, y, w, h)) return false;
+        placed.push({ x, y, w, h });
+        return true;
+      } });
+    for (const p of names) {
+      const str = p.name.toUpperCase(), w = p.box.r - p.box.l;
+      say("label", p.module ? 7.5 : 8.5, p.module ? 0.6 : 0.85, ink, p.box.l, (p.box.t + p.box.b) / 2, str, p.module ? 0.8 : 1, w, true, true);
+    }
   }
   // With other libraries' maps beside this one, each map's title above it.
   if (s.labels && A.libraries && A.libraries.length > 1) {

@@ -611,9 +611,11 @@ panel at a time, and <kbd>Esc</kbd> closes it:
   one, wait until every unit has a verdict.
 - **Outside the project** (in Colours and layers), off by default, draws the outer ring: the
   declarations outside the project that its declarations use, of the libraries not shown as
-  maps, dimmer than the project's own, each library and its top-level modules named, with the
-  links of the declaration chosen; its row says how many declarations of how many libraries it
-  shows. A point of the
+  maps, as small points that grow quieter as they crowd, so that the ring stays dimmer than the
+  project's own at any scale. Every library is named outside the ring, and each top-level module
+  whose name fits its arc; the links of the declaration chosen are drawn. The PDF and the image
+  show the ring and its names as the screen does. The layer's row says how many declarations of
+  how many libraries it shows. A point of the
   ring opens a card saying it is outside the project and not part of this audit, with the
   project's declarations that use it. Nothing of either is fetched before it is asked for.
 - **What changed**, in a full assessment with earlier releases, compares the map with one of

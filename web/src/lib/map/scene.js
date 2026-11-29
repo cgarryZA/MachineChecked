@@ -7,6 +7,7 @@
 // (`onSelect`), what is under the pointer (`onHover`) and that the view moved (`onView`).
 
 import { GL } from "./gl.js";
+import { ringGeometry, ringMarks, placeRingNames } from "./ring.js";
 import { clusterPalette, rampTable, parseColor, css, MARKS, CHANGE_MARKS } from "./colours.js";
 import { drawMark } from "./changemarks.js";
 
@@ -367,7 +368,9 @@ class Scene {
       const x = this.apart ? R.apart_x[j] : R.x[j], y = this.apart ? R.apart_y[j] : R.y[j];
       b.x0 = Math.min(b.x0, x); b.x1 = Math.max(b.x1, x); b.y0 = Math.min(b.y0, y); b.y1 = Math.max(b.y1, y);
     }
-    const fw = Math.max(120, this.w - p.l - p.r), fh = Math.max(120, this.h - p.t - p.b);
+    // (and room outside it for its names).
+    const nameW = R ? Math.min(90, 0.12 * this.w) : 0, nameH = R ? 26 : 0;
+    const fw = Math.max(120, this.w - p.l - p.r - 2 * nameW), fh = Math.max(120, this.h - p.t - p.b - 2 * nameH);
     const scale = Math.min(fw / Math.max(1e-3, b.x1 - b.x0), fh / Math.max(1e-3, b.y1 - b.y0));
     const cx = (b.x0 + b.x1) / 2 - (p.l - p.r) / 2 / scale, cy = (b.y0 + b.y1) / 2 - (p.t - p.b) / 2 / scale;
     return { cx, cy, scale };
@@ -718,12 +721,16 @@ class Scene {
       const [x0, y0] = this.toScreen(i), [x1, y1] = this.ringAt(R, j);
       ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
     }
-    ctx.fillStyle = css(ink, 0.32);
+    // Small points, as bright as their crowding allows at this scale, in one path: no halo.
+    const m = ringMarks(R, this.view.scale, this.dark);
+    ctx.fillStyle = css(ink, m.a);
+    ctx.beginPath();
     for (const j of R.on) {
       const [x, y] = this.ringAt(R, j);
       if (!on(x, y)) continue;
-      ctx.beginPath(); ctx.arc(x, y, 1.6, 0, 2 * Math.PI); ctx.fill();
+      ctx.moveTo(x + m.r, y); ctx.arc(x, y, m.r, 0, 2 * Math.PI);
     }
+    ctx.fill();
     if (R.chosen >= 0) {
       const [x, y] = this.ringAt(R, R.chosen);
       ctx.beginPath(); ctx.arc(x, y, 6, 0, 2 * Math.PI); ctx.lineWidth = 1; ctx.strokeStyle = css(ink, 0.86); ctx.stroke();
@@ -845,21 +852,21 @@ class Scene {
         this.clusterBoxes[k] = box;
         out.push({ key: "c" + k, kind: "l-cluster", text: c.label, box, color: css(mix(this.T.palette[k], this.T.text, this.dark ? 0.5 : 0.7)) });
       }
-      // The outer ring's groups, each library and its top-level modules, named dimmer than the
-      // clusters, as many as there is room for.
+      // The outer ring's names, outside it and dimmer than the clusters': every library, then
+      // the top-level modules whose names fit their arcs (lib/map/ring.js).
       if (s.ring?.groups?.length) {
-        const R = s.ring, font = `500 8.5px ${this.fonts.sans}`;
-        let named = 0;
-        for (const [k, g] of R.groups.entries()) {
-          if (named >= most) break;
-          let sx = 0, sy = 0;
-          for (const j of g.items) { const [x, y] = this.ringAt(R, j); sx += x; sy += y; }
-          const x = sx / g.items.length, y = sy / g.items.length, text = String(g.name), w = this.measure(text.toUpperCase(), font, 0.85) + 2;
-          const box = this.place(w, 11, x, y + (g.module ? 9 : -9), "middle", false);
-          if (!box) continue;
-          named++;
-          out.push({ key: "r" + k, kind: g.module ? "l-ring l-ring-module" : "l-ring", text, box });
-        }
+        const R = s.ring, fonts = [`500 8.5px ${this.fonts.sans}`, `500 7.5px ${this.fonts.sans}`];
+        const outer = ringGeometry(R).outer, t = this.mixT, rw = outer[0] + (outer[1] - outer[0]) * t;
+        const names = placeRingNames(R, t > 0.5, v.scale, {
+          at: (a) => { const c = Math.cos(a), sn = Math.sin(a); return [(rw * c - v.cx) * v.scale + this.w / 2, (rw * sn - v.cy) * v.scale + this.h / 2, c, sn]; },
+          size: (text, mod) => [this.measure(text.toUpperCase(), fonts[mod ? 1 : 0], mod ? 0.6 : 0.85) + 2, mod ? 10 : 11],
+          put: (box) => {
+            if (box.l < 2 || box.r > this.w - 2 || box.t < 2 || box.b > this.h - 2) return false;
+            if (this.placed.some((p) => box.l < p.r + 6 && box.r > p.l - 6 && box.t < p.b + 4 && box.b > p.t - 4)) return false;
+            this.placed.push(box);
+            return true;
+          } });
+        for (const p of names) out.push({ key: "r" + p.key, kind: p.module ? "l-ring l-ring-module" : "l-ring", text: p.name, box: p.box });
       }
       // Declarations' names once the reader has zoomed in two levels (or a highlight is shown):
       // the highlighted first, then main results, then the most used.

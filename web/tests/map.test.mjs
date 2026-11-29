@@ -1025,6 +1025,9 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
   // ---- other libraries' maps beside this one (#849) ---------------------------------------
   // Two synthetic libraries, written by the engine's own code (fixtures/libraries_site.py): a
   // project `Own` and a library `ToyBase` it builds on, published at its own address.
+  // The ring's band at overview: its difference from the ground at most 1/RING_QUIETER of the map's
+  // middle third's, and at least RING_SEEN of the ground's luminance (and a little) from it.
+  const RING_QUIETER = 2, RING_SEEN = 0.02;
   const RING_ENGINE = process.env.ATLAS_OUTSIDE_ENGINE || path.resolve(new URL("../../engine/python", import.meta.url).pathname);
   const LIB = (() => {
     const own = path.join(root, `${dir}-libs`), base = path.join(root, "lib-base"), core = path.join(root, "lib-core");
@@ -1376,6 +1379,108 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
     assert.notEqual(ring, cluster);
   });
 
+  // A ring at scale: a map of 600 declarations with 3,000 outside it, of five libraries, one of
+  // them nine tenths of the ring (fixtures/ring_site.py).
+  const WIDE = (() => {
+    const site = path.join(root, `${dir}-ring`);
+    fs.cpSync(path.join(root, dir), site, { recursive: true });
+    const made = spawnSync(python, [new URL("./fixtures/ring_site.py", import.meta.url).pathname, site],
+      { encoding: "utf8", env: { ...process.env, PYTHONPATH: RING_ENGINE }, maxBuffer: 1 << 26 });
+    assert.equal(made.status, 0, made.stderr);
+    const part = JSON.parse(made.stdout);
+    // The same part without the middles of the arcs: the reader finds them from the order.
+    const bare = path.join(root, `${dir}-ring-bare`);
+    fs.cpSync(site, bare, { recursive: true });
+    const strip = (o) => { for (const k of ["x", "y", "apart_x", "apart_y"]) delete o[k]; };
+    const p2 = JSON.parse(JSON.stringify(part));
+    for (const L of p2.libraries) { strip(L); for (const m of L.modules) strip(m); }
+    fs.writeFileSync(path.join(bare, "data/atlas-outside.json"), JSON.stringify(p2));
+    return { part, n: JSON.parse(fs.readFileSync(path.join(site, "data/atlas.json"), "utf8")).declarations.name.length };
+  })();
+  const ringOn = async (pg, href) => {
+    await pg.goto(href);
+    await pg.waitForSelector(".map-canvas[data-drawn]");
+    await panel(pg, "Colours and layers");
+    await pg.getByLabel("Outside the project").check();
+    await pg.waitForFunction(() => document.querySelector(".map-canvas").__scene.state.ring?.on.length > 0);
+    await pg.keyboard.press("Escape");
+    await frames(pg, 2);
+    await pg.waitForFunction(() => !document.querySelector(".map-canvas").__scene.anim);
+    await frames(pg, 2);
+  };
+
+  for (const look of ["dark", "light"]) {
+    await check(`at overview the ring is a quiet band, well below the map and above the ground, ${look}`, 1300, async (pg) => {
+      await ringOn(pg, `${origin}/${dir}-ring/#/r/${release}/map?theme=${look}`);
+      const geo = await scene(pg, (s, n) => {
+        const R = s.state.ring, o = s.toScreenXY ? s.toScreenXY(0, 0) : [(0 - s.view.cx) * s.view.scale + s.w / 2, (0 - s.view.cy) * s.view.scale + s.h / 2];
+        let rin = Infinity, rout = 0, rmap = 0;
+        for (const j of R.on) { const [x, y] = s.ringAt(R, j), d = Math.hypot(x - o[0], y - o[1]); rin = Math.min(rin, d); rout = Math.max(rout, d); }
+        for (let i = 0; i < n; i++) { const [x, y] = s.toScreen(i); rmap = Math.max(rmap, Math.hypot(x - o[0], y - o[1])); }
+        return { o, rin, rout, rmap };
+      }, WIDE.n);
+      // The picture of the canvas alone: no names, no panels.
+      await pg.addStyleTag({ content: ".map-labels, .hud, .col { visibility: hidden !important }" });
+      await frames(pg, 2);
+      const shot = (await pg.locator(".map-canvas").screenshot()).toString("base64");
+      const L = await pg.evaluate(async ([b64, g]) => {
+        const img = new Image();
+        img.src = "data:image/png;base64," + b64;
+        await img.decode();
+        const c = document.createElement("canvas");
+        c.width = img.width; c.height = img.height;
+        const x = c.getContext("2d");
+        x.drawImage(img, 0, 0);
+        const d = x.getImageData(0, 0, c.width, c.height).data, lin = (v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+        const sum = { band: [0, 0], middle: [0, 0], ground: [0, 0] };
+        for (let py = 0; py < c.height; py++) for (let px = 0; px < c.width; px++) {
+          const r = Math.hypot(px - g.o[0], py - g.o[1]);
+          const where = r >= g.rin && r <= g.rout ? "band" : r <= g.rmap / 3 ? "middle" : r >= g.rout + 30 && r <= g.rout + 60 ? "ground" : null;
+          if (!where) continue;
+          const k = 4 * (py * c.width + px);
+          sum[where][0] += 0.2126 * lin(d[k]) + 0.7152 * lin(d[k + 1]) + 0.0722 * lin(d[k + 2]); sum[where][1]++;
+        }
+        return Object.fromEntries(Object.entries(sum).map(([k, [v, n]]) => [k, v / n]));
+      }, [shot, geo]);
+      // Measured as each region's difference from the ground: light on the dark look, dark on paper.
+      const lift = (v) => Math.abs(v - L.ground), band = lift(L.band), middle = lift(L.middle);
+      console.log(`  ${look}: band ${band.toFixed(5)}, middle ${middle.toFixed(5)}, ground ${L.ground.toFixed(4)}`);
+      assert.ok(band < middle / RING_QUIETER, `the band (${band.toFixed(5)}) is at most 1/${RING_QUIETER} of the map's middle third (${middle.toFixed(5)})`);
+      assert.ok(band > RING_SEEN * L.ground + 0.0005, `the band (${band.toFixed(5)}) is distinguishable from the ground (${L.ground.toFixed(4)})`);
+    });
+  }
+
+  for (const [which, sub] of [["the middles the part gives", ""], ["middles found from the order", "-bare"]]) {
+    await check(`at scale the ring names every library outside it, none over another, modules only beside their libraries (${which})`, 1300, async (pg) => {
+      await ringOn(pg, `${origin}/${dir}-ring${sub}/#/r/${release}/map`);
+      const libsOf = WIDE.part.libraries.filter((L) => !L.neighbour);
+      const boxes = await pg.locator(".map-labels .l-ring, .map-labels .l-cluster").evaluateAll((ls) => ls.map((l) => { const b = l.getBoundingClientRect(); return { text: l.textContent, ring: l.classList.contains("l-ring"), module: l.classList.contains("l-ring-module"), l: b.left, r: b.right, t: b.top, b: b.bottom }; }));
+      const ring = boxes.filter((b) => b.ring);
+      assert.deepEqual(new Set(ring.filter((b) => !b.module).map((b) => b.text)), new Set(libsOf.map((L) => L.name)), "every library is named");
+      const meets = (a, b) => a.l < b.r && a.r > b.l && a.t < b.b && a.b > b.t;
+      for (const a of ring) for (const b of boxes) if (a !== b) assert.ok(!meets(a, b), `${a.text} meets ${b.text}`);
+      // A module is named only beside its library, and outside the ring.
+      const modules = new Map(libsOf.flatMap((L) => L.modules.map((m) => [m.name, L.name])));
+      for (const b of ring.filter((x) => x.module)) assert.ok(modules.has(b.text), b.text);
+      const geo = await scene(pg, (s) => { const R = s.state.ring, o = [(0 - s.view.cx) * s.view.scale + s.w / 2, (0 - s.view.cy) * s.view.scale + s.h / 2], c = document.querySelector(".map-canvas").getBoundingClientRect();
+        let rout = 0; for (const j of R.on) { const [x, y] = s.ringAt(R, j); rout = Math.max(rout, Math.hypot(x - o[0], y - o[1])); } return { ox: o[0] + c.left, oy: o[1] + c.top, rout }; });
+      for (const b of ring) {
+        const nx = Math.max(b.l, Math.min(geo.ox, b.r)), ny = Math.max(b.t, Math.min(geo.oy, b.b));
+        assert.ok(Math.hypot(nx - geo.ox, ny - geo.oy) >= geo.rout - 1, `${b.text} is outside the ring`);
+      }
+      // The library that is nine tenths of the ring is named near the middle of its arc.
+      const vast = libsOf.find((L) => L.name === "Vast");
+      const want = await scene(pg, (s, f) => { const R = s.state.ring, mid = f; return Math.atan2(R.y[mid], R.x[mid]); }, vast.from + (vast.size >> 1));
+      const vb = ring.find((b) => b.text === "Vast"), got = Math.atan2((vb.t + vb.b) / 2 - geo.oy, (vb.l + vb.r) / 2 - geo.ox);
+      assert.ok(Math.abs(Math.atan2(Math.sin(got - want), Math.cos(got - want))) < 0.35, `Vast at ${got.toFixed(2)}, its arc's middle at ${want.toFixed(2)}`);
+      // The files show the same names.
+      const [dl] = await Promise.all([pg.waitForEvent("download"), pg.getByRole("button", { name: "Save the map as an image" }).click()]);
+      await dl.path();
+      const texts = await pg.evaluate(() => document.querySelector(".map-canvas").__picture.picture.texts.map((t) => t.s));
+      for (const L of libsOf) assert.ok(texts.includes(L.name.toUpperCase()), `${L.name} in the image: ${texts.join(" | ")}`);
+    });
+  }
+
   await check("the outer ring is in the files when it is drawn", 1300, async (pg) => {
     await pg.goto(libHref());
     await pg.waitForSelector(".map-canvas[data-drawn]");
@@ -1385,7 +1490,7 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
     const [dl] = await Promise.all([pg.waitForEvent("download"), pg.getByRole("button", { name: "Save the map as an image" }).click()]);
     await dl.path();
     const rings = await pg.evaluate(() => document.querySelector(".map-canvas").__picture.picture.layers
-      .filter((L) => L.shape === "disc").flatMap((L) => L.groups).filter((g) => g.a === 0.32).reduce((s, g) => s + g.items.length, 0));
+      .filter((L) => L.shape === "disc").flatMap((L) => L.groups).filter((g) => g.ring).reduce((s, g) => s + g.items.length, 0));
     assert.equal(rings, LIB.outside.counts.ring);
   });
 

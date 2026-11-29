@@ -327,10 +327,13 @@
       if (shownNames.has(L.name)) continue;
       const items = on.filter((j) => j >= L.from && j < L.from + L.size);
       if (!items.length) continue;
-      groups.push({ name: L.name, items });
+      // The middle of each arc, where the part gives it.
+      const mid = (o) => (Number.isFinite(o.x) && Number.isFinite(o.y) && Number.isFinite(o.apart_x) && Number.isFinite(o.apart_y)
+        ? { x: o.x, y: o.y, apart_x: o.apart_x, apart_y: o.apart_y } : {});
+      groups.push({ name: L.name, items, ...mid(L) });
       if (L.modules.length > 1) for (const m of L.modules) {
         const mi = items.filter((j) => j >= m.from && j < m.from + m.size);
-        if (mi.length) groups.push({ name: m.name, items: mi, module: true });
+        if (mi.length) groups.push({ name: m.name, library: L.name, items: mi, module: true, ...mid(m) });
       }
     }
     return { x: d.x, y: d.y, apart_x: d.apart_x, apart_y: d.apart_y, on, chosen: ringChosen, links, groups };
@@ -1047,7 +1050,7 @@
   }
   .map-canvas :global(.l-cluster) { font: 500 9px/11px var(--sans); letter-spacing: .1em; text-transform: uppercase; }
   .map-canvas :global(.l-ring) { font: 500 8.5px/11px var(--sans); letter-spacing: .1em; text-transform: uppercase; color: var(--map-ink-3); }
-  .map-canvas :global(.l-ring-module) { letter-spacing: .06em; opacity: .8; }
+  .map-canvas :global(.l-ring-module) { font-size: 7.5px; line-height: 10px; letter-spacing: .06em; opacity: .8; }
   .map-canvas :global(.l-title) { font: 400 15px/18px var(--serif); color: var(--map-ink-2); }
   .map-canvas :global(.l-star) { font: 600 13.5px/16px var(--serif); color: var(--map-gold); letter-spacing: .005em; }
   .map-canvas :global(.l-name) { font: 400 9.5px/12px var(--mono); color: var(--map-ink-2); }
