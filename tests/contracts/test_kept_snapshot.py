@@ -305,10 +305,14 @@ def git(cwd: Path, *args: str) -> str:
 
 @needs_lean
 @needs_tex
+@pytest.mark.parametrize("outside", [False, True])
 def test_a_clone_of_the_toy_is_reviewed_from_its_committed_snapshot_without_lean(
-        toy, tmp_path, monkeypatch, capsys):
+        toy, tmp_path, monkeypatch, capsys, outside):
+    """With the map's outside part asked for too (`[atlas] outside = true`), which is the
+    build's own data and no review material, the snapshot stands the same way."""
     cfg_file = toy / "machinechecked.toml"
-    cfg_file.write_text(cfg_file.read_text() + '\n[review]\nsnapshot = "review-snapshot"\n')
+    cfg_file.write_text(cfg_file.read_text() + '\n[review]\nsnapshot = "review-snapshot"\n'
+                        + ('\n[atlas]\noutside = true\n' if outside else ''))
     (toy / ".gitignore").write_text(".machinechecked/\n.lake/\n")
     git(toy, "init", "-q")
     git(toy, "add", "-A")

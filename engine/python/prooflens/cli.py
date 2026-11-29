@@ -302,8 +302,7 @@ def _simple_site(root: Path, paper: Path, web: str | None, reuse_lean: bool = Fa
     view = _simple_view(root, paper, reuse_lean, refresh)
     work = root / cfgmod.work_dir_name(root)
     view["atlas_outside"] = outside_facts(
-        root, work / "build", log=lambda m: print("  " + m, file=sys.stderr),
-        reuse_only=reuse_lean)
+        root, work / "build", log=lambda m: print("  " + m, file=sys.stderr), reuse_only=True)
     site = root / cfgmod.work_dir_name(root) / "site"
     index = write_view_site(view, site, _web_dist(web), root, site.parent)
     return site, index, view

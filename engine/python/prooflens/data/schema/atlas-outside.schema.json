@@ -46,7 +46,10 @@
         "required": [
           "library",
           "atlas",
-          "declarations"
+          "declarations",
+          "package",
+          "url",
+          "commit"
         ],
         "properties": {
           "library": {
@@ -58,6 +61,25 @@
           "declarations": {
             "type": "integer",
             "minimum": 0
+          },
+          "package": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "commit": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The revision of the neighbour's package this project's Lake manifest pins, or null when it cannot be determined (a local package, or no single package holds the library)."
           }
         }
       }

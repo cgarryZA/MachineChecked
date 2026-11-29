@@ -72,6 +72,47 @@ def read_config(raw) -> tuple[bool, list[dict], list[str]]:
     return ring, out, problems
 
 
+def neighbour_sources(root: Path, neighbours: list[dict]) -> list[dict]:
+    """Each neighbour with the package of `root`'s Lake manifest that provides its library and
+    the revision the manifest pins: `package` (its name), `url` (as the manifest records it)
+    and `commit` (its `rev`), each null when it cannot be determined. The package is the one
+    whose sources hold the library's root module (`<library>.lean` where the package's layout
+    puts it, under `.lake/packages/` for a fetched package or at its `dir` for a local one); a
+    library no package or more than one package holds has none, and a local package has no
+    revision. Reads files only."""
+    import json as _json
+    from .layout import module_file
+    try:
+        packages = _json.loads((Path(root) / "lake-manifest.json").read_text(
+            encoding="utf-8")).get("packages") or []
+    except (OSError, ValueError, AttributeError):
+        packages = []
+    out = []
+    for nb in neighbours:
+        found = []
+        for p in packages if isinstance(packages, list) else []:
+            if not isinstance(p, dict) or not isinstance(p.get("name"), str):
+                continue
+            if p.get("type") == "path" and isinstance(p.get("dir"), str):
+                where = Path(root) / p["dir"]
+            else:
+                where = Path(root) / ".lake" / "packages" / p["name"]
+            if isinstance(p.get("subDir"), str) and p["subDir"]:
+                where = where / p["subDir"]
+            try:
+                held = (where / module_file(where, nb["library"])).is_file()
+            except (OSError, ValueError):
+                held = False
+            if held:
+                found.append(p)
+        p = found[0] if len(found) == 1 else None
+        rev = p.get("rev") if p and p.get("type") == "git" else None
+        out.append({**nb, "package": p["name"] if p else None,
+                    "url": p.get("url") if p and isinstance(p.get("url"), str) else None,
+                    "commit": rev if isinstance(rev, str) and rev else None})
+    return out
+
+
 def facts(root: Path, work: Path, lake: str = "lake", log=None,
           reuse_only: bool = False) -> dict:
     """The facts of the project at `root` (`{"records": [atlas-outside records]}`), from the
@@ -201,7 +242,10 @@ def document(records: list[dict], find, n: int, doc: dict,
     return {
         "schema": SCHEMA, "release": doc.get("release"), "rule": RULE,
         "scope": "all" if ring else "neighbours",
-        "neighbours": [{**nb, "declarations": sizes.get(nb["library"], 0)} for nb in neighbours],
+        "neighbours": [{"library": nb["library"], "atlas": nb["atlas"],
+                        "package": nb.get("package"), "url": nb.get("url"),
+                        "commit": nb.get("commit"),
+                        "declarations": sizes.get(nb["library"], 0)} for nb in neighbours],
         "counts": {"declarations": total, "ring": m, "uses": len(uses),
                    "using": sum(1 for lst in of if lst)},
         "kinds": kinds, "modules": modules, "libraries": libraries,

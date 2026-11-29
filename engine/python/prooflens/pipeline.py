@@ -251,7 +251,7 @@ def build(cfg: Config, release: str | None = None, skip_lean: bool = False,
                                 changes, claims=index["claims"]),
                   changes=changes, content=found, work_dir=cfg.out_dir, root=cfg.lean_root,
                   atlas=atlas_facts(cfg, lake, log), atlas_clusters=atlas_clusters(cfg),
-                  evidence=eid, atlas_outside=outside_facts(cfg, lake, log))
+                  evidence=eid, atlas_outside=outside_facts(cfg, lake, log, reuse_only=True))
     for n in (found or {}).get("notes", []):
         log(f"note: {n}")
     log(f"evidence {eid[:12]}  release {rel}  site {site}")
@@ -709,7 +709,8 @@ def outside_facts(cfg: Config, lake: str = "lake", log=None,
     if not (ring or neighbours) or cfg.lean_root is None:
         return None
     out = atlas_outside.facts(cfg.lean_root, cfg.out_dir / "build", lake, log, reuse_only)
-    return {**out, "ring": ring, "neighbours": neighbours}
+    return {**out, "ring": ring,
+            "neighbours": atlas_outside.neighbour_sources(cfg.lean_root, neighbours)}
 
 
 def release_changes(cfg: Config, release: str, notes: list | None = None) -> dict | None:

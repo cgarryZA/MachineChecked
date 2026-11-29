@@ -766,8 +766,8 @@ proportion to it.
 **What the project uses outside it.** The map shows the project's own libraries; for each
 declaration it counts the constants outside them that its terms mention. Two settings say
 which, in a part of the map of its own (`data/atlas-outside.json`), which the reader fetches
-only when it is asked for; the map itself is the same with it or without it, every number,
-cluster and position of the project's declarations.
+only when it is asked for, and which the map names; every number, cluster and position of the
+project's declarations is the same with it or without it.
 
 *Neighbouring libraries.* Name a library the project builds on, and the address its own map's
 atlas document is published at:
@@ -793,17 +793,19 @@ band per library (the first component of its module; Lean's own `Init`, `Std`, `
 outside = true
 ```
 
-Either way the part holds the outside declarations the project's declarations mention
-directly, each folded as the map folds the project's (a constructor, a structure's field or a
-`match_1` counts as the declaration it belongs to), with its kind, module and library, and which
-of the project's declarations use it, in the statement or only in the value; nothing of their
-statements, docstrings or what they in turn use. Asking for it costs Lean sessions of their own
-the first time (the answer is kept per module, as the map's is). Measured on a public formalisation
-of 5,625 declarations on Mathlib: it uses 5,409 outside declarations (4,883 of Mathlib), 515,461
-times; the part is 9.4 MB, and the Lean request took 14 minutes the first time. A part of more
-than 20,000 declarations or 2,000,000 uses is not written, and the index says why; so is one whose Lean request failed, with
-the map as it is. Outside declarations are not part of the audit: the part says what the
-project uses, not that it is right.
+Either way the part holds the outside declarations the project's declarations mention directly,
+each folded as the map folds the project's (a constructor, a structure's field or a `match_1`
+counts as the declaration it belongs to), with its kind, module and library, and which of the
+project's declarations use it, in the statement or only in the value; nothing of their
+statements, docstrings or what they in turn use. The build asks for it in the same Lean sessions
+that index the modules, and keeps it per module, as the map's facts are kept; turned on after a
+build has stored its index, it loads the modules once more. Measured on a public formalisation
+of 5,625 declarations on Mathlib: it uses 5,409 outside declarations (4,883 of Mathlib) 515,461
+times, the part is 9.4 MB, and asking for it added 20 seconds to a cold index of about 20
+minutes; a build with nothing changed reads it in 2 seconds. A part of more than 20,000
+declarations or 2,000,000 uses is not written, and the index says why; so is one whose Lean
+request failed, with the map as it is. Outside declarations are not part of the audit: the part
+says what the project uses, not that it is right.
 
 In a Lake project with no paper, `view` and `build` show the map alone. `machinechecked inspect
 --all` prints the same measures from the last build, for scripts and agents

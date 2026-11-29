@@ -552,9 +552,12 @@ asks for the outer ring (`[atlas] outside = true`, or `--outside` in zero config
 index names it as `atlas_outside`, or why there is none as `atlas_outside_unavailable` (its
 Lean request failed, its facts were not extracted, or it holds more than 20,000 declarations or
 2,000,000 uses, about four times what a public formalisation of 5,625 declarations on Mathlib
-has: 5,409 outside declarations used 515,461 times, 9.4 MB).
-Without either setting neither key is there; with one, the map's documents are the same as
-without. It is derived from the probe's `outside` request, asked in the sessions that index the
+has: 5,409 outside declarations used 515,461 times, 9.4 MB, which added 20 s to a cold index of
+about 1,190 s).
+Without either setting neither key is there and `atlas.json` is as it always is; with one,
+`atlas.json` names the part as `outside` (`"data/atlas-outside.json"`, in the first part of a
+map stored in parts), so that a reader with only a map's address finds it, and differs in
+nothing else. It is derived from the probe's `outside` request, asked in the sessions that index the
 modules when the build asks for it (in sessions of its own only for modules whose index is
 already stored), and kept per module in the facts store.
 
@@ -562,7 +565,7 @@ already stored), and kept per module in the facts store.
 |---|---|
 | `release`, `rule` | the release of the map it belongs to, and the sentence of what it holds |
 | `scope` | `neighbours` (only the named libraries' declarations) or `all` (with the ring) |
-| `neighbours` | as configured, each `library`, `atlas` (the address, given as the configuration gives it: untrusted until fetched and checked) and `declarations` (how many of its declarations the project uses) |
+| `neighbours` | as configured, each `library`, `atlas` (the address, given as the configuration gives it: untrusted until fetched and checked), `package`, `url` and `commit` (the package of the project's `lake-manifest.json` whose sources hold the library's root module, its address and the revision the manifest pins; each null when it cannot be determined: no package or several hold it, or it is a local package with no revision) and `declarations` (how many of its declarations the project uses) |
 | `counts` | `declarations`, `ring` (those on the ring: of libraries not named as neighbours), `uses` (pairs of a project declaration and an outside one), `using` (project declarations that use any) |
 | `kinds`, `modules` | the codes `declarations.kind` and `declarations.module` index |
 | `libraries` | in order, the neighbours first as named, then the others by name: each `name` (the first component of the modules, `Lean core` for `Init`, `Std`, `Lean` and `Lake`), `neighbour`, `size`, `from` (its first number here) and `modules`, each top-level module (two components) with its `name`, `size` and `from` |

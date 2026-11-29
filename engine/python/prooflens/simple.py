@@ -1566,8 +1566,13 @@ class LeanFacts:
                     if m not in built:
                         continue
                     if errs:
+                        # Kept with the module's environment, so that the build that reads the
+                        # part afterwards can say why it is missing.
                         self.outside_errors[m] = _first_line(str(errs[0]))
+                        self._put("outside-failed", m, st.environment([m], graph),
+                                  reason=self.outside_errors[m])
                     else:
+                        st.remove("outside-failed", m)
                         self._put("outside", m, st.environment([m], graph),
                                   records=ring.get(m, []))
             decls = {r["name"]: r for r in rs if r["record"] == "decl"}
@@ -1677,6 +1682,9 @@ class LeanFacts:
         for m in self.scope:
             e, _ = self._get("outside", m)
             if e is None:
+                f, _ = self._get("outside-failed", m)
+                if f is not None:
+                    return None, f"the request failed in {m}: {f['reason']}"
                 missing.append(m)
             else:
                 out[m] = e["records"]
@@ -1820,6 +1828,10 @@ class LeanFacts:
                 self.atlas[m] = e.get("atlas") if e is not None else None
         else:
             self.log(f"lean: reusing the stored index of {len(self.scope)} built module(s)")
+        if self.want_outside and not self.reuse_only and not failed:
+            # Modules indexed before the build asked for it get the request in sessions of its
+            # own, once; a failure there leaves the map as it is (`outside` says why).
+            self.outside()
         index = sorted((r for m in by_mod for r in by_mod[m]),
                        key=lambda r: (r.get("module") or "", (r.get("range") or {}).get("line")
                                       or 0, r["name"]))
@@ -2683,7 +2695,7 @@ def write_map_site(root: Path, site: Path, web_dist: Path | None, lake: str = "l
              "findings": {"total": {}, "general": []}, "gates": {}, "claims": [],
              "editable": False}
     write_preview(site, index, {}, {}, {}, web_dist, work_dir=work, root=root, atlas=facts,
-                  atlas_outside=outside_facts(root, work / "build", lake, log, reuse_only)
+                  atlas_outside=outside_facts(root, work / "build", lake, log, reuse_only=True)
                   if built else None)
     write_json(site / audit.NAME, audit.descriptor(index, root, author=index["author"],
                                                    data=site / "data"))

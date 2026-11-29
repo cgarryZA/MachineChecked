@@ -83,7 +83,8 @@ def test_a_named_neighbour_is_recorded_without_the_ring_and_left_off_it_with_the
     validate(only, "atlas-outside")
     assert only["scope"] == "neighbours" and only["counts"]["ring"] == 0
     assert set(only["declarations"]["name"]) == {f"Dep.{'XY'[k % 2]}.e{k}" for k in range(12)}
-    assert only["neighbours"] == [{**NEIGHBOURS[0], "declarations": 12}]
+    assert only["neighbours"] == [{**NEIGHBOURS[0], "package": None, "url": None, "commit": None,
+                                   "declarations": 12}]
     assert all(v is None for v in only["declarations"]["x"])
     both = ao.document(ring, g.find, g.n, d, NEIGHBOURS, ring=True)
     validate(both, "atlas-outside")
@@ -222,9 +223,11 @@ def test_the_ring_of_a_project_that_uses_a_library(tmp_path, monkeypatch, capsys
     assert "atlas_outside" not in index and not (data / "atlas-outside.json").exists()
     code, out = run_cli(monkeypatch, capsys, proj, "build", "--outside")
     assert code == 0, out.err
-    # The map is the same, byte for byte.
-    assert (data / "atlas.json").read_bytes() == plain
-    with_ring = json.loads(plain)
+    code, out = run_cli(monkeypatch, capsys, proj, "build")
+    # The map differs by the one key that names its outside part, and in nothing else.
+    with_ring = json.loads((data / "atlas.json").read_text())
+    assert with_ring.pop("outside") == "data/atlas-outside.json"
+    assert with_ring == json.loads(plain)
     index = json.loads((data / "index.json").read_text())
     assert index["atlas_outside"] == "data/atlas-outside.json"
     ring = json.loads((data / "atlas-outside.json").read_text())
@@ -250,6 +253,9 @@ def test_the_ring_of_a_project_that_uses_a_library(tmp_path, monkeypatch, capsys
     validate(nb, "atlas-outside")
     assert set(nb["declarations"]["name"]) == {"ToyBase.add_le", "ToyBase.Pt"}
     assert nb["neighbours"][0]["declarations"] == 2
+    # A local package: the manifest names it, and pins no revision.
+    (src,) = ao.neighbour_sources(proj, [{"library": "ToyBase", "atlas": "x"}])
+    assert (src["package"], src["commit"]) == ("toybase", None)
     b = with_ring["declarations"]["name"].index("Proj.bound")
     j = nb["declarations"]["name"].index("ToyBase.add_le")
     bo, bt = nb["used_by"]["offsets"], nb["used_by"]["targets"]
@@ -265,7 +271,8 @@ def test_the_ring_of_a_project_that_uses_a_library(tmp_path, monkeypatch, capsys
     monkeypatch.setattr(atlas_mod, "CHUNK", 8)
     code, out = run_cli(monkeypatch, capsys, proj, "build")
     assert code == 0, out.err
-    assert json.loads((data / "atlas.json").read_text())["form"] == "split"
+    first = json.loads((data / "atlas.json").read_text())
+    assert first["form"] == "split" and first["outside"] == "data/atlas-outside.json"
     assert json.loads((data / "atlas-outside.json").read_text()) == ring
     monkeypatch.undo()
     # A request that fails gives the map without the ring, and says why.
@@ -285,7 +292,9 @@ def test_the_ring_of_a_project_that_uses_a_library(tmp_path, monkeypatch, capsys
     index = json.loads((data / "index.json").read_text())
     assert "atlas_outside" not in index and not (data / "atlas-outside.json").exists()
     assert "a synthetic failure" in index["atlas_outside_unavailable"]
-    assert (data / "atlas.json").read_bytes() == plain
+    # The map as it was, but for its release, which names that this build started a session.
+    assert {**json.loads((data / "atlas.json").read_text()), "release": None} == \
+        {**json.loads(plain), "release": None}
 
 
 def test_a_full_assessment_asks_for_the_ring_in_its_configuration(toy, monkeypatch):
@@ -335,3 +344,32 @@ def test_an_export_carries_the_ring_only_with_the_map(toy, tmp_path):
     assert not (closed / "data/atlas-outside.json").exists()
     pidx = json.loads((closed / "data/index.json").read_text())
     assert "atlas_outside" not in pidx and "atlas_outside_unavailable" not in pidx
+
+
+def test_a_neighbours_package_and_pinned_revision_come_from_the_lake_manifest(tmp_path):
+    """The package whose sources hold the neighbour's root module provides it: a fetched one
+    gives its pinned revision and address, a local one none, and a library no package holds,
+    or two do, gives nothing."""
+    root = tmp_path / "proj"
+    (root / ".lake/packages/toybase").mkdir(parents=True)
+    (root / ".lake/packages/toybase/ToyBase.lean").write_text("")
+    (root / ".lake/packages/other").mkdir(parents=True)
+    (root / "../local/Local.lean").parent.mkdir(parents=True, exist_ok=True)
+    (root / "../local/Local.lean").write_text("")
+    (root / "../twice").mkdir()
+    (root / "../twice/Twice.lean").write_text("")
+    (root / ".lake/packages/other/Twice.lean").write_text("")
+    (root / "lake-manifest.json").write_text(json.dumps({"version": "1.1.0", "packages": [
+        {"type": "git", "name": "toybase", "url": "https://example.org/toybase.git",
+         "rev": "0123456789abcdef0123456789abcdef01234567", "subDir": None},
+        {"type": "git", "name": "other", "url": "https://example.org/other.git", "rev": "ff"},
+        {"type": "path", "name": "local", "dir": "../local"},
+        {"type": "path", "name": "twice", "dir": "../twice"}]}))
+    got = {n["library"]: n for n in ao.neighbour_sources(root, [
+        {"library": lib, "atlas": "x"} for lib in ("ToyBase", "Local", "Twice", "Absent")])}
+    assert (got["ToyBase"]["package"], got["ToyBase"]["url"], got["ToyBase"]["commit"]) == (
+        "toybase", "https://example.org/toybase.git", "0123456789abcdef0123456789abcdef01234567")
+    assert (got["Local"]["package"], got["Local"]["commit"]) == ("local", None)
+    assert got["Twice"]["package"] is None and got["Absent"]["package"] is None
+    assert ao.neighbour_sources(tmp_path / "none", [{"library": "X", "atlas": "y"}])[0][
+        "commit"] is None

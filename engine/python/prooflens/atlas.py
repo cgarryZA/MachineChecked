@@ -1203,6 +1203,10 @@ def write_site(data: Path, index: dict, chunks: dict[str, dict], facts: dict | N
                 validate(part, "atlas-outside")
                 write_json(data / "atlas-outside.json", part, indent=None)
                 keys["atlas_outside"] = ao.FILE
+                # The map names its outside part, as it names its text, so that a reader with
+                # only the map's address finds it (a neighbour's neighbours).
+                doc["outside"] = ao.FILE
+                validate(doc, "atlas")
         if n > SPLIT_FROM:
             doc, text, parts = split(doc, text, CHUNK)
             validate(doc, "atlas")
