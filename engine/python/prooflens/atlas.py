@@ -60,7 +60,7 @@ CONFIGURED_RULE = "the module prefixes the configuration names, each with its la
 # -- the Lean facts ---------------------------------------------------------------------------
 
 def extract(root: Path, work: Path | None = None, lake: str = "lake", log=None,
-            refresh: bool = False, reuse_only: bool = False) -> dict:
+            refresh: bool = False, reuse_only: bool = False, outside: bool = False) -> dict:
     """Every constant of the built modules of the project at `root`, as the probe's `atlas`
     request returns it, with the complete statement of each declaration the index prints
     (`statements`, by name). The facts are those the build's index keeps (`work`, by default
@@ -77,7 +77,7 @@ def extract(root: Path, work: Path | None = None, lake: str = "lake", log=None,
         raise ViewError("the Lean project is not built (run `lake build`)")
     work = work or root / work_dir_name(root) / "build"
     lean = LeanFacts(root, libs, built, unbuilt, work, lake, log or (lambda m: None),
-                     reuse_only=reuse_only, refresh=refresh)
+                     reuse_only=reuse_only, refresh=refresh, outside=outside)
     try:
         with lean.store.lock(log):
             index, failed = lean.index(set())

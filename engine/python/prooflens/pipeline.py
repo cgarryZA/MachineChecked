@@ -687,6 +687,14 @@ def atlas_clusters(cfg: Config) -> list[dict] | None:
     return atlas_mod.read_cluster_config(_atlas_config(cfg).get("clusters"))
 
 
+def outside_wanted(cfg: Config) -> bool:
+    """Whether the configuration asks for what the project uses outside it: a neighbour named,
+    or the outer ring. The build's index sessions then ask the probe's `outside` request too."""
+    from . import atlas_outside
+    ring, neighbours, _ = atlas_outside.read_config(_atlas_config(cfg))
+    return bool(ring or neighbours)
+
+
 def outside_facts(cfg: Config, lake: str = "lake", log=None,
                   reuse_only: bool = False) -> dict | None:
     """The facts of what the project uses outside it, when the configuration names

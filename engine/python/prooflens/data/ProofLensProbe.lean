@@ -3617,33 +3617,49 @@ partial def outsideOwner (env : Environment) (n : Name) : Name :=
 def outsideRecords (h : IO.FS.Handle) (roots : Array Name) : MetaM Unit := do
   let env ← getEnv
   let inside ← scopeTest roots
-  let mut seen : Std.HashSet Name := {}
+  -- Each distinct outside constant is folded once, and each folded declaration described once
+  -- (its name, kind and module as text): a project mentions a few tens of thousands of
+  -- distinct outside constants, hundreds of thousands of times.
+  let mut owner : Std.HashMap Name Name := {}
+  let mut described : Std.HashMap Name Json := {}
   for n in ← projectConstants roots do
     let some ci := env.find? n | continue
     let (st, va) := statementAndValueConsts ci
     -- Each outside declaration once, with whether the statement mentions it.
     let mut outs : Array Name := #[]
+    let mut added : Std.HashSet Name := {}
     let mut inStatement : Std.HashSet Name := {}
-    for c in st do
-      if inside c then continue
-      let o := outsideOwner env c
-      inStatement := inStatement.insert o
-      unless outs.contains o do outs := outs.push o
-    for c in va do
-      if inside c then continue
-      let o := outsideOwner env c
-      unless outs.contains o do outs := outs.push o
+    for (cs, isSt) in [(st, true), (va, false)] do
+      for c in cs do
+        if inside c then continue
+        let o ← match owner[c]? with
+          | some o => pure o
+          | none => do
+            let o := outsideOwner env c
+            owner := owner.insert c o
+            pure o
+        if isSt then inStatement := inStatement.insert o
+        unless added.contains o do
+          added := added.insert o
+          outs := outs.push o
     if outs.isEmpty then continue
     let mut entries : Array Json := #[]
     for o in outs do
-      seen := seen.insert o
-      let kind := match env.find? o with | some oi => kindOf oi | none => "unknown"
-      entries := entries.push (Json.arr #[Json.str o.toString, Json.str kind,
-        Json.str (moduleOf env o).toString, toJson (inStatement.contains o)])
+      let d ← match described[o]? with
+        | some d => pure d
+        | none => do
+          let kind := match env.find? o with | some oi => kindOf oi | none => "unknown"
+          let d := Json.arr #[Json.str o.toString, Json.str kind,
+            Json.str (moduleOf env o).toString]
+          described := described.insert o d
+          pure d
+      entries := entries.push (match d with
+        | .arr xs => Json.arr (xs.push (toJson (inStatement.contains o)))
+        | other => other)
     emit h (Json.mkObj [("record", "atlas-outside"), ("name", n.toString),
       ("module", (moduleOf env n).toString), ("outside", Json.arr entries)])
   emit h (Json.mkObj [("record", "outside"), ("name", ""), ("errors", Json.arr #[]),
-    ("count", toJson seen.size)])
+    ("count", toJson described.size)])
 
 /-- The constant a type denies and the form of the denial, when the type is `¬ S` or
 `S → False` with `S` a constant; nothing is unfolded. -/

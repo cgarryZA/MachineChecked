@@ -1428,8 +1428,12 @@ class LeanFacts:
 
     def __init__(self, root: Path, libs: list[str], built: list[str], unbuilt: list[str],
                  work: Path, lake: str = "lake", log=print, reuse_only: bool = False,
-                 bridges=frozenset(), refresh: bool = False, scope: list[str] | None = None):
+                 bridges=frozenset(), refresh: bool = False, scope: list[str] | None = None,
+                 outside: bool = False):
         from . import facts
+        # Whether the sessions that index the modules also ask what each module uses outside
+        # the project (`outside`, for `atlas_outside.py`): only when the build asks for it.
+        self.want_outside = outside
         self.root, self.libs, self.built, self.unbuilt = root, libs, built, unbuilt
         self.work, self.lake, self.log, self.reuse_only = work, lake, log, reuse_only
         self.store = facts.Store(root, libs, work, STANDARD_AXIOMS)
@@ -1663,9 +1667,10 @@ class LeanFacts:
         return out, None
 
     def outside(self) -> tuple[list[dict] | None, str | None]:
-        """The map's outer ring (`atlas-outside` records, `atlas_outside.py`) of the modules in
-        scope: as stored, else from the probe's `outside` request in sessions of their own,
-        which then store it per module. None and why when a module could not be loaded or the
+        """What the modules in scope use outside the project (`atlas-outside` records,
+        `atlas_outside.py`): as stored (the index's sessions ask for it when the build wants it,
+        `want_outside`), else from the probe's `outside` request in sessions of its own, which
+        then store it per module. None and why when a module could not be loaded or the
         request failed there."""
         out: dict[str, list[dict]] = {}
         missing = []
@@ -1798,6 +1803,7 @@ class LeanFacts:
             more = self._run(sorted(stale), [{"kind": "index", "name": ""},
                                              {"kind": "refs", "name": ""},
                                              {"kind": "atlas", "name": ""}]
+                             + ([{"kind": "outside", "name": ""}] if self.want_outside else [])
                              + [{"kind": "link", "name": n} for n in ask]
                              + self._accept_requests(ask))
             failed.update(more)
@@ -2172,7 +2178,8 @@ def build_view(root: Path, paper_path: Path, out_dir: Path, lake: str = "lake",
         if refresh:
             log("lean: refreshing: every Lean fact this build reads is extracted again")
         lean = LeanFacts(root, libs, built, unbuilt, work, lake, log, reuse_only,
-                         bridges=bridge_pairs, refresh=refresh, scope=scope)
+                         bridges=bridge_pairs, refresh=refresh, scope=scope,
+                         outside=load_links(root).get("atlas_outside") is True)
         with lean.store.lock(log):
             full, failed = lean.index(linked)
             index = [index_preview(r) for r in full]
@@ -2656,7 +2663,7 @@ def write_map_site(root: Path, site: Path, web_dist: Path | None, lake: str = "l
                             "(run `lake build`)."}
     if built:
         lean = LeanFacts(root, libs, built, unbuilt, work / "build", lake, log, reuse_only,
-                         refresh=refresh)
+                         refresh=refresh, outside=load_links(root).get("atlas_outside") is True)
         try:
             with lean.store.lock(log):
                 full, failed = lean.index(set())
