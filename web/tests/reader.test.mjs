@@ -22,6 +22,7 @@ import "./connections.test.mjs";
 import "./impact.test.mjs";
 import "./mainresults.test.mjs";
 import "./names.test.mjs";
+import "./shared.test.mjs";
 import "./workfile.test.mjs";
 import "./mappalette.test.mjs";
 import "./mapdoc.test.mjs";

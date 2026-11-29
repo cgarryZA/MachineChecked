@@ -2,6 +2,7 @@
 // from the manifest as written by the engine.
 
 import { Retrieval } from "./retrieval.js";
+import { expandClaim } from "./shared.js";
 import { statusView } from "./presentation.js";
 export { notProved } from "./presentation.js";
 
@@ -224,8 +225,15 @@ export function projectClaims(index) {
 export function loadClaim(index, id) {
   const c = index.claims.find((x) => x.id === id);
   if (!c) return Promise.reject(new Error(`no claim ${id} in release ${index.release}`));
-  return getJson(`data/claims/${c.file}`);
+  return getJson(`data/claims/${c.file}`).then((rec) => {
+    if (!rec || typeof rec !== "object") return rec;
+    if (!expanded.has(rec)) expanded.set(rec, expandClaim(rec));
+    return expanded.get(rec);
+  });
 }
+
+// Each claim record expanded once (`expandClaim`), however often it is asked for.
+const expanded = new WeakMap();
 
 // The verdict a proof step's author proposes (`data/proposals/<file>`, `steps.split_proposals`), or
 // null when there is none. Kept apart from the claim record so that the review page holds it only

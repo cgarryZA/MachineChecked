@@ -130,7 +130,8 @@ class Site:
         if cid not in self._chunks:
             meta = self._by_id.get(cid)
             p = meta and self.data / "claims" / meta["file"]
-            self._chunks[cid] = (json.loads(p.read_text(encoding="utf-8"))
+            from .shared_terms import expand
+            self._chunks[cid] = (expand(json.loads(p.read_text(encoding="utf-8")))
                                  if p and p.exists() else None)
         return self._chunks[cid]
 
