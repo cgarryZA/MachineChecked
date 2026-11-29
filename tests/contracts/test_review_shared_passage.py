@@ -252,10 +252,10 @@ def test_the_maintainer_promotes_one_refuses_another_and_sees_which_changed(work
 @pytest.mark.parametrize("units, why", [
     ([SAME[0], OTHER], "def:Syn.mesh is not read from exactly the passages of def:Syn.step: "
                        "review it on its own"),
-    ([SAME[0], "link:thm:conv"], "link:thm:conv: only definitions are read together"),
+    ([SAME[0], "link:thm:conv"], "link:thm:conv: only definitions, or statements, are read together"),
     ([SAME[0], SAME[0]], "name two or more different units to read together"),
 ])
-def test_only_definitions_of_exactly_the_same_passages_are_read_together(work, capsys, units,
+def test_only_units_of_one_kind_and_exactly_the_same_passages_are_read_together(work, capsys, units,
                                                                           why):
     for step in (["read", units[0], *together(*units[1:])],
                  ["lock", units[0], "reading.md", *together(*units[1:])]):
@@ -267,7 +267,9 @@ def test_only_definitions_of_exactly_the_same_passages_are_read_together(work, c
 def test_a_shared_lock_checks_every_unit_s_order_before_recording_any(work, capsys):
     run(capsys, "read", SAME[0], *together(SAME[1]))
     code, _, err = run(capsys, "lock", SAME[0], "reading.md", *together(*SAME[1:]))
-    assert code == 2 and "def:Syn.incr is at step 'not started'" in err, err
+    # Not read: its passages were read through another unit, which the refusal names (#803).
+    assert code == 2 and "def:Syn.incr: you read its passages through def:Syn.grid" in err, err
+    assert "`review read def:Syn.incr`" in err
     assert {u: d["stage"] for u, d in drafts(work).items()} == {SAME[0]: "read", SAME[1]: "read"}
     # A reading already locked is not locked again with others.
     run(capsys, "read", SAME[2])

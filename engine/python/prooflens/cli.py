@@ -2396,10 +2396,11 @@ def _review_text(a, s) -> None:
     _print_json(out) if a.json else print(out)
 
 
-def _lock(s, uid: str, reading: str) -> tuple[str, list[dict]]:
-    """Lock a reading (`Session.lock`): what the command says, and what the reviewer had
-    already seen of the unit, which is also warned of on standard error."""
-    seen = s.lock(uid, reading)
+def _lock(s, uid: str, reading: str, note: str | None = None) -> tuple[str, list[dict]]:
+    """Lock a reading (`Session.lock`), with the unit's note if one is given: what the command
+    says, and what the reviewer had already seen of the unit, which is also warned of on
+    standard error."""
+    seen = s.lock(uid, reading, note)
     if seen and not s.informed:
         print("warning: this reading is not blind: you had already seen "
               + "; ".join(f"the {x['what']} of {uid} (shown by {x['unit']})" for x in seen)
@@ -2410,11 +2411,12 @@ def _lock(s, uid: str, reading: str) -> tuple[str, list[dict]]:
             f"reading locked; `review show {uid}` shows the Lean"), seen
 
 
-def _lock_together(s, uids: list[str], reading: str) -> tuple[str, dict[str, list[dict]]]:
-    """Lock one reading for several definitions read from the same passages
-    (`Session.lock_together`): what the command says, and what the reviewer had already seen
-    of each unit, which is also warned of on standard error."""
-    seen = s.lock_together(uids, reading)
+def _lock_together(s, uids: list[str], reading: str,
+                   notes: dict[str, str] | None = None) -> tuple[str, dict[str, list[dict]]]:
+    """Lock one reading for several definitions, or statements, read from the same passages
+    (`Session.lock_together`), with each unit's note: what the command says, and what the
+    reviewer had already seen of each unit, which is also warned of on standard error."""
+    seen = s.lock_together(uids, reading, notes)
     for uid, got in seen.items():
         if got and not s.informed:
             print(f"warning: the reading of {uid} is not blind: you had already seen "
@@ -2497,11 +2499,25 @@ def _review_one(a, s, action: str, f: dict) -> None:
                  "unit": a.unit, "message": said, **extra, "workspace": _review_here(s)})
 
 
+def _review_notes(given) -> dict[str, str]:
+    """`--note UNIT=FILE` (repeatable): each unit's note, read from its file."""
+    from .review_cli import ReviewError
+    out = {}
+    for g in given or []:
+        unit, sep, path = g.partition("=")
+        if not sep or not unit or not path:
+            raise ReviewError(f"--note {g!r}: give UNIT=FILE", "invalid")
+        out[unit] = _review_file(path)
+    return out
+
+
 def _review_lock(a, s) -> None:
     _positional(a, "unit", "text")
+    notes = _review_notes(getattr(a, "notes", None))
     _review_one(a, s, "lock", {"reading": _review_file(a.text),
                                **({"with": a.with_units} if getattr(a, "with_units", None)
-                                  else {})})
+                                  else {}),
+                               **({"notes": notes} if notes else {})})
 
 
 def _review_decide(a, s) -> None:
@@ -2532,7 +2548,7 @@ def _review_submit(a, s) -> None:
 # `unit`: True for a text, which the entry gives inline (`comparison`) or as a file
 # (`comparison_file`, relative to the manifest's directory); False for a word or a value.
 MANIFEST_FIELDS = {
-    "lock": {"reading": True, "with": False},
+    "lock": {"reading": True, "with": False, "notes": False},
     "decide": {"verdict": False, "comparison": True, "detail": True, "witness": True,
                "coverage": False, "basis": False, "argument": True, "bridge": False,
                "would_decide": True, "members": False, "suspect_false": True},
@@ -2597,12 +2613,17 @@ def _manifest_step(action: str, s, uid: str, f: dict) -> tuple[str, dict]:
     after a lock, `author` after a verdict, `submitted` after the report) and what the step
     recorded, with its time."""
     if action == "lock" and f.get("with"):
-        said, seen = _lock_together(s, [uid, *f["with"]], f["reading"])
+        said, seen = _lock_together(s, [uid, *f["with"]], f["reading"], f.get("notes"))
         d = s.work["drafts"][uid]
         return said, {"step": d["stage"], "locked_at": d["locked_at"], "revealed_by": seen[uid],
                       "locked_with": [{"unit": i, "revealed_by": seen[i]} for i in f["with"]]}
     if action == "lock":
-        said, seen = _lock(s, uid, f["reading"])
+        notes = f.get("notes") or {}
+        if set(notes) - {uid}:
+            from .review_cli import ReviewError
+            raise ReviewError(f"a note names {', '.join(sorted(set(notes) - {uid}))}, which is "
+                              "not locked here", "invalid")
+        said, seen = _lock(s, uid, f["reading"], notes.get(uid))
         d = s.work["drafts"][uid]
         return said, {"step": d["stage"], "locked_at": d["locked_at"], "revealed_by": seen}
     if action == "decide":
@@ -2634,7 +2655,7 @@ def _review_manifest(a, session) -> None:
     exits 2."""
     from . import review_cli as rc
     if any(getattr(a, n, None) is not None for n in ("unit", "text", "verdict", "comparison",
-                                                       "with_units", *DECIDE_OPTIONS,
+                                                       "with_units", "notes", *DECIDE_OPTIONS,
                                                        *SUBMIT_OPTIONS)):
         raise rc.ReviewError("give --manifest or the step's arguments, not both", "invalid")
     try:
@@ -3347,9 +3368,13 @@ def _add_review(sub) -> None:
                                  "cite it (context, not the passage read)")
         if name in ("read", "lock"):
             sp.add_argument("--with", dest="with_units", action="append", metavar="UNIT",
-                            help="another definition read from exactly the same passages: "
-                                 "read them once, and lock one reading for all of them "
-                                 "(repeat for each); each still takes its own verdict")
+                            help="another definition, or statement, read from exactly the same "
+                                 "passages: read them once, and lock one reading for all of "
+                                 "them (repeat for each); each still takes its own verdict")
+        if name == "lock":
+            sp.add_argument("--note", dest="notes", action="append", metavar="UNIT=FILE",
+                            help="a short note for one unit alone, locked with the reading "
+                                 "(repeat for each); it cannot be changed once locked")
         if name == "show":
             sp.add_argument("--fold", action="store_true",
                             help="with --definitions: one line for each definition already shown "

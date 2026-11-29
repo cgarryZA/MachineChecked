@@ -821,7 +821,7 @@ class Session:
             self.work["drafts"][u["id"]] = d = {"stage": "read", "reading": ""}
         return d
 
-    def lock(self, uid: str, reading: str) -> list[dict]:
+    def lock(self, uid: str, reading: str, note: str | None = None) -> list[dict]:
         """Step 1's record: the reviewer's reading of the paper, with the digests of the
         passages read and what they had already seen. Independent review locks it before the
         Lean is shown. An informed session records it when the reviewer gives it, until the
@@ -830,7 +830,7 @@ class Session:
         u = self.unit(uid)
         d = self._lockable(u)
         _check_reading(reading)
-        return self._record_lock(u, d, reading, now(), self.revealed_by(u))
+        return self._record_lock(u, d, reading, now(), self.revealed_by(u), note=note)
 
     def _lockable(self, u: dict) -> dict:
         """The draft whose reading step 1 locks: in independent review, one at step 1, of a
@@ -847,15 +847,49 @@ class Session:
             raise ReviewError(f"{uid} is already reported by {self.reviewer['id']} (submitted "
                               f"{r.get('submitted_at')}): its reading is the one in that "
                               "report, and a new one would not be blind", "reported")
+        if self.draft(u) is None:
+            sibling = self.read_sibling(u)
+            if sibling is not None:
+                raise ReviewError(
+                    f"{uid}: you read its passages through {sibling} (the same passages, at the "
+                    f"same pins), but {uid} has no draft: run `review read {uid}` (the same "
+                    f"passages again) and lock it, or lock one reading for both with `review "
+                    f"read {sibling} --with {uid}` then `review lock {sibling} READING --with "
+                    f"{uid}`", "order")
         return self.draft(u, "read")
 
+    def read_sibling(self, u: dict) -> str | None:
+        """Another unit this reviewer has begun whose passages are exactly `u`'s (the check of
+        `shared_reading`), if any: its passages are already read, through it."""
+        if u["kind"] not in ("def", "spec"):
+            return None
+        mine = sorted(json.dumps(x, sort_keys=True)
+                      for x in self.packet(u, "read")["paper"]["passages"])
+        for i, d in sorted(self.work["drafts"].items()):
+            other = self.units.get(i)
+            if i == u["id"] or other is None or other["kind"] != u["kind"]:
+                continue
+            theirs = sorted(json.dumps(x, sort_keys=True)
+                            for x in self.packet(other, "read")["paper"]["passages"])
+            if theirs == mine:
+                return i
+        return None
+
     def _record_lock(self, u: dict, d: dict, reading: str, at: str, seen: list[dict],
-                     locked_with: list[str] | None = None) -> list[dict]:
+                     locked_with: list[str] | None = None, note: str | None = None) -> list[dict]:
         """Record the reading on `u`'s draft `d`, locked at `at`, with what the reviewer had
-        already seen of `u` (`seen`, returned) and the units locked with it (`lock_together`)."""
+        already seen of `u` (`seen`, returned), the units locked with it (`lock_together`) and
+        a note for this unit alone (`note`), locked with the reading: its digest is recorded,
+        and the report is refused if the note differs from it."""
         # The passages read are those of this queue's release: the report pins their digests.
         d.update(reading=reading, revealed_by=seen, locked_at=at,
                  source_sha256=u.get("source_sha256"), stage="compare")
+        if note is not None and note.strip():
+            from .util import sha256_text
+            d["note"], d["note_sha256"] = note, sha256_text(note)
+        else:
+            d.pop("note", None)
+            d.pop("note_sha256", None)
         if locked_with:
             d["locked_with"] = list(locked_with)
         else:
@@ -866,18 +900,23 @@ class Session:
     # -- one reading for several definitions of one passage (#616) ---------------------------
 
     def shared_reading(self, uids: list[str]) -> list[dict]:
-        """The units `uids`, when one reading can be locked for them all: definitions whose
-        reading material is the same, every passage of the same claims, complete and with the
-        same pins. Refused otherwise, naming the unit that differs. The group is these steps'
+        """The units `uids`, when one reading can be locked for them all: definitions, or
+        statements (the clauses of one claim, say), whose reading material is the same, every
+        passage of the same claims, complete and with the same pins. Refused otherwise, naming the unit that differs. The group is these steps'
         alone: each unit keeps its own draft, verdict and report."""
         if len(uids) < 2 or len(set(uids)) != len(uids):
             raise ReviewError("name two or more different units to read together", "invalid")
         units = [self.unit(i) for i in uids]
-        other = [u["id"] for u in units if u["kind"] != "def"]
+        kinds = {u["kind"] for u in units}
+        other = [u["id"] for u in units if u["kind"] not in ("def", "spec")]
         if other:
-            raise ReviewError(f"{', '.join(other)}: only definitions are read together, from "
-                              "the passages they share; review the others one at a time",
-                              "invalid")
+            raise ReviewError(f"{', '.join(other)}: only definitions, or statements, are read "
+                              "together, from the passages they share; review the others one "
+                              "at a time", "invalid")
+        if len(kinds) > 1:
+            raise ReviewError(f"{and_list(uids)}: a definition and a statement are not read "
+                              "together; read the definitions together, and the statements "
+                              "together", "invalid")
 
         def material(u: dict) -> tuple[dict, list[str]]:
             p = self.packet(u, "read")["paper"]
@@ -888,7 +927,7 @@ class Session:
                 x.get("available") and x.get("complete") for x in first["passages"])):
             raise ReviewError(f"{units[0]['id']}: this build does not hold the whole of its "
                               "passages, so a reading shared with other units cannot be checked "
-                              "against them: review each definition on its own", "invalid")
+                              "against them: review each unit on its own", "invalid")
         for u in units[1:]:
             p, mine = material(u)
             if mine != same or not p["complete"]:
@@ -930,7 +969,8 @@ class Session:
                                                    "show")
         return head + "\n\n" + cmp.packet_text(pk) + warn
 
-    def lock_together(self, uids: list[str], reading: str) -> dict[str, list[dict]]:
+    def lock_together(self, uids: list[str], reading: str,
+                      notes: dict[str, str] | None = None) -> dict[str, list[dict]]:
         """Step 1's record for several definitions read from the same passages: one reading,
         locked at one time on each unit's draft, after every unit's material (`shared_reading`)
         and order (`_lockable`) are checked; nothing is recorded when one is refused. Returns
@@ -940,9 +980,15 @@ class Session:
         _check_reading(reading)
         # What had been seen of each, before any of the readings is locked.
         seen = [self.revealed_by(u) for u in units]
+        notes = notes or {}
+        unknown = sorted(set(notes) - set(uids))
+        if unknown:
+            raise ReviewError(f"a note names {', '.join(unknown)}, which is not locked here",
+                              "invalid")
         at = now()
         return {u["id"]: self._record_lock(u, d, reading, at, got,
-                                           [i for i in uids if i != u["id"]])
+                                           [i for i in uids if i != u["id"]],
+                                           note=notes.get(u["id"]))
                 for u, d, got in zip(units, drafts, seen)}
 
     def locked_with(self, uid: str) -> list[str]:
@@ -1303,6 +1349,9 @@ class Session:
                    "(`review decide`) until the report is submitted"]
         if why:
             raise ReviewError("; ".join(why), "invalid")
+        bad = note_mismatch(d)
+        if bad:
+            raise ReviewError(f"{uid}: {bad}", "invalid")
         # What reached this working directory after the lock (an investigation imported since,
         # say) but was seen before it is part of what the reading was not blind to.
         seen = list(d.get("revealed_by") or [])
@@ -1386,6 +1435,8 @@ class Session:
             "stage": "author", "reading": rd.get("text") or "", "locked_at": rd.get("locked_at"),
             "revealed_by": rd.get("revealed_by") or [], "source_sha256": pins.get("source_sha256"),
             **({"locked_with": rd["locked_with"]} if rd.get("locked_with") else {}),
+            **({"note": rd["note"], "note_sha256": rd.get("note_sha256")}
+               if rd.get("note") else {}),
             **({"shown_definitions": r["shown_definitions"]}
                if r.get("shown_definitions") else {}),
             "comparison": cmp_.get("text") or "", "witness": cmp_.get("witness") or "",
@@ -1419,6 +1470,10 @@ class Session:
                 "editable": EDITABLE}
 
     def export(self, out: Path) -> Path:
+        bad = [f"{(r.get('unit') or {}).get('id')}: {why}" for r in self.work["reports"]
+               if (why := note_mismatch(r.get("reading") or {}))]
+        if bad:
+            raise ReviewError("; ".join(bad), "invalid")
         body = {"schema": REPORTS_SCHEMA, "project": (self.index.get("project") or {}).get("name"),
                 "release": self.index["release"], "exported_at": now(),
                 "workspace": {"id": self.workspace["id"], "mode": self.mode},
@@ -1427,6 +1482,20 @@ class Session:
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(json.dumps(body, indent=2, ensure_ascii=False), encoding="utf-8")
         return out
+
+
+def note_mismatch(rec: dict) -> str | None:
+    """Why a draft's or a report's reading note (`note`) does not match the digest locked with
+    it (`note_sha256`), or None when it does or there is none: a note is part of the reading,
+    and is not added or changed once the reading is locked."""
+    from .util import sha256_text
+    note, digest = rec.get("note"), rec.get("note_sha256")
+    if note is None and digest is None:
+        return None
+    if note is None or digest is None or sha256_text(note) != digest:
+        return ("the reading's note is not the one locked with it; a note is locked with the "
+                "reading and cannot be added or changed afterwards")
+    return None
 
 
 def ledger_text(ledger: dict) -> str:
@@ -1739,7 +1808,10 @@ def report(index: dict, u: dict, d: dict, reviewer: dict, disagreements: str,
         "reading": {"text": d.get("reading") or "", "locked_at": d.get("locked_at"),
                     "revealed_by": d.get("revealed_by") or [],
                     # The units whose reading was locked with this one (`lock_together`).
-                    **({"locked_with": d["locked_with"]} if d.get("locked_with") else {})},
+                    **({"locked_with": d["locked_with"]} if d.get("locked_with") else {}),
+                    # This unit's own note, locked with the reading, and its digest.
+                    **({"note": d["note"], "note_sha256": d.get("note_sha256")}
+                       if d.get("note") else {})},
         "comparison": {"text": d["comparison"], "witness": d.get("witness") or "",
                        "checklist": d.get("checklist") or {}, "decided_at": d["decided_at"]},
         "verdict": {"group": report_group(d), "value": d["verdict"],

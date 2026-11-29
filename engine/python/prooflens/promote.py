@@ -196,6 +196,10 @@ def check_report(r: dict, body: dict, cfg: Config, accept_same_family: bool,
     why += changed_refusals(r)
     if not r["reading"].get("text", "").strip():
         why.append("the report has no reading of the paper")
+    from .review_cli import note_mismatch
+    bad = note_mismatch(r["reading"])
+    if bad:
+        why.append(bad)
     t = [r["reading"].get("locked_at"), r["comparison"].get("decided_at"),
          r["author_review"].get("shown_at"), r.get("submitted_at")]
     if None in t or t != sorted(t):
@@ -492,6 +496,7 @@ def report_text(r: dict, cur: dict | None = None) -> str:
         f"Phase 1 specification (locked {r['reading']['locked_at']}"
         + (f", with {', '.join(r['reading']['locked_with'])}"
            if r["reading"].get("locked_with") else "") + "):", r["reading"]["text"],
+        *([f"Note for this unit: {r['reading']['note']}"] if r["reading"].get("note") else []),
         f"Comparison (verdict recorded {r['comparison']['decided_at']}):",
         r["comparison"]["text"],
         f"Witness: {r['comparison'].get('witness') or '—'}",

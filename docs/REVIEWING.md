@@ -134,6 +134,21 @@ a time to the second cannot tell, so it does not count as seen before the other'
 report names them too (`reading.locked_with`, and the report's text says "locked …, with …"), and
 Undo keeps them. The review page still takes one unit at a time.
 
+**Statements printed in one passage.** The same holds for statement units read from exactly
+the same passages, such as the clauses of one claim (as printed, corrected, with an added
+hypothesis), all pinned to the same theorem: `review read spec:Toy.PaperSpec.sum_as_printed
+--with spec:Toy.PaperSpec.sum_nonneg` shows the passage once and `review lock … reading.md
+--with …` locks one reading for both. A definition and a statement are not read together.
+`--note UNIT=FILE` (repeatable; in a manifest entry, `"notes": {"UNIT": "text"}`) gives one unit a
+short note of its own, for what is specific
+to it (the clause it corrects, say): the note is locked with the reading, its digest is recorded,
+it cannot be added or changed once the reading is locked, and `submit`, `export` and promotion
+refuse a report whose note does not match its digest. The report keeps it as `reading.note`
+(with `reading.note_sha256`), and its text shows it after the reading. A shared preamble cited
+from several readings is not offered: give the setting in each reading, or use one reading for
+units of the same passage. If you lock a unit whose passages you read through another unit
+without `read`ing it, `lock` refuses and names that unit and the command to run.
+
 **Results as data.** `lock`, `decide` and `submit` of one unit take `--json` too, and print one
 document: `{"schema": "machinechecked/review-step@1", "action", "ok": true, "unit", "message",
 "step", ..., "workspace": {"id", "mode"}}`. `step` is the unit's step now (`compare` after a lock,
