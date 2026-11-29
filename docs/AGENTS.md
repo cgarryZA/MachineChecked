@@ -104,7 +104,9 @@ a build made `release`, and the check reported that release's stored assessment 
 assessing again. The exit status is the whole check's, whichever claims are selected.
 `reading_choices` lists the reading choices the working directory's workspaces record for
 definitions the paper leaves open, each with its `workspace`, its `readings`, `chosen` and
-`reason`, the requirements and findings that cite it (`dependents`), and its `equivalence` with
+`reason` (both null when the choice is open), the requirements, findings and review reports
+that rest on it (`dependents`; a report with its `unit`, `reviewer` and the digest it linked,
+from `review submit --reading CLAIM:CHOICE`), and its `equivalence` with
 Lean's answer now (`state`: `pending` or `discharged`, the declaration's exact `statement`, and
 the `reason` it is pending) ([REVIEWING.md](REVIEWING.md#saved-investigations)).
 

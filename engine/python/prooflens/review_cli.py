@@ -143,7 +143,7 @@ EDITABLE = {"read": ("reading",),
             "compare": ("comparison", "witness", "checklist", "group", "verdict", "detail",
                         "suspect_false", "coverage", "basis", "argument", "bridge",
                         "would_decide"),
-            "author": ("disagreements", "changed")}
+            "author": ("disagreements", "changed", "readings")}
 MARKS = ("matches", "differs", "unsure")
 
 # Why there is nothing to review here, and the two ways to have something: a review of a
@@ -1232,6 +1232,16 @@ class Session:
                 "sha256": sha256_text(json.dumps(r, sort_keys=True, ensure_ascii=False))})
         return out
 
+    def linked_readings(self, u: dict, given: list[str]) -> list[dict]:
+        """The reading choices a report rests on (#673): each named `CLAIM:CHOICE`, one of those
+        step 3 showed for `u` (`reading_choices`), with its workspace and its digest now. Only
+        after the author's review, where the choices are shown: a reading stays blind to them."""
+        from .reading_choice import ChoiceError, link
+        try:
+            return link(given, self.reading_choices(u))
+        except ChoiceError as e:
+            raise ReviewError(str(e), "invalid") from None
+
     def reading_choices(self, u: dict) -> list[dict]:
         """The reading choices the working directory's workspaces record that concern `u`'s
         claims (`reading_choice.py`): one made on a claim of the unit, or one a requirement or
@@ -1275,13 +1285,15 @@ class Session:
         return [f"Scope of the refutation of {s['claim']}, as its author records it\n"
                 + "\n".join(s["lines"]) for s in u.get("refutation_scope") or []]
 
-    def submit(self, uid: str, disagreements: str, changed: dict | None = None) -> dict:
+    def submit(self, uid: str, disagreements: str, changed: dict | None = None,
+               readings: list[str] | None = None) -> dict:
         """The report, from the draft. Independent review submits after the author's review was
         shown; an informed session once a verdict is recorded. The report lists what the
         reviewer had seen before the reading was recorded, or, with no reading, before now.
         `changed` is a judgement the reviewer changed after the author's review
         (`changed_judgement`), kept beside the blind verdict, which stays as it was recorded;
-        an informed session records its verdict again instead, until it submits."""
+        an informed session records its verdict again instead, until it submits. `readings` are
+        the reading choices step 3 showed that the verdict rests on (`linked_readings`)."""
         u = self.unit(uid)
         if self.informed:
             d = self.draft(u)
@@ -1319,6 +1331,9 @@ class Session:
                             prev.get("recorded_at") else now()}
         else:
             d.pop("changed", None)
+        # The choices typed on the review page are kept in the draft until it submits.
+        given = readings if readings is not None else d.get("readings")
+        d["reading_choices"] = self.linked_readings(u, given) if given else []
         r = report(self.index, u, d, self.reviewer, disagreements or "none", self.mode,
                    self.evidence)
         self.work["reports"].append(r)
@@ -1345,6 +1360,11 @@ class Session:
                 if v is not None and not (isinstance(v, dict) and all(
                         x is None or isinstance(x, str) for x in v.values())):
                     raise ReviewError("a bridge is {theorem, target}", "invalid")
+            elif k == "readings":
+                # The reading choices the verdict rests on, `CLAIM:CHOICE` each (#673).
+                if v is not None and not (isinstance(v, list)
+                                          and all(isinstance(x, str) for x in v)):
+                    raise ReviewError("the readings are a list of CLAIM:CHOICE", "invalid")
             elif k == "changed":
                 if v is not None and not (isinstance(v, dict) and set(v) <= {
                         "reason", "verdict", "detail", "recorded_at"} and all(
@@ -1602,7 +1622,8 @@ def api(work_dir: Path, data_dir: Path) -> tuple[dict, dict]:
     typed so far), `lock` (`unit`, `reading`), `decide` (`unit`, `verdict`, `comparison`,
     `detail`, `witness`, `checklist`, `coverage`, `suspect_false`, and `shown`: the unit's
     `fingerprint` and `fingerprints` as the page drew it; with `show_author`, step 3 is shown at
-    once), `author` (`unit`), `submit` (`unit`, `disagreements`: the `report`), `undo`, or
+    once), `author` (`unit`: with the `reading_choices` step 3 shows), `submit` (`unit`,
+    `disagreements`, and `reading_choices`, `CLAIM:CHOICE` each: the `report`), `undo`, or
     `expose` (`claims`, `what`, `how`: material the reviewer saw outside the steps). Each
     answers with the work as saved after it. A refused step answers 400 with its message and
     `kind`; a draft changed meanwhile answers 409 with `conflicts`."""
@@ -1632,8 +1653,12 @@ def api(work_dir: Path, data_dir: Path) -> tuple[dict, dict]:
                 s.author(uid)
         elif action == "author":
             s.author(uid)
+            # The reading choices on the unit's claims, shown now that the verdict is recorded:
+            # the report may link those it rests on (#673).
+            out["reading_choices"] = s.reading_choices(s.unit(uid))
         elif action == "submit":
-            out["report"] = s.submit(uid, req.get("disagreements") or "", req.get("changed"))
+            out["report"] = s.submit(uid, req.get("disagreements") or "", req.get("changed"),
+                                     req.get("reading_choices"))
         elif action == "undo":
             s.undo()
         elif action == "expose":
@@ -1767,6 +1792,8 @@ def report(index: dict, u: dict, d: dict, reviewer: dict, disagreements: str,
         # The definitions step 2 showed, at their fingerprints: what a later unit's folded
         # listing reads (`Session.folded_definitions`).
         **({"shown_definitions": d["shown_definitions"]} if d.get("shown_definitions") else {}),
+        # The reading choices the verdict rests on, linked after the author's review (#673).
+        **({"reading_choices": d["reading_choices"]} if d.get("reading_choices") else {}),
     }
 
 

@@ -72,11 +72,10 @@ def _matches(record: dict, marker: dict) -> bool:
     return all(read.get(cid) == d for cid, d in (marker.get("source") or {}).items())
 
 
-def archived(marker: dict, root: Path) -> dict | None:
-    """What the promoted review `marker` (a marker record, `reviews.Review.to_json`, its file
-    relative to `root`) says is missing, from the record its line links, with that record's
-    path (`report`, as the line names it); None when the marker links no record, the record
-    cannot be read or is not the marker's, or it records no coverage of part of the claim."""
+def record_of(marker: dict, root: Path) -> tuple[dict, str] | None:
+    """The archived record the promoted review `marker` (a marker record, its file relative to
+    `root`) links, with the link as its line gives it; None when the marker links no record,
+    the record cannot be read, or it is not the marker's (`_matches`)."""
     m = RECORD.search(marker.get("text") or "")
     if not m or not isinstance(marker.get("file"), str):
         return None
@@ -88,6 +87,18 @@ def archived(marker: dict, root: Path) -> dict | None:
         return None
     if not isinstance(record, dict) or not _matches(record, marker):
         return None
+    return record, link
+
+
+def archived(marker: dict, root: Path) -> dict | None:
+    """What the promoted review `marker` (a marker record, `reviews.Review.to_json`, its file
+    relative to `root`) says is missing, from the record its line links, with that record's
+    path (`report`, as the line names it); None when the marker links no record, the record
+    cannot be read or is not the marker's, or it records no coverage of part of the claim."""
+    got = record_of(marker, root)
+    if got is None:
+        return None
+    record, link = got
     out = of_report(record)
     return {**out, "report": link} if out else None
 

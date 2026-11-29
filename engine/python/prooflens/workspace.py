@@ -1187,11 +1187,12 @@ def currency(ws: dict, snap, root: Path | None = None, check_facts: bool = False
 
 
 def view(ws: dict, snap=None, claim: str | None = None, root: Path | None = None,
-         check_facts: bool = False) -> dict:
+         check_facts: bool = False, workspaces=None) -> dict:
     """The workspace as the reader and `workspace show` present it: its summary and, per
     claim, the evidence, findings (current and superseded) and questions, each with its
     currency against the current build (and, for cited facts inside proofs, the Lean project
-    at `root`)."""
+    at `root`). With the working directory's `workspaces`, a reading choice's dependents include
+    the review reports that link it (`reading_choice.report_dependents`)."""
     from . import composition as cp
     from . import requirements as rq
     cur = currency(ws, snap, root, check_facts)
@@ -1240,7 +1241,8 @@ def view(ws: dict, snap=None, claim: str | None = None, root: Path | None = None
     # The reading choices and the claims that depend on them (`reading_choice.py`).
     from . import reading_choice as rc
     chosen = [{**v, "lines": rc.lines(v, "")}
-              for v in rc.views(ws["records"].values(), root, check_facts)]
+              for v in rc.views(ws["records"].values(), root, check_facts,
+                                workspaces, ws.get("id"))]
     by_key = {(v["claim"], v["choice"]): v for v in chosen}
     def cites(rec):
         return [{**x, "line": rc.cite_line(x, by_key.get((x["claim"], x["choice"])))}

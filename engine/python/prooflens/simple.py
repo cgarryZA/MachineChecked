@@ -675,7 +675,13 @@ def report_missing(r: dict) -> dict | None:
     return of_report(r)
 
 
-def review_view(r: dict, links: list[dict], claim: dict) -> dict:
+def rests_on(r: dict, choices: dict) -> list[dict]:
+    """The reading choices report `r` rests on, as they stand now (`reading_choice.rests_on`)."""
+    from .reading_choice import rests_on as of
+    return of(r, choices)
+
+
+def review_view(r: dict, links: list[dict], claim: dict, choices: dict | None = None) -> dict:
     """A report as the reader shows it, and whether it is current: it read the claim's passage
     as the paper now prints it (the digest it pinned is the claim's `source_sha256`) and
     reviewed exactly the claim's linked declarations, with the statements they have now
@@ -720,6 +726,8 @@ def review_view(r: dict, links: list[dict], claim: dict) -> dict:
             "correspondence": report_coverage(r, claim, current),
             # What it says is missing, beside a coverage of part of the claim (display only).
             **({"missing": _missing} if (_missing := report_missing(r)) else {}),
+            # The reading choices it rests on, as they stand now (#673; display only).
+            **({"rests_on": rests_on(r, choices or {})} if r.get("reading_choices") else {}),
             **({"why": why} if why else {})}
 
 
@@ -2167,6 +2175,15 @@ def build_view(root: Path, paper_path: Path, out_dir: Path, lake: str = "lake",
     if stray:
         notes.append(stray)
     reports, review_notes = load_review_reports(root)
+    # The reading choices the working directory's workspaces record now, for the reports that
+    # rest on one (#673): read once, when a report needs them.
+    seen_choices: dict = {}
+
+    def choices_now() -> dict:
+        if "now" not in seen_choices:
+            from .reading_choice import current
+            seen_choices["now"] = current(out_dir)
+        return seen_choices["now"]
     notes += review_notes
     if not libs:
         notes.append("no Lean library found in the lakefile")
@@ -2316,7 +2333,8 @@ def build_view(root: Path, paper_path: Path, out_dir: Path, lake: str = "lake",
         c["correspondence"] = cor if c["links"] or (cor or {}).get("coverage") == "unresolved" \
             else None
         kept, changed = counted(reports.get("link:" + c["key"], []))
-        c["reviews"] = [review_view(r, c["links"], c) for r in kept]
+        c["reviews"] = [review_view(r, c["links"], c, choices_now() if any(
+            x.get("reading_choices") for x in kept) else None) for r in kept]
         c["uncounted_reviews"] = c.get("uncounted_reviews", []) + [uncounted_view(r)
                                                                   for r in changed]
         c["references"] = claim_references(c, numbering)

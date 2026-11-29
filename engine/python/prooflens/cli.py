@@ -722,7 +722,8 @@ def _workspace_show(a, w: _Workspaces) -> None:
             sys.exit("no build to resolve the claim against: run view or build first")
         claim = w.snap.resolve_claim(a.claim)
     ws = wsp.read(p)
-    v = wsp.view(ws, w.snap, claim, w.root, check_facts=a.action == "show")
+    v = wsp.view(ws, w.snap, claim, w.root, check_facts=a.action == "show",
+                 workspaces=wsp.list_all(w.work))
     if a.action == "show" and ws.get("version_maps"):
         # The findings each version map it keeps reopens, for the maps to this build.
         from .reopen import for_site
@@ -1594,6 +1595,7 @@ def _check_simple_json(a, root: Path, view: dict) -> tuple[dict, list[dict], boo
                             "correspondence": r.get("correspondence"),
                             "submitted_at": r["submitted_at"], "current": r["current"],
                             **({"missing": r["missing"]} if r.get("missing") else {}),
+                            **({"rests_on": r["rests_on"]} if r.get("rests_on") else {}),
                             **({"why": r["why"]} if r.get("why") else {})}
                            for r in c.get("reviews", [])],
                **({"reviews_not_counted": c["uncounted_reviews"]}
@@ -1640,9 +1642,10 @@ def _reading_choices(work: Path, root: Path | None) -> list[dict]:
     equivalence is seen to be discharged."""
     from . import reading_choice as rcm
     from . import workspace as wsp
-    out = []
-    for _, ws in wsp.list_all(work):
-        for v in rcm.views((ws.get("records") or {}).values(), root, check_now=True):
+    out, every = [], wsp.list_all(work)
+    for _, ws in every:
+        # Each choice with what rests on it, the review reports that link it included.
+        for v in rcm.views((ws.get("records") or {}).values(), root, True, every, ws.get("id")):
             out.append({**v, "workspace": ws.get("id")})
     return out
 
@@ -2446,11 +2449,13 @@ def _decide(s, uid: str, verdict, comparison: str, detail: str, witness: str, co
     return f"verdict recorded; `review author {uid}` shows the author's review"
 
 
-def _submit(s, uid: str, disagreements: str, changed: dict | None = None) -> tuple[str, dict]:
+def _submit(s, uid: str, disagreements: str, changed: dict | None = None,
+            readings: list[str] | None = None) -> tuple[str, dict]:
     """Submit the report (`Session.submit`, with a judgement changed after the author's review,
-    `changed`): what the command says, and the report."""
+    `changed`, and the reading choices it rests on, `readings`): what the command says, and the
+    report."""
     from .review_cli import verdict_words
-    r = s.submit(uid, disagreements.strip(), changed)
+    r = s.submit(uid, disagreements.strip(), changed, readings)
     cj = r.get("changed_judgement")
     if cj:
         to = f" to {cj['verdict']['value']}" if cj.get("verdict") else ""
@@ -2528,7 +2533,21 @@ def _review_submit(a, s) -> None:
            if getattr(a, "judgement_changed", None) else {}),
         **({"revised_verdict": a.revised_verdict} if getattr(a, "revised_verdict", None) else {}),
         **({"revised_detail": _review_file(a.revised_detail)}
-           if getattr(a, "revised_detail", None) else {})})
+           if getattr(a, "revised_detail", None) else {}),
+        **({"readings": a.reading} if getattr(a, "reading", None) else {})})
+
+
+def _readings(v) -> list[str] | None:
+    """The reading choices a report rests on, as `submit --reading` or a manifest's `readings`
+    gives them: `CLAIM:CHOICE` each."""
+    from .review_cli import ReviewError
+    if v in (None, []):
+        return None
+    if isinstance(v, str):
+        v = [v]
+    if not isinstance(v, list) or not all(isinstance(x, str) for x in v):
+        raise ReviewError("`readings` is a list of reading choices, CLAIM:CHOICE each", "invalid")
+    return v
 
 
 # The fields of a manifest entry for each step (`review lock|decide|submit --manifest`), besides
@@ -2540,7 +2559,7 @@ MANIFEST_FIELDS = {
                "coverage": False, "basis": False, "argument": True, "bridge": False,
                "would_decide": True, "members": False, "suspect_false": True},
     "submit": {"disagreements": True, "judgement_changed": True, "revised_verdict": False,
-               "revised_detail": True},
+               "revised_detail": True, "readings": False},
 }
 MANIFEST_REQUIRED = {"lock": ("reading",), "decide": ("verdict", "comparison"),
                      "submit": ("disagreements",)}
@@ -2548,7 +2567,7 @@ MANIFEST_REQUIRED = {"lock": ("reading",), "decide": ("verdict", "comparison"),
 DECIDE_OPTIONS = ("detail", "witness", "coverage", "basis", "argument", "bridge", "would_decide",
                   "member", "suspect_false")
 # And those only `review submit` takes (`_submit_options`).
-SUBMIT_OPTIONS = ("judgement_changed", "revised_verdict", "revised_detail")
+SUBMIT_OPTIONS = ("judgement_changed", "revised_verdict", "revised_detail", "reading")
 
 
 def _manifest_entry(action: str, e, base: Path) -> tuple[str, dict]:
@@ -2623,7 +2642,7 @@ def _manifest_step(action: str, s, uid: str, f: dict) -> tuple[str, dict]:
                       **({"members": d["members"]} if d.get("members") else {})}
     said, r = _submit(s, uid, f["disagreements"],
                       _changed(f.get("judgement_changed"), f.get("revised_verdict"),
-                               f.get("revised_detail")))
+                               f.get("revised_detail")), _readings(f.get("readings")))
     return said, {"step": "submitted", "verdict": r["verdict"]["value"],
                   "group": r["verdict"]["group"], "submitted_at": r["submitted_at"],
                   "revealed_by": r["reading"]["revealed_by"],
@@ -2953,6 +2972,9 @@ def cmd_review_promote(a):
             head += f"; coverage: {pr.coverage_text(r)}"
         if pr.missing_text(r):
             head += "\n           " + pr.missing_text(r).replace("\n", "\n           ")
+        if r.get("reading_choices"):
+            for line in pr.reading_lines(r, pr.reading_choices_now(cfg)):
+                head += f"\n           {line}"
         if pr.evidence_text(r):
             head += f"\n           {pr.evidence_text(r)}"
         if why:
@@ -3274,6 +3296,11 @@ def _submit_options(sp) -> None:
     sp.add_argument("--revised-detail", metavar="FILE",
                     help="with --revised-verdict: a file holding what that verdict needs said "
                          "(`review decide --help` lists which verdicts need it)")
+    sp.add_argument("--reading", action="append", metavar="CLAIM:CHOICE",
+                    help="your verdict rests on how this reading choice, one `review author` "
+                         "showed, is settled (repeatable). The report records it with the "
+                         "choice as it is now; `review promote` refuses the report while the "
+                         "choice is open")
 
 
 def _add_review(sub) -> None:

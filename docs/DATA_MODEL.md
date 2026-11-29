@@ -193,6 +193,15 @@ at the marker's hash and read each passage at the digest the marker records. It 
 current review of the clause (`spec_review.current[].missing`) and on the claim's index entry and
 `check --json` (`missing`, with the clause and the declaration). A display: no status reads it.
 
+A report may record the reading choices its verdict rests on (`reading_choices`: `[{workspace,
+claim, choice, sha256}]`, linked at `review submit --reading`, after the author's review showed
+them; `sha256` is the choice's digest then). A reading choice may be open (`chosen` and `reason`
+both null). The reports a passport lists, and a promoted review read from its archived record,
+carry how each linked choice stands now (`rests_on`: `{claim, choice, reviewer, open, chosen,
+chosen_text, since}`, `since` being `settled`, `changed`, `open`, `missing` or null when it is as
+linked). A display: no status reads it, and `review promote` refuses a report linked to a choice
+still open.
+
 Dismissals of warnings (`dismissals.json`):
 `[{"code", "subject", "trigger", "fingerprint", "rationale", "by"}]`. A dismissal of a
 totalisation warning about one application also has `at` (the warning's `at`), and its
