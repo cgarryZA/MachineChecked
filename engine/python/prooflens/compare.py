@@ -1763,6 +1763,9 @@ def packet_text(pk: dict, full: bool = False) -> str:
                               + [x for c in conns for x in connection_lines(c)]))
     if pk["paper"].get("note"):
         out.insert(0, pk["paper"]["note"])
+    if pk["paper"].get("candidates"):
+        from .passage_context import candidates_lines
+        out.append("\n".join(candidates_lines(pk["paper"]["candidates"])))
     for e in (pk.get("unit") or {}).get("introduced_by") or []:
         out.append(f"Only clause {e.get('clause')} of {e.get('claim')}, which "
                    + ("corrects" if e.get("relation") == "corrects" else "is a special case of")

@@ -267,6 +267,16 @@ pinned text, and the reading records only the passages. With `--json`, each pass
 `surroundings`. A review of a snapshot has no copy of the paper's source, and says so: read the
 context in the paper.
 
+For a definition unit that no passage defines (none has the role `defines`), `--context` also
+proposes up to six candidate passages that may define it, each with why it was proposed: the
+paragraph holding a label a passage cites that no claim of the inventory holds (an unnumbered
+display, say), the first paragraph after `\begin{document}` that uses a macro of the paper's own
+the passages use, and a paragraph of a notation or setting section, or one that opens with
+"Notation" or "Throughout", that uses a symbol such as `\mathcal{F}` the passages use. They are
+found from the source alone, are context and never a pin, and are not part of what the reading
+records: read them, and reject one that does not define the object. With `--json` they are
+`paper.candidates`.
+
 `next`, `status`, `read`, `show` and `author` take `--json`: one document holding only what
 that step shows, in the form of `machinechecked compare` (below). `read` holds the paper;
 `show` adds the Lean (complete statements, binders, the definitions they use, Lean's checks of

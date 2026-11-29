@@ -808,6 +808,17 @@ class Session:
             if p["claim"] in got:
                 p["surroundings"] = got[p["claim"]]
         pk["paper"]["context"] = "requested"
+        # A definition no passage defines: the paragraphs of the paper that may, as context,
+        # never pins; read from the paper's source, so nothing of the Lean.
+        heads = [pk["unit"]] if isinstance(pk.get("unit"), dict) else list(pk.get("units") or [])
+        kinds = {(self.units.get(h.get("id") or "") or {}).get("kind") for h in heads}
+        if kinds == {"def"} and not any(
+                p.get("role") == "defines" for p in pk["paper"]["passages"]):
+            from .passage_context import candidates
+            pk["paper"]["candidates"] = candidates(
+                self.site, chunks, self.work_dir / "sources",
+                "a review snapshot holds the passages the steps show, not the rest of the "
+                "paper's source" if self.evidence else None)
         return pk
 
     def _started(self, u: dict) -> dict:

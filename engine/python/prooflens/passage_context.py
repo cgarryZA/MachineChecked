@@ -240,3 +240,142 @@ def lines_of(s: dict) -> list[str]:
         out.append("  statements that cite it or use its terms:")
         out += [f"    {ref(x)}: {'; '.join(x['why'])}" for x in s["cited_by"]]
     return out
+
+
+# -- candidate defining passages (#802) ------------------------------------------------------
+
+CANDIDATES = 6
+CANDIDATE_NOTE = ("a candidate passage that may define the object, found in the build's copy of "
+                  "the paper's source: context, not a pin, and not part of what the unit reads; "
+                  "reject it if it does not define the object")
+MACRO_DEF = re.compile(r"\\(?:re)?newcommand\*?\s*\{?\\([A-Za-z]+)\}?"
+                       r"|\\DeclareMathOperator\*?\s*\{\\([A-Za-z]+)\}"
+                       r"|\\def\s*\\([A-Za-z]+)")
+MACRO_USE = re.compile(r"\\([A-Za-z]+)")
+MATH_TOKEN = re.compile(r"\\(?:mathcal|mathbb|mathscr|mathfrak|mathbf)\s*\{\s*([A-Za-z])\s*\}")
+NOTATION_HEAD = re.compile(r"notation|setting|preliminar|standing assumption|conventions?",
+                           re.I)
+NOTATION_LEAD = re.compile(r"^\s*(\\paragraph\{\s*)?(notation|throughout|we write|we denote)",
+                           re.I)
+
+
+def _block(lines: list[str], i: int) -> tuple[int, int]:
+    """The paragraph holding line `i` (1-based): from the blank line before it to the one after,
+    kept to PARAGRAPH_LINES lines each way."""
+    a = b = i
+    while a > 1 and lines[a - 2].strip() and i - a < PARAGRAPH_LINES and \
+            not HEADING.match(lines[a - 1]):
+        a -= 1
+    while b < len(lines) and lines[b].strip() and b - i < PARAGRAPH_LINES and \
+            not HEADING.match(lines[b]):
+        b += 1
+    return a, b
+
+
+def candidates(site, chunks: list[dict], sources: Path | None,
+               unavailable: str | None = None) -> dict:
+    """For a definition unit with no defining passage, whose passages are those of `chunks`
+    (claim records of `site`, each using the object): passages of the paper that may define it,
+    each with why it was proposed, at most CANDIDATES of them, from the build's copy of the
+    source alone. Proposed are the paragraph holding a label a passage cites that no claim of
+    the inventory holds (a display it refers to, say); the first paragraph of the document that
+    uses a macro of the paper's own the passages use (the macro's first use); and a paragraph
+    of a notation or setting section, or one that opens with "Notation" or "Throughout", that
+    uses a symbol the passages use (`\\mathcal{F}`, say). None of it is a pin."""
+    if unavailable:
+        return {"available": False, "reason": unavailable}
+    pids = {ch.get("paper") for ch in chunks if ch.get("paper")}
+    if len(pids) != 1 or sources is None:
+        return {"available": False, "reason": "the passages are not of one paper whose source "
+                                              "the build holds"}
+    src = Path(sources) / pids.pop()
+    if not src.is_dir():
+        return {"available": False, "reason": "the build holds no copy of the paper's source"}
+    files = {}
+    for f in sorted(src.rglob("*.tex")):
+        try:
+            files[f.relative_to(src).as_posix()] = f.read_text(encoding="utf-8").splitlines()
+        except (OSError, UnicodeError):
+            continue
+    # What the passages use, and where they are (not proposed again).
+    own_spans, texts = set(), []
+    for ch in chunks:
+        w = where(ch)
+        if w:
+            own_spans.add(w)
+        texts.append(_uncomment(ch.get("statement_tex") or ""))
+    text = "\n".join(texts)
+    held = set()
+    for c in site.claims:
+        oc = site.chunk(c["id"]) or {}
+        held.add((oc.get("anchor") or {}).get("label"))
+        held.update(LABEL.findall(oc.get("statement_tex") or ""))
+    refs = [lab.strip() for r in REF.findall(text) for lab in r.split(",")]
+    own_macros = {m for lines in files.values() for t in lines
+                  for g in MACRO_DEF.findall(_uncomment(t)) for m in g if m}
+    used_macros = sorted({m for m in MACRO_USE.findall(text) if m in own_macros})
+    used_symbols = sorted(set(MATH_TOKEN.findall(text)))
+
+    def inside_own(file: str, a: int, b: int) -> bool:
+        return any(f == file and not (b < x or a > y) for f, x, y in own_spans)
+
+    found: dict[tuple, dict] = {}
+    first_used: set[str] = set()
+
+    def propose(file: str, line: int, why: str) -> None:
+        lines = files[file]
+        a, b = _block(lines, line)
+        if inside_own(file, a, b):
+            return
+        key = (file, a, b)
+        e = found.setdefault(key, {"file": file, "start_line": a, "end_line": b,
+                                   "text": _strip("\n".join(_uncomment(t) for t in
+                                                            lines[a - 1:b]).strip()),
+                                   "why": []})
+        if why not in e["why"]:
+            e["why"].append(why)
+
+    for file, lines in files.items():
+        body_from = next((i + 1 for i, t in enumerate(lines)
+                          if re.match(r"\s*\\begin\{document\}", t)), 1)
+        heading = ""
+        for i, raw in enumerate(lines, 1):
+            t = _uncomment(raw)
+            m = HEADING.match(raw)
+            if m:
+                heading = m.group(3)
+            for lab in LABEL.findall(t):
+                if lab in refs and lab not in held:
+                    propose(file, i, f"it holds \\label{{{lab}}}, which a passage cites and no "
+                                     "claim of the inventory holds")
+            if i < body_from:
+                continue
+            if MACRO_DEF.search(t):
+                continue
+            for mac in used_macros:
+                if mac not in first_used and re.search(r"\\" + mac + r"(?![A-Za-z])", t):
+                    first_used.add(mac)
+                    propose(file, i, f"it is the first use of \\{mac}, which a passage uses")
+            notation = NOTATION_HEAD.search(heading or "") or NOTATION_LEAD.match(t)
+            if notation:
+                for sym in used_symbols:
+                    if re.search(r"\\(?:mathcal|mathbb|mathscr|mathfrak|mathbf)\s*\{\s*" + sym
+                                 + r"\s*\}", t):
+                        propose(file, i, f"a notation or setting paragraph that uses the symbol "
+                                         f"{sym} a passage uses")
+    out = sorted(found.values(), key=lambda e: (e["file"], e["start_line"]))[:CANDIDATES]
+    return {"available": True, "note": CANDIDATE_NOTE, "candidates": out}
+
+
+def candidates_lines(c: dict) -> list[str]:
+    """The candidate defining passages (`candidates`), as the text the read step prints."""
+    if not c.get("available"):
+        return [f"Candidate defining passages: not available ({c.get('reason')})."]
+    if not c["candidates"]:
+        return ["Candidate defining passages: none found in the paper's source."]
+    out = [f"Candidate defining passages ({CANDIDATE_NOTE}):"]
+    for e in c["candidates"]:
+        out.append(f"  {e['file']}:{e['start_line']}-{e['end_line']}, proposed because "
+                   + "; ".join(e["why"]) + ":")
+        out += ["    " + t for t in e["text"].split("\n")]
+    return out

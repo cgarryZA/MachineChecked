@@ -604,6 +604,10 @@ the statements it cites (with their passages), for a proof step the statement wh
 belongs to, and the statements that cite it or use a term it defines (`cited_by`, each with
 `why`). It is read from the build's copy of the paper's source and is context, not the pinned
 passage: the reading records only the passages ([REVIEWING.md](REVIEWING.md)).
+For a definition unit with no `defines` passage, `paper.candidates` lists at most six
+paragraphs of the paper's source that may define it (`candidates`, each with `file`,
+`start_line`, `end_line`, `text` and `why`). They are context, not pins: say in the reading which
+one, if any, defines the object.
 
 For a proof step, `review read --json` gives `unit.lean_linked` (Lean is linked as establishing
 the step) and `unit.route_linked` (a different formal route used instead is recorded), which name
