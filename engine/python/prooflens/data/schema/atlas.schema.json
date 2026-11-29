@@ -21,7 +21,6 @@
     "modules",
     "clusters",
     "declarations",
-    "edges",
     "claims"
   ],
   "properties": {
@@ -395,27 +394,6 @@
     },
     "declarations": {
       "type": "object",
-      "required": [
-        "name",
-        "private",
-        "kind",
-        "module",
-        "line",
-        "end_line",
-        "cluster",
-        "x",
-        "y",
-        "apart_x",
-        "apart_y",
-        "tree",
-        "depth",
-        "steps",
-        "depends_on",
-        "depended_on_by",
-        "external",
-        "folded",
-        "sorry"
-      ],
       "properties": {
         "name": {
           "type": "array",
@@ -648,6 +626,160 @@
           }
         }
       }
+    },
+    "parts": {
+      "type": "object",
+      "description": "Where the split form keeps what its first file leaves out: `chunk` declarations per file of names (`{from, name, private}`), the other declaration columns, and the two halves of `edges`.",
+      "required": [
+        "chunk",
+        "columns",
+        "names",
+        "uses",
+        "used_by"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "chunk": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "columns": {
+          "type": "string"
+        },
+        "names": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "uses": {
+          "type": "string"
+        },
+        "used_by": {
+          "type": "string"
+        }
+      }
+    },
+    "edge_budget": {
+      "type": "object",
+      "required": [
+        "all_edges_limit",
+        "reason"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "all_edges_limit": {
+          "type": "integer"
+        },
+        "reason": {
+          "type": "string"
+        }
+      }
     }
-  }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "form": {
+            "const": "single"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "edges"
+        ],
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "parts"
+              ]
+            },
+            {
+              "required": [
+                "edge_budget"
+              ]
+            }
+          ]
+        },
+        "properties": {
+          "declarations": {
+            "required": [
+              "name",
+              "private",
+              "kind",
+              "module",
+              "line",
+              "end_line",
+              "cluster",
+              "x",
+              "y",
+              "apart_x",
+              "apart_y",
+              "tree",
+              "depth",
+              "steps",
+              "depends_on",
+              "depended_on_by",
+              "external",
+              "folded",
+              "sorry"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "form": {
+            "const": "split"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "parts",
+          "edge_budget"
+        ],
+        "not": {
+          "required": [
+            "edges"
+          ]
+        },
+        "properties": {
+          "declarations": {
+            "required": [
+              "x",
+              "y",
+              "apart_x",
+              "apart_y",
+              "cluster",
+              "kind",
+              "tree",
+              "depended_on_by",
+              "steps",
+              "depth"
+            ],
+            "propertyNames": {
+              "enum": [
+                "x",
+                "y",
+                "apart_x",
+                "apart_y",
+                "cluster",
+                "kind",
+                "tree",
+                "depended_on_by",
+                "steps",
+                "depth"
+              ]
+            }
+          }
+        }
+      }
+    }
+  ]
 }

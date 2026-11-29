@@ -7,10 +7,7 @@
   "required": [
     "schema",
     "form",
-    "release",
-    "statement",
-    "statement_cut",
-    "doc"
+    "release"
   ],
   "properties": {
     "schema": {
@@ -54,6 +51,63 @@
           "null"
         ]
       }
+    },
+    "chunk": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "files": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
     }
-  }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "form": {
+            "const": "single"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "statement",
+          "statement_cut",
+          "doc"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "form": {
+            "const": "split"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "chunk",
+          "files"
+        ],
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "statement"
+              ]
+            },
+            {
+              "required": [
+                "doc"
+              ]
+            }
+          ]
+        }
+      }
+    }
+  ]
 }
