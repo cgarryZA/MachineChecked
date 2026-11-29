@@ -609,6 +609,24 @@ once you zoom in.
 
 The map's code is loaded only when the view opens; a one-file bundle carries it.
 
+**Present** (or <kbd>P</kbd>) shows only the map and a caption: the project, its counts of
+declarations and dependencies, and its repository. <kbd>Esc</kbd> leaves. The address keeps it:
+`&present` with the caption, `&present=bare` without. To save that view as a picture for a paper,
+a talk or a README:
+
+```sh
+machinechecked build
+machinechecked image --out map.png                      # 3200 × 1800, dark
+machinechecked image --out map.png --theme light --bare --width 1200 --height 675 --scale 1
+```
+
+`image` opens the last build's map in a headless Chrome or Chromium already on the machine (set
+`CHROMIUM` to choose one; it says so when it finds none) and installs nothing. The picture names
+the release, the project and its commit in its PNG text, and holds no button or panel. The
+browser opens only the site the command serves on `127.0.0.1`, and runs with its sandbox; where
+the machine cannot run that sandbox (as root, or where unprivileged user namespaces are off, as
+on recent Ubuntu), it runs without it and the command says so.
+
 ### How the map is made
 
 `view` and `build` write the map (`data/atlas.json`) with the rest of the site: every declaration
@@ -665,6 +683,10 @@ every other cluster where it was, in both, unless its own cluster's extent cross
 inside its cluster, a new lemma that nothing there uses joins the head and can reshuffle it.
 For 100,000 synthetic declarations with 600,000 uses the map takes about 11 seconds and
 480 MB on one core; for 5,000 declarations, under a second.
+
+In a Lake project with no paper, `view` and `build` show the map alone. `machinechecked inspect
+--all` prints the same measures from the last build, for scripts and agents
+([AGENTS.md](AGENTS.md#the-map-what-rests-on-what)).
 
 An edge means that Lean's term for one declaration mentions the other. It does not show that a
 declaration states what the paper states: that takes a reviewer. The map changes no status.

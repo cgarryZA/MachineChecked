@@ -2575,3 +2575,45 @@ def _definition(decl: dict) -> dict:
     """The fields of a definition's record that the reader shows as its content."""
     from .export import DECL_KEYS_LEAN
     return {k: decl[k] for k in DECL_KEYS_LEAN if k in decl}
+
+
+def write_map_site(root: Path, site: Path, web_dist: Path | None, lake: str = "lake",
+                   log=print, reuse_only: bool = False, refresh: bool = False) -> dict:
+    """The site of a Lake project with no paper: the reader with the map of the formalisation as
+    its only view (`atlas.py`), and its audit descriptor. Indexes the built modules as a
+    paper's build does (the facts are shared with it). Returns the data index."""
+    from . import audit
+    from . import manifest as mf
+    from .config import work_dir_name
+    from .pipeline import write_preview
+    libs = lib_names(root)
+    if not libs:
+        raise ViewError("no Lean library found in the lakefile")
+    built, unbuilt = built_modules(root, libs)
+    work = root / work_dir_name(root)
+    facts = {"unavailable": "The map was not computed: the Lean project is not built "
+                            "(run `lake build`)."}
+    if built:
+        lean = LeanFacts(root, libs, built, unbuilt, work / "build", lake, log, reuse_only,
+                         refresh=refresh)
+        try:
+            with lean.store.lock(log):
+                full, failed = lean.index(set())
+        except StaleLean as e:
+            raise ViewError(str(e)) from None
+        facts = view_atlas_facts(lean, full, failed, root)
+    commit = git_head(root)
+    eid = content_id({"atlas": facts, "commit": commit, "unbuilt": unbuilt})
+    notes = unread_libraries_note(root) + ([] if not unbuilt else [
+        f"{len(unbuilt)} module(s) of the project are not built and are not on the map"])
+    index = {"schema": mf.SCHEMA, "mode": "simple", "release": f"r-{eid[:12]}", "evidence": eid,
+             "created": _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds"),
+             "project": {"name": root.name, "commit": commit, **source_info(root, libs)},
+             "tool": {"name": "machinechecked"}, "issues": None, "site_url": None,
+             "author": load_links(root).get("author"), "lean": None, "notes": notes,
+             "papers": [], "summary": {}, "units": {}, "classes": {},
+             "findings": {"total": {}, "general": []}, "gates": {}, "claims": [],
+             "editable": False}
+    write_preview(site, index, {}, {}, {}, web_dist, work_dir=work, root=root, atlas=facts)
+    write_json(site / audit.NAME, audit.descriptor(index, root, author=index["author"]))
+    return index
