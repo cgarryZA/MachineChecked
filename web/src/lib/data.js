@@ -337,10 +337,10 @@ export function loadAtlas(index) {
   return getJson(index.atlas);
 }
 
-// The map's Lean text (statements and docstrings), which the atlas names in `text`; fetched when
-// the first card opens. Null when the Lean text is withheld.
-export function loadAtlasText(atlas) {
-  if (!atlas?.text) return Promise.resolve(null);
-  if (!inside(atlas.text)) return Promise.reject(new Error(`${atlas.text}: outside the audit's directory`));
-  return getJson(atlas.text);
+// A file the atlas names: its Lean text (`text`, null when withheld), or a part of a map stored
+// in parts. Fetched only when the map needs it.
+export function loadAtlasPart(path) {
+  if (!path) return Promise.resolve(null);
+  if (!inside(path)) return Promise.reject(new Error(`${path}: outside the audit's directory`));
+  return getJson(path);
 }

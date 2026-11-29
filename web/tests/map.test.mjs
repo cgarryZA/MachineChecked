@@ -10,6 +10,7 @@ import zlib from "node:zlib";
 import { pathToFileURL } from "node:url";
 import { exposureOf } from "../src/lib/review.js";
 import { writeAtlas } from "./fixtures/make_atlas.mjs";
+import { writeSplitAtlas } from "./fixtures/make_split.mjs";
 
 export async function mapTests({ check, origin, root, dir, atlas, text, release, python, frames, claims: TOYCLAIMS, browserPath }) {
   const base = `${origin}/${dir}/`;
@@ -936,6 +937,107 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
     assert.equal(await pg.getByRole("link", { name: "Map", exact: true }).count(), 0);
     await pg.goto(`${origin}/${dir}-none/#/r/${release}/map`);
     await pg.getByText(index.atlas_unavailable).waitFor();
+  });
+
+  // ---- a map stored in parts (the split form) ----------------------------------------------
+  const splitSite = (name, options) => {
+    const to = path.join(root, `${dir}-${name}`);
+    fs.cpSync(path.join(root, dir), to, { recursive: true });
+    return writeSplitAtlas(to, options);
+  };
+  const SMALL = splitSite("split-small", { declarations: 48, seed: 7, chunk: 7 });
+  const smallHref = (q = "") => `${origin}/${dir}-split-small/#/r/${release}/map${q}`;
+  const smallStar = SMALL.atlas.main_results.star;
+
+  await check("a map in parts is drawn, named, searched and opened like a map in one file", 1300, async (pg) => {
+    const asked = [];
+    pg.on("request", (r) => asked.push(new URL(r.url()).pathname));
+    await pg.goto(smallHref());
+    await pg.waitForSelector(".map-canvas[data-drawn]");
+    // The names arrive in chunks, and the main result is named on the map.
+    await pg.locator(".l-star").filter({ hasText: SMALL.atlas.declarations.name[smallStar].split(".").pop() }).waitFor();
+    assert.equal(asked.filter((u) => u.includes("/data/atlas/names/")).length, SMALL.first.parts.names.length);
+    // Within the edge budget every use is drawn.
+    await panel(pg, "Colours and layers");
+    assert.equal(await pg.getByLabel("Every use").isDisabled(), false);
+    await pg.waitForFunction(() => document.querySelector(".map-canvas").__scene.webPairs.length > 0);
+    // Search, and the card with its statement and what it uses.
+    const box = await findBox(pg);
+    await box.fill("thm_bound");
+    await box.press("Enter");
+    await card(pg).waitFor();
+    assert.match(await card(pg).getAttribute("data-decl"), /\.thm_bound$/);
+    await card(pg).locator("pre.statement").waitFor();
+    // A link, the table, and the presentation view.
+    // A link to a declaration in the last chunk of names.
+    const last = SMALL.atlas.declarations.name[SMALL.atlas.counts.declarations - 1];
+    await pg.goto(smallHref(`?decl=${encodeURIComponent(last)}`));
+    await pg.waitForFunction((n) => document.querySelector(".map-card")?.dataset.decl === n, last);
+    await pg.getByRole("button", { name: "Show as a table", exact: true }).click();
+    await pg.locator(".table-pane tbody tr").first().waitFor();
+    assert.ok(await pg.locator(".table-pane tbody tr").count() > 0);
+    await pg.goto("about:blank");
+    await pg.goto(smallHref("?present"));
+    await pg.waitForSelector(".map-canvas[data-drawn]");
+    assert.match(await pg.locator("[data-caption]").textContent(), new RegExp(`${SMALL.atlas.counts.declarations} declarations`));
+  });
+
+  await check("a map in parts saves itself as a PDF, its main results named", 1300, async (pg) => {
+    await pg.goto(smallHref());
+    await pg.waitForSelector(".map-canvas[data-drawn]");
+    const [dl] = await Promise.all([pg.waitForEvent("download"), pg.getByRole("button", { name: "Save the map as a PDF" }).click()]);
+    const doc = await pdfjs.getDocument({ data: new Uint8Array(fs.readFileSync(await dl.path())), isEvalSupported: false, verbosity: 0 }).promise;
+    assert.equal(doc.numPages, 1);
+    const words = (await (await doc.getPage(1)).getTextContent()).items.map((t) => t.str).join("").replace(/\s+/g, "");
+    assert.ok(words.includes(SMALL.atlas.declarations.name[smallStar].split(".").pop()), words);
+    await doc.destroy();
+  });
+
+  await check("a part left from another build is refused, and the map says why", 1300, async (pg) => {
+    splitSite("split-stale", { declarations: 48, seed: 7, chunk: 7, stale: ["data/atlas/names/1.json"] });
+    await pg.goto(`${origin}/${dir}-split-stale/#/r/${release}/map`);
+    await pg.waitForSelector(".map-canvas[data-drawn]");
+    const alert = pg.locator(".part-error[role=alert]");
+    await alert.waitFor();
+    const said = await alert.textContent();
+    assert.match(said, /data\/atlas\/names\/1\.json/);
+    assert.match(said, new RegExp(`release r-another-build, not to this map's release ${release}`));
+    assert.match(said, /left from another build/);
+  });
+
+  // 100,000 declarations, generated here from a seed (never committed), with a budget that
+  // refuses drawing every dependency at once.
+  const BIG = splitSite("split-big", { declarations: 100000, seed: 11, limit: 150000 });
+  const OPENS_WITHIN = 10000;
+  await check(`a map of 100,000 declarations in parts opens within ${OPENS_WITHIN / 1000} s, and a card fetches one chunk of statements`, 1300, async (pg) => {
+    const asked = [];
+    pg.on("request", (r) => asked.push(new URL(r.url()).pathname));
+    const t0 = Date.now();
+    await pg.goto(`${origin}/${dir}-split-big/#/r/${release}/map`);
+    await pg.waitForSelector(".map-canvas[data-drawn]", { timeout: OPENS_WITHIN });
+    const opened = Date.now() - t0;
+    assert.ok(opened < OPENS_WITHIN, `opened in ${opened} ms`);
+    // Above the budget, every use is refused with the reason, and no dependency is fetched yet.
+    await panel(pg, "Colours and layers");
+    assert.equal(await pg.getByLabel("Every use").isDisabled(), true);
+    assert.equal((await pg.locator("[data-edge-budget]").textContent()).trim(), BIG.first.edge_budget.reason);
+    assert.ok(!asked.some((u) => /\/data\/atlas\/(uses|used-by)\.json$/.test(u)), "no dependency before it is needed");
+    assert.ok(!asked.some((u) => u.includes("/data/atlas/text/")), "no statement before a card");
+    // Choosing a declaration fetches exactly one chunk of statements: its own.
+    await pg.keyboard.press("Escape");
+    const [i, x, y] = await scene(pg, (s) => {
+      const c = s.inView(), k = c[Math.floor(c.length / 2)], [px, py] = s.toScreen(k);
+      return [s.pick(px, py), px, py];
+    });
+    const before = asked.length, box = await pg.locator(".map-canvas").boundingBox();
+    await pg.mouse.click(box.x + x, box.y + y);
+    await card(pg).waitFor({ timeout: 20000 });
+    assert.equal(await card(pg).getAttribute("data-decl"), BIG.atlas.declarations.name[i]);
+    const texts = asked.slice(before).filter((u) => u.includes("/data/atlas/text/"));
+    assert.deepEqual(texts.map((u) => u.split("/").pop()), [`${Math.floor(i / 4096)}.json`]);
+    // Its uses are a highlight of the selection only.
+    await card(pg).locator("[data-act=uses]").click();
+    await pg.waitForFunction(() => document.querySelector(".map-canvas").__scene.state.highlight);
   });
 }
 

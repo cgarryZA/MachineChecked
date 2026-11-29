@@ -42,8 +42,9 @@ export class ClaimJoin {
       const classes = new Set(xs.map((x) => x.claim.record.class));
       this.kind[i] = classes.size === 1 ? [...classes][0] : "several";
     }
+    // (A map in parts knows what they rest on once it has its dependencies.)
     const seen = new Uint8Array(n), q = [];
-    for (const i of this.byDecl.keys()) { seen[i] = 1; q.push(i); }
+    if (A.hasEdges) for (const i of this.byDecl.keys()) { seen[i] = 1; q.push(i); }
     for (let k = 0; k < q.length; k++) {
       const v = q[k];
       for (let e = A.usesOff[v]; e < A.usesOff[v + 1]; e++) {
@@ -60,7 +61,7 @@ export class ClaimJoin {
   // The claims whose declarations rest on declaration `i` (it is among what they use), in the
   // index's order.
   usedBy(i) {
-    const A = this.A, seen = new Uint8Array(A.n), q = [i], found = new Set();
+    const A = this.A, seen = new Uint8Array(A.n), q = A.hasEdges ? [i] : [], found = new Set();
     seen[i] = 1;
     for (let k = 0; k < q.length; k++) {
       const v = q[k];
@@ -80,7 +81,7 @@ export class ClaimJoin {
     if (!c) return null;
     const A = this.A, seen = new Uint8Array(A.n), q = [...c.decls], edges = [];
     for (const i of q) seen[i] = 1;
-    for (let k = 0; k < q.length; k++) {
+    for (let k = 0; A.hasEdges && k < q.length; k++) {
       const v = q[k];
       for (let e = A.usesOff[v]; e < A.usesOff[v + 1]; e++) {
         const w = A.usesTo[e];
