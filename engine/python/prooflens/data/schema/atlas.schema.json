@@ -108,11 +108,18 @@
     "layout": {
       "type": "object",
       "required": [
-        "version"
+        "version",
+        "arrangements"
       ],
       "properties": {
         "version": {
-          "const": "atlas-layout@1"
+          "const": "atlas-layout@3"
+        },
+        "arrangements": {
+          "const": [
+            "together",
+            "apart"
+          ]
         }
       }
     },
@@ -281,7 +288,8 @@
         "source",
         "rule",
         "unmatched_modules",
-        "list"
+        "list",
+        "families"
       ],
       "properties": {
         "source": {
@@ -309,7 +317,11 @@
               "used",
               "x",
               "y",
+              "apart_x",
+              "apart_y",
               "r",
+              "family",
+              "turn",
               "prefixes"
             ],
             "properties": {
@@ -336,6 +348,45 @@
                 "items": {
                   "type": "string"
                 }
+              },
+              "apart_x": {
+                "type": "number"
+              },
+              "apart_y": {
+                "type": "number"
+              },
+              "family": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "turn": {
+                "type": "number"
+              }
+            }
+          }
+        },
+        "families": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "size",
+              "clusters"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "size": {
+                "type": "integer"
+              },
+              "clusters": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "minimum": 0
+                }
               }
             }
           }
@@ -354,6 +405,8 @@
         "cluster",
         "x",
         "y",
+        "apart_x",
+        "apart_y",
         "tree",
         "depth",
         "steps",
@@ -479,6 +532,18 @@
               0,
               1
             ]
+          }
+        },
+        "apart_x": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          }
+        },
+        "apart_y": {
+          "type": "array",
+          "items": {
+            "type": "number"
           }
         }
       }

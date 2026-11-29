@@ -193,6 +193,45 @@ answer, and 2 when it could not run (with an `error`, as `check --json`). The an
 `.machinechecked/build/inspect/` until a Lean input or built module changes (`cache.hit`). A
 dependency identifies the constants used by Lean’s terms.
 
+### The map: what rests on what
+
+```sh
+machinechecked inspect --all --json
+machinechecked inspect Toy.triangle --all --json
+machinechecked inspect --all --unused --json
+machinechecked inspect --all --top depended-on --limit 5 --json
+machinechecked inspect --all --chain --json
+```
+
+read the map the last `build` or `view` wrote (`data/atlas.json`) and start no Lean session:
+one JSON document (`machinechecked/atlas-measures@1`) with the `release`, the `project` and
+its commit, the `main_results` the map measures from (`basis`: `saved` with who saved them
+(`by`, `workspace`), else the `rule` that chose them), the map's `counts`, a `note` and
+`declarations`, one row per declaration. Each row has the `name`, `kind`, `module`, `line`,
+`cluster`, how many declarations it `uses` and how many it is `used_by`, its `depth` (the
+longest chain of uses beneath it), its `steps` from the nearest main result (null when none uses
+it), how many declarations it rests on (`depends_on`) and how many rest on it
+(`depended_on_by`), and the `claims` that name it, each with its `role` and the `status` and
+`status_code` the claim's page shows. The commands answer the questions a map answers:
+
+- **What would changing a declaration affect?** With a name, the document has its row as
+  `declaration`, with `depended_on_by_names` (everything that rests on it, through statements
+  and proofs) and `claims_reached` (the claims whose declarations are among those, with their
+  statuses). In the toy example, a change to `Toy.triangle` reaches `Toy.Acceptance.thm_bound`,
+  the proof linked to Theorem 2.5, so Theorem 2.5 is among the claims reached. What depends on a declaration is what a change could affect,
+  not what would break.
+- **What does no main result use?** `--unused` keeps the rows whose `steps` is null. This is a
+  fact about the main results named, not a judgement of the library: its other theorems, its
+  examples and its interface lemmas are used by no five theorems.
+- **What do most declarations rest on?** `--top depended-on` sorts by `depended_on_by`
+  (`depends-on` and `depth` sort by the others), `--limit` rows. **The longest chain:**
+  `--chain` lists it from the first main result.
+
+It exits 0, 1 when the name is not a declaration of the map (`status`), and 2 when the build
+wrote no map (with the reason, as `check --json`). An edge means that Lean's term for one
+declaration mentions the other; it does not show that a declaration states what the paper
+states. The answer changes no status.
+
 ### A claim beside its Lean
 
 ```sh
