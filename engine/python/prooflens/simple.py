@@ -923,10 +923,14 @@ def save_route(root: Path, paper: str, key: str, lean: list[str] | None, note: s
 
 
 def save_settings(root: Path, issues: str | None = None, site_url: str | None = None,
-                  author: str | None = None, repository_private: bool | None = None) -> dict:
+                  author: str | None = None, repository_private: bool | None = None,
+                  atlas_outside: bool | None = None) -> dict:
     """Record where the reader's Report issue opens reports (`owner/repo`), the public address
-    of the published reader, and the name the audit is published under, in the links file."""
+    of the published reader, the name the audit is published under, and whether the map has
+    its outer ring (`atlas_outside`), in the links file."""
     data = load_links(root)
+    if atlas_outside is not None:
+        data["atlas_outside"] = atlas_outside
     if issues:
         data["issues"] = issues
     if site_url:
@@ -1453,6 +1457,7 @@ class LeanFacts:
         self.refs: dict[str, list[dict]] = {}        # `refs` records (reverse uses), by module
         # `atlas-decl` records (the map, `atlas.py`), by module; None where the request failed.
         self.atlas: dict[str, list[dict] | None] = {}
+        self.outside_errors: dict[str, str] = {}     # why the `outside` request failed, by module
         self.loaded: set[str] = set()                # modules this build's index sessions loaded
 
     def _accept_requests(self, names) -> list[dict]:
@@ -1545,6 +1550,22 @@ class LeanFacts:
                                   refs=_dedup(refs.get(m, [])),
                                   atlas=list({r["name"]: r for r in atlas.get(m, [])}.values())
                                   if mapped else None)
+            done = [r for r in rs if r["record"] == "outside"]
+            if done:
+                # The outer ring is kept only from a session whose request succeeded.
+                errs = [e for r in done for e in r.get("errors") or []]
+                ring: dict[str, list[dict]] = {}
+                for r in rs:
+                    if r["record"] == "atlas-outside":
+                        ring.setdefault(r["module"], []).append(_clean(r))
+                for m in graph:
+                    if m not in built:
+                        continue
+                    if errs:
+                        self.outside_errors[m] = _first_line(str(errs[0]))
+                    else:
+                        self._put("outside", m, st.environment([m], graph),
+                                  records=ring.get(m, []))
             decls = {r["name"]: r for r in rs if r["record"] == "decl"}
             whole = st.environment(mods, graph)
             for r in rs:
@@ -1640,6 +1661,34 @@ class LeanFacts:
                 return None, f"the map's Lean facts of {m} were not extracted"
             out.extend(recs)
         return out, None
+
+    def outside(self) -> tuple[list[dict] | None, str | None]:
+        """The map's outer ring (`atlas-outside` records, `atlas_outside.py`) of the modules in
+        scope: as stored, else from the probe's `outside` request in sessions of their own,
+        which then store it per module. None and why when a module could not be loaded or the
+        request failed there."""
+        out: dict[str, list[dict]] = {}
+        missing = []
+        for m in self.scope:
+            e, _ = self._get("outside", m)
+            if e is None:
+                missing.append(m)
+            else:
+                out[m] = e["records"]
+        if missing:
+            self._need(f"the outer ring of {len(missing)} module(s)")
+            self.log(f"lean: reading what {len(missing)} module(s) use outside the project")
+            failed = self._run(sorted(missing), [{"kind": "outside", "name": ""}])
+            if failed:
+                m, reason = sorted(failed.items())[0]
+                return None, f"{m} could not be loaded: {_first_line(reason)}"
+            for m in missing:
+                e, _ = self._get("outside", m)
+                if e is None:
+                    why = self.outside_errors.get(m) or "the probe's request did not finish"
+                    return None, f"the request failed in {m}: {why}"
+                out[m] = e["records"]
+        return [r for m in self.scope for r in out[m]], None
 
     def module_docs(self, index: list[dict]) -> list[dict]:
         """The `moddoc` records of the indexed modules: the backticked names in a module's
@@ -2378,6 +2427,17 @@ def view_summary(body: dict) -> dict[str, int]:
     return out
 
 
+def outside_facts(root: Path, work: Path, lake: str = "lake", log=None,
+                  reuse_only: bool = False) -> dict | None:
+    """The outer ring's facts when the links file asks for it (`atlas_outside`, set with
+    `--outside`), else None (`atlas_outside.facts`)."""
+    if load_links(root).get("atlas_outside") is not True:
+        return None
+    from . import atlas_outside
+    return {**atlas_outside.facts(root, work, lake, log, reuse_only), "ring": True,
+            "neighbours": []}
+
+
 def write_view_site(view: dict, site: Path, web_dist: Path | None,
                     root: Path | None = None, work_dir: Path | None = None) -> dict:
     """The site of a view: the same app as the full reader, in its simple mode, with its audit
@@ -2493,7 +2553,8 @@ def write_view_site(view: dict, site: Path, web_dist: Path | None,
                   web_dist, prioritise(simple_queue(index, chunks), uses=view.get("uses"),
                                        unbuilt=body["project"]["unbuilt"],
                                        claims=index["claims"]),
-                  work_dir=work_dir, root=root, atlas=view.get("atlas"))
+                  work_dir=work_dir, root=root, atlas=view.get("atlas"),
+                  atlas_outside=view.get("atlas_outside"))
     index["review_queue"] = "data/review-queue.json"
     from . import audit
     key = body.get("paper") or ""
@@ -2614,7 +2675,9 @@ def write_map_site(root: Path, site: Path, web_dist: Path | None, lake: str = "l
              "papers": [], "summary": {}, "units": {}, "classes": {},
              "findings": {"total": {}, "general": []}, "gates": {}, "claims": [],
              "editable": False}
-    write_preview(site, index, {}, {}, {}, web_dist, work_dir=work, root=root, atlas=facts)
+    write_preview(site, index, {}, {}, {}, web_dist, work_dir=work, root=root, atlas=facts,
+                  atlas_outside=outside_facts(root, work / "build", lake, log, reuse_only)
+                  if built else None)
     write_json(site / audit.NAME, audit.descriptor(index, root, author=index["author"],
                                                    data=site / "data"))
     return index

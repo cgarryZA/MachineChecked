@@ -1025,11 +1025,16 @@ def main_choices(data: Path, index: dict, chunks: dict[str, dict], work_dir: Pat
 
 def write_site(data: Path, index: dict, chunks: dict[str, dict], facts: dict | None,
                work_dir: Path | None = None, root: Path | None = None,
-               clusters: list[dict] | None = None, given: dict | None = None) -> None:
+               clusters: list[dict] | None = None, given: dict | None = None,
+               outside: dict | None = None) -> None:
     """Write the map of the build into its site data `data` (`atlas.json`, `atlas-text.json`)
     and name it in `index.json` (`atlas`), or, when `facts` says why there is none
     (`unavailable`), say so there (`atlas_unavailable`). `index` is the index as written and
-    `given` the caller's copy; both get the key. Nothing is written when `facts` is None."""
+    `given` the caller's copy; both get the key. Nothing is written when `facts` is None.
+    `outside`, the facts of what the project uses outside it when neighbouring libraries are
+    named or the outer ring is asked for (`pipeline.outside_facts`), is written beside the map
+    (`atlas-outside.json`, listed as `atlas_outside`), or why there is none
+    (`atlas_outside_unavailable`); the map itself is the same either way."""
     from .schemas import validate
     from .util import write_json
     if facts is None:
@@ -1045,6 +1050,7 @@ def write_site(data: Path, index: dict, chunks: dict[str, dict], facts: dict | N
                   if isinstance(c, dict) and c.get("id")]
         order = {c["id"]: i for i, c in enumerate(index.get("claims") or [])}
         claims.sort(key=lambda c: order.get(c["id"], len(order)))
+        g = Graph(facts["records"])
         doc, text = document(
             facts["records"], release=index.get("release"),
             project={"name": proj.get("name"), "commit": proj.get("commit"),
@@ -1053,12 +1059,23 @@ def write_site(data: Path, index: dict, chunks: dict[str, dict], facts: dict | N
             lean={"version": (index.get("lean") or {}).get("lean")},
             statements=facts.get("statements"), main=main_choices(data, index, chunks, work_dir,
                                                                   root),
-            claims=claims, clusters=clusters, constants=facts.get("constants"))
+            claims=claims, clusters=clusters, constants=facts.get("constants"), graph=g)
         validate(doc, "atlas")
         validate(text, "atlas-text")
         write_json(data / "atlas.json", doc, indent=None)
         write_json(data / "atlas-text.json", text, indent=None)
         keys["atlas"] = "data/atlas.json"
+        if outside is not None:
+            from . import atlas_outside as ao
+            ring = ({"unavailable": outside["unavailable"]} if outside.get("unavailable")
+                    else ao.document(outside["records"], g.find, g.n, doc,
+                                     outside.get("neighbours"), outside.get("ring", True)))
+            if ring.get("unavailable"):
+                keys["atlas_outside_unavailable"] = ring["unavailable"]
+            else:
+                validate(ring, "atlas-outside")
+                write_json(data / "atlas-outside.json", ring, indent=None)
+                keys["atlas_outside"] = ao.FILE
     index.update(keys)
     if given is not None:
         given.update(keys)

@@ -390,7 +390,8 @@ def public_map(cfg: Config, data: Path, release: str, paper: str | None,
     (`atlas_unavailable`). A map prints every declaration's name, statement and docstring: it is
     published only when every paper publishes its Lean (a declaration's name is Lean text),
     and only in an export of the whole audit, or of its one paper. It is the map the build
-    wrote for this release; its claims are those the export publishes."""
+    wrote for this release; its claims are those the export publishes. Its outer ring, when the
+    build wrote one, goes with it (`atlas-outside.json`)."""
     from .util import read_json
     if not all(p.publish.lean for p in cfg.papers):
         return {"atlas_unavailable": NO_LEAN_MAP}
@@ -412,7 +413,18 @@ def public_map(cfg: Config, data: Path, release: str, paper: str | None,
     doc = {**doc, "claims": [c for c in doc.get("claims") or [] if c["id"] in claims]}
     write_json(data / "atlas.json", doc, indent=None)
     write_json(data / "atlas-text.json", text, indent=None)
-    return {"atlas": "data/atlas.json"}
+    keys = {"atlas": "data/atlas.json"}
+    # The outer ring goes with the map, and only with it.
+    try:
+        ring = read_json(site / "atlas-outside.json") if index.get("atlas_outside") else None
+    except (OSError, ValueError):
+        ring = None
+    if ring is not None and ring.get("release") == release:
+        write_json(data / "atlas-outside.json", ring, indent=None)
+        keys["atlas_outside"] = index["atlas_outside"]
+    elif index.get("atlas_outside_unavailable"):
+        keys["atlas_outside_unavailable"] = index["atlas_outside_unavailable"]
+    return keys
 
 
 def export(cfg: Config, out: Path, release: str | None = None,

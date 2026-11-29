@@ -521,6 +521,39 @@ The text document holds, per declaration, `statement` (as Lean prints it, cut af
 characters with ` …` as `inspect`'s are, `statement_cut` 1 then; null when the index prints
 none) and `doc`, the docstring.
 
+**What the project uses outside it** (`machinechecked/atlas-outside@1`,
+`atlas-outside.schema.json`, written by `atlas_outside.py`): `data/atlas-outside.json`, written
+when the configuration names neighbouring libraries (`[[atlas.neighbours]]`, each `library`,
+the first component of its module names, and `atlas`, the address of its atlas document) or
+asks for the outer ring (`[atlas] outside = true`, or `--outside` in zero configuration). The
+index names it as `atlas_outside`, or why there is none as `atlas_outside_unavailable` (its
+Lean request failed, its facts were not extracted, or it holds more than 20,000 declarations or
+2,000,000 uses, about four times what a public formalisation of 5,625 declarations on Mathlib
+has: 5,409 outside declarations used 515,461 times, 9.4 MB).
+Without either setting neither key is there; with one, the map's documents are the same as
+without. It is derived from the probe's `outside` request, asked in sessions of its own and
+kept per module in the facts store.
+
+| Field | Content |
+|---|---|
+| `release`, `rule` | the release of the map it belongs to, and the sentence of what it holds |
+| `scope` | `neighbours` (only the named libraries' declarations) or `all` (with the ring) |
+| `neighbours` | as configured, each `library`, `atlas` (the address, given as the configuration gives it: untrusted until fetched and checked) and `declarations` (how many of its declarations the project uses) |
+| `counts` | `declarations`, `ring` (those on the ring: of libraries not named as neighbours), `uses` (pairs of a project declaration and an outside one), `using` (project declarations that use any) |
+| `kinds`, `modules` | the codes `declarations.kind` and `declarations.module` index |
+| `libraries` | in order, the neighbours first as named, then the others by name: each `name` (the first component of the modules, `Lean core` for `Init`, `Std`, `Lean` and `Lake`), `neighbour`, `size`, `from` (its first number here) and `modules`, each top-level module (two components) with its `name`, `size` and `from` |
+| `declarations` | `name`, `kind`, `module`, and for a ring declaration `x`, `y` (together) and `apart_x`, `apart_y` (apart), beyond every cluster's extent in that arrangement, one band per library and module; null for a neighbour's, which its own map places. Numbered from 0, ordered by library, top-level module, module and name |
+| `used_by` | `offsets`, `targets`, `statement`: for outside declaration `j`, the map's declarations that use it, with 1 where the statement mentions it |
+| `uses` | `offsets`, `targets`, `statement`: for the map's declaration `i` (one entry per declaration of the map), the outside declarations it uses |
+
+An outside declaration is folded as the map folds the project's (`folding.py`): a constructor
+or a recursor stands for its inductive type; an auxiliary recursor, a `noConfusion` or a
+structure's field for the type it was made for; any other constant a reader does not know by
+name (a `match_1`, a `_proof_1`) for its nearest prefix that is one. Its statement, docstring
+and what it uses are not read. A project declaration's `external` count in the map counts the
+constants its own terms mention, so it can differ from its uses here, which count each folded
+declaration once. A neighbour's declarations carry no claim or status of this audit.
+
 ## Version map (`prooflens/version-map@1`), derived
 
 `machinechecked changes --map --json` (`engine/python/prooflens/version_map.py`). It matches the

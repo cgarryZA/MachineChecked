@@ -1,0 +1,212 @@
+"""What the project's declarations use outside the project: its neighbouring libraries (#849)
+and the map's outer ring (#848).
+
+One optional part of the map (`machinechecked/atlas-outside@1`, `data/atlas-outside.json`)
+holds the declarations outside the project that the project's declarations mention directly,
+in their statement or their value, each folded as the map folds the project's (a constructor
+or an auxiliary proof stands for the declaration it belongs to), with its kind, its module and
+its library (the first component of its module), and which of the project's declarations use
+it. Nothing of what those declarations in turn use is read, and no statement or docstring of
+theirs is kept: the map is of the project.
+
+It is written when the configuration names neighbouring libraries (`[[atlas.neighbours]]`,
+each the first component of its module names and the address its atlas document is published
+at), with the uses of those libraries; and, with the ring's setting (`[atlas] outside = true`,
+or `--outside` in zero configuration), with the uses of every other library too, which get a
+place beyond the clusters in both arrangements, one band per library and top-level module. A
+neighbour is drawn by the reader as its own map, joined by name; the ring draws the rest.
+
+The probe's `outside` request is asked in sessions of its own and kept per module in the facts
+store, as the map's request is. The map document is the same with or without this part, and the
+index names it (`atlas_outside`) or says why there is none (`atlas_outside_unavailable`).
+Positions use only `+ - * /` and square roots, with the map's own trigonometry, so the same
+project gives the same bits on every machine.
+"""
+
+from __future__ import annotations
+
+import math
+from pathlib import Path
+
+SCHEMA = "machinechecked/atlas-outside@1"
+FILE = "data/atlas-outside.json"
+# A public formalisation of 5,625 declarations on Mathlib uses 5,409 outside declarations,
+# 515,461 times (9.4 MB): the limits are about four times that.
+LIMIT = 20000
+USES_LIMIT = 2000000
+GAP = 1.5      # from the outermost cluster's extent to the first row of the ring
+STEP = 0.5     # between rows, and between neighbours along a row
+RULE = ("the declarations outside the project that its declarations' statements and values "
+        "mention directly, each folded as the map folds the project's, by library (the first "
+        "component of its module) and top-level module")
+CORE = ("Init", "Std", "Lean", "Lake")
+
+
+def too_large(n: int, uses: int = 0) -> str:
+    if n <= LIMIT:
+        return (f"The declarations outside the project were not written: the project uses them "
+                f"{uses:,} times, more than the {USES_LIMIT:,} this part of the map is made for.")
+    return (f"The declarations outside the project were not written: the project uses {n:,} "
+            f"of them, more than the {LIMIT:,} this part of the map is made for.")
+
+
+def read_config(raw) -> tuple[bool, list[dict], list[str]]:
+    """From a configuration's `[atlas]` table, whether the ring is asked for (`outside`), the
+    neighbouring libraries (`[[atlas.neighbours]]`: `library`, `atlas`) and what is wrong with
+    them, in sentences."""
+    raw = raw if isinstance(raw, dict) else {}
+    ring = raw.get("outside") is True
+    out, problems = [], []
+    for k, e in enumerate(raw.get("neighbours") or []):
+        lib = e.get("library") if isinstance(e, dict) else None
+        url = e.get("atlas") if isinstance(e, dict) else None
+        if not isinstance(lib, str) or not lib or "." in lib or \
+                not isinstance(url, str) or not url:
+            problems.append(f"neighbour {k + 1} needs a `library` (the first component of its "
+                            "module names) and an `atlas` (the address of its atlas document)")
+            continue
+        if any(n["library"] == lib for n in out):
+            problems.append(f"the neighbour {lib} is named twice")
+            continue
+        out.append({"library": lib, "atlas": url})
+    return ring, out, problems
+
+
+def facts(root: Path, work: Path, lake: str = "lake", log=None,
+          reuse_only: bool = False) -> dict:
+    """The facts of the project at `root` (`{"records": [atlas-outside records]}`), from the
+    facts store at `work`, else from the probe; or why there are none (`{"unavailable":
+    sentence}`). Never raises: this part of the map is a display."""
+    from .atlas import lib_names
+    from .simple import LeanFacts, StaleLean, ViewError, built_modules
+    try:
+        libs = lib_names(root)
+        built, unbuilt = built_modules(root, libs)
+        if not built:
+            return {"unavailable": "The declarations outside the project were not read: the "
+                                   "Lean project is not built."}
+        lean = LeanFacts(root, libs, built, unbuilt, work, lake, log or (lambda m: None),
+                         reuse_only=reuse_only)
+        with lean.store.lock(log):
+            recs, why = lean.outside()
+    except StaleLean:
+        return {"unavailable": "The declarations outside the project were not read: their Lean "
+                               "facts were not extracted; run `machinechecked build`."}
+    except ViewError as e:
+        first = (str(e).strip().splitlines() or ["the Lean facts are missing"])[0]
+        return {"unavailable": f"The declarations outside the project were not read: {first}"}
+    if recs is None:
+        return {"unavailable": f"The declarations outside the project were not read: {why}"}
+    return {"records": recs}
+
+
+def library_of(module: str) -> str:
+    """The library a module belongs to, by its first component; Lean's own (`Init`, `Std`,
+    `Lean`, `Lake`) is one library, `Lean core`."""
+    first = module.split(".")[0] if module else ""
+    return "Lean core" if first in CORE else (first or "(unknown)")
+
+
+def top_module(module: str) -> str:
+    parts = module.split(".")
+    return ".".join(parts[:2]) if len(parts) > 1 else module
+
+
+def _extent(xs, ys, rs) -> float:
+    return max((math.sqrt(x * x + y * y) + r for x, y, r in zip(xs, ys, rs)), default=0.0)
+
+
+def _csr(lists: list[list[tuple[int, int]]]) -> dict:
+    offsets, targets, statement = [0], [], []
+    for lst in lists:
+        for t, s in sorted(lst):
+            targets.append(t)
+            statement.append(s)
+        offsets.append(len(targets))
+    return {"offsets": offsets, "targets": targets, "statement": statement}
+
+
+def document(records: list[dict], find, n: int, doc: dict,
+             neighbours: list[dict] | None = None, ring: bool = False) -> dict:
+    """The outside part of the atlas document `doc` (of `n` declarations) from the probe's
+    `atlas-outside` records: `find(name)` is the map's declaration of a project constant
+    (`atlas.Graph.find`), so a generated constant's uses count as its declaration's. It holds
+    the uses of the `neighbours` (`read_config`), and with `ring` those of every other library,
+    which get places beyond the clusters; or `{"unavailable": sentence}` above LIMIT."""
+    from .atlas import TAU, _cos_sin
+    neighbours = list(neighbours or [])
+    named = {nb["library"] for nb in neighbours}
+    uses: dict[tuple[int, str], int] = {}
+    where: dict[str, tuple[str, str]] = {}
+    for r in records:
+        i = find(r["name"])
+        if i is None:
+            continue
+        for entry in r.get("outside") or []:
+            name, kind, module = entry[0], entry[1], entry[2]
+            st = 1 if len(entry) > 3 and entry[3] else 0
+            if not ring and library_of(module) not in named:
+                continue
+            uses[(i, name)] = max(uses.get((i, name), 0), st)
+            where.setdefault(name, (kind, module))
+    lib = {o: library_of(where[o][1]) for o in where}
+    top = {o: top_module(where[o][1]) for o in where}
+    # The neighbours first, in the order the configuration names them; then the ring.
+    rank = {nb["library"]: k for k, nb in enumerate(neighbours)}
+    order = sorted(where, key=lambda o: (lib[o] not in named, rank.get(lib[o], 0), lib[o],
+                                         top[o], where[o][1], o))
+    total = len(order)
+    if total > LIMIT or len(uses) > USES_LIMIT:
+        return {"unavailable": too_large(total, len(uses))}
+    index_of = {o: j for j, o in enumerate(order)}
+    on_ring = [j for j, o in enumerate(order) if lib[o] not in named]
+    cl = doc["clusters"]["list"]
+    r_near = _extent([c["x"] for c in cl], [c["y"] for c in cl], [c["r"] for c in cl]) + GAP
+    r_far = _extent([c["apart_x"] for c in cl], [c["apart_y"] for c in cl],
+                    [c["r"] for c in cl]) + GAP
+    x, y, ax, ay = [None] * total, [None] * total, [None] * total, [None] * total
+    # Rows enough that neighbours along the first row are STEP apart; a declaration's angle
+    # is its place in the order, so each library and module is one band of the ring.
+    m = len(on_ring)
+    rows = max(1, math.ceil(m * STEP / (TAU * r_near))) if m else 1
+    per = max(1, math.ceil(m / rows))
+    for k, j in enumerate(on_ring):
+        c, s = _cos_sin(TAU * ((k // rows) + 0.5) / per)
+        row = k % rows
+        # `+ 0.0` writes a negative zero as 0.0.
+        x[j], y[j] = round((r_near + row * STEP) * c, 2) + 0.0, \
+            round((r_near + row * STEP) * s, 2) + 0.0
+        ax[j], ay[j] = round((r_far + row * STEP) * c, 2) + 0.0, \
+            round((r_far + row * STEP) * s, 2) + 0.0
+    kinds = sorted({where[o][0] for o in order})
+    modules = sorted({where[o][1] for o in order})
+    kind_ix = {k: i for i, k in enumerate(kinds)}
+    mod_ix = {mo: i for i, mo in enumerate(modules)}
+    libraries = []
+    for j, o in enumerate(order):
+        if not libraries or libraries[-1]["name"] != lib[o]:
+            libraries.append({"name": lib[o], "neighbour": lib[o] in named, "size": 0,
+                              "from": j, "modules": []})
+        L = libraries[-1]
+        L["size"] += 1
+        if not L["modules"] or L["modules"][-1]["name"] != top[o]:
+            L["modules"].append({"name": top[o], "size": 0, "from": j})
+        L["modules"][-1]["size"] += 1
+    by: list[list[tuple[int, int]]] = [[] for _ in order]
+    of: list[list[tuple[int, int]]] = [[] for _ in range(n)]
+    for (i, o), st in uses.items():
+        by[index_of[o]].append((i, st))
+        of[i].append((index_of[o], st))
+    sizes = {L["name"]: L["size"] for L in libraries}
+    return {
+        "schema": SCHEMA, "release": doc.get("release"), "rule": RULE,
+        "scope": "all" if ring else "neighbours",
+        "neighbours": [{**nb, "declarations": sizes.get(nb["library"], 0)} for nb in neighbours],
+        "counts": {"declarations": total, "ring": m, "uses": len(uses),
+                   "using": sum(1 for lst in of if lst)},
+        "kinds": kinds, "modules": modules, "libraries": libraries,
+        "declarations": {
+            "name": order, "kind": [kind_ix[where[o][0]] for o in order],
+            "module": [mod_ix[where[o][1]] for o in order],
+            "x": x, "y": y, "apart_x": ax, "apart_y": ay},
+        "used_by": _csr(by), "uses": _csr(of)}
