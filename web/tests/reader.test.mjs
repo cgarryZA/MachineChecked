@@ -5118,6 +5118,43 @@ s.save()`);
       assert.deepEqual(r.reading_choices.map((x) => [x.claim, x.choice]), [["T:def:even", "even"]]);
       assert.match(r.reading_choices[0].sha256, /^choice-v1:/);
     });
+    // #612: work a collaborator shared on purpose, in the project's machinechecked-work/: listed
+    // in the informed Investigation section, shown read-only, continued into the auditor's own
+    // workspace on request; loading it again adds nothing.
+    {
+      fs.mkdirSync(path.join(root, "machinechecked-work"), { recursive: true });
+      const sharedDoc = { schema: "prooflens/shared-work@1", shared_at: "2026-11-20T10:00:00Z", release: TOY.release,
+        workspace: "ws-colleague", mode: "informed",
+        contributor: { id: "human:B-Colleague", kind: "human", name: "B. Colleague", identity: "self-declared" },
+        claims: ["T:thm:even-add"],
+        records: { "f-shared": { id: "f-shared", kind: "finding", claim: "T:thm:even-add", rev: 2, state: "submitted",
+          coverage: "full", note: "SHARED: the sum of two evens is even, as <b>stated</b>.", evidence: [],
+          created_at: "2026-11-19T10:00:00Z", created_by: "human:B-Colleague", submitted_at: "2026-11-19T11:00:00Z" } } };
+      fs.writeFileSync(path.join(root, "machinechecked-work", "colleague.json"), JSON.stringify(sharedDoc));
+    }
+    for (const width of [1300, 390]) {
+      await check("shared work is listed in the investigation, shown read-only and continued on request", width, async (pg) => {
+        await pg.goto(claimUrl);
+        const inv = pg.locator("section.investigation");
+        // The auditor's own workspace, by its reviewer: other checks here open informed workspaces
+        // of their own, and the shared work must come into this one.
+        await inv.locator("p", { hasText: "human:Test-Auditor" }).getByRole("button", { name: /^Continue ws-/ }).click();
+        const box = inv.locator('.shared-file[data-shared="machinechecked-work/colleague.json"]');
+        await box.waitFor();
+        assert.match((await box.textContent()).replace(/\s+/g, " "), /Shared by B\. Colleague \(human:B-Colleague\): 1 finding\(s\) on T:thm:even-add/);
+        await box.getByRole("button", { name: "Show" }).click();
+        const rec = box.locator('li[data-record="f-shared"]');
+        await rec.waitFor();
+        assert.match(await rec.textContent(), /by human:B-Colleague: SHARED: the sum of two evens is even, as <b>stated<\/b>\./);
+        assert.equal(await box.locator("li b").count(), 0, "as text");
+        await box.getByRole("button", { name: "Continue in my workspace" }).click();
+        const note = inv.locator("[data-shared-note]");
+        await note.waitFor();
+        assert.match(await note.textContent(), width === 1300 ? /^1 record\(s\) added, 0 already here\.$/ : /^0 record\(s\) added, 1 already here\.$/);
+        const [scroll, client] = await pg.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
+        assert.ok(scroll <= client, `the page scrolls sideways (${scroll} > ${client})`);
+      });
+    }
   } finally { py.kill(); }
 }
 

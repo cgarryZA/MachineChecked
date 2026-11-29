@@ -1516,6 +1516,21 @@ reopens travel with the workspace. References the current build cannot resolve, 
 on, the version maps it keeps and the main results of every workspace in the working directory,
 below; the workspace itself stays local.
 
+**Shared work** (`prooflens/shared-work@1`, `shared_work.py`). `workspace share` writes, into
+`machinechecked-work/` of the project, `{schema, shared_at, release, workspace, mode,
+contributor, claims, records}`: the contributor is the workspace's reviewer (`{id, kind, name,
+model, identity}`), and `records` (by id, in the workspace's form) holds the submitted findings
+chosen and what they rest on, as `published_work.accepted` selects it, with the reading choices
+they cite; a record's prose follows the paper's publication settings (left out and named in
+`withheld` without the reviews), a passage's text the source text, a Lean target's text the
+Lean. `workspace show --json` of an informed workspace and `check --json` list the files
+(`shared`: `{file, contributor, workspace, mode, shared_at, release, claims, findings, records,
+digest}`, or `{file, error}`). `workspace continue` adds a file's records to an informed
+workspace by id, keeps a record it holds in another version as it is with the shared one under
+`conflicts` (`how`: `shared work`), and appends `{event: "continued", at, by, from, digest,
+contributor, workspace}` to `provenance` and the exposure `prior interpretations` of the
+file's claims. Shared work changes no status and `review promote` and `export` do not read it.
+
 ## Published workspace records (`prooflens/published-work@1`), written by the export
 
 `machinechecked export` (and `build --site`, `check --site`) writes, for each claim with any,

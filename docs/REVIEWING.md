@@ -626,7 +626,34 @@ machinechecked workspace update ops.json [--dry-run]            # apply operatio
 machinechecked workspace main "Theorem 1" [NAME...] [--clear]   # the paper's main results
 machinechecked workspace export --out work.json                 # hand it on
 machinechecked workspace import work.json [--dry-run]           # continue it elsewhere
+machinechecked workspace share --claim "Lemma 2.3" [--finding ID]  # share with collaborators
+machinechecked workspace shared [FILE] [--json]                 # what they shared, read-only
+machinechecked workspace continue FILE                          # take it into your workspace
 ```
+
+**Sharing work with collaborators.** A workspace stays in your working directory, which the
+project does not commit. To let a colleague who clones the project find some of your work, share
+it: `workspace share` writes the submitted findings you choose (by claim, `--claim`, or by id,
+`--finding`), superseded ones included, with the requirements, accepted passages and alignments
+of their claims, the evidence, compositions and counterexamples they rest on and the reading
+choices they cite, into `machinechecked-work/<workspace id>.json` (or `--out`), beside
+`machinechecked-reviews/`, to be committed. It names you and your workspace, and says so: the
+command prints the name and the records it writes. Drafts, questions, exposure, your review
+drafts and reports, conflicts and history are never shared, and the paper's publication
+settings apply as for a published audit: without the reviews, your prose is left out and named
+(`withheld`). `machinechecked export` does not read the directory.
+
+Shared work is found in informed views only: `workspace show` of an informed workspace and
+`check --json` (`shared`), and the reader's Investigation section, which shows a file read-only
+and offers "Continue in my workspace". Nothing an independent review runs reads the directory.
+`workspace continue FILE` brings a file's records into your own informed workspace; an
+independent one is refused, since a blind review takes in no one else's findings. A record is
+matched by its id: continuing again adds nothing, and a record your workspace holds in another
+version stays yours, with the shared one kept beside it as a conflict. Each record keeps its
+author and pins; your workspace records where they came from (`provenance`) and that you have
+now seen these claims' prior interpretations (`exposure`), so a later review of them counts as
+not blind. Shared work is working material: it changes no status, it is not a review, and `review
+promote` never reads it.
 
 An update file lists operations, applied together or not at all; claims may be named by id, key
 or number:

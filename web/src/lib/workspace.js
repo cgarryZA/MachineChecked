@@ -89,3 +89,8 @@ export function humanId(name) {
   const slug = String(name || "").trim().replace(/\s+/g, "-");
   return slug ? `human:${slug}` : "";
 }
+
+// Work a collaborator shared on purpose (`machinechecked-work/`, #612): one file read-only, by its
+// name, and its records brought into the reader's own informed workspace.
+export const sharedWork = (file) => call(`api/workspace/shared?file=${encodeURIComponent(file)}`);
+export const continueShared = (id, file) => call("api/workspace", { action: "continue", id, file });
