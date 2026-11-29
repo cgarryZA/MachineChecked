@@ -36,7 +36,7 @@ import { fileURLToPath } from "node:url";
 import { GLOSS, gloss } from "../src/lib/gloss.js";
 import { readingWords } from "../src/lib/coverage.js";
 import { writeAtlas } from "./fixtures/make_atlas.mjs";
-import { mapTests } from "./map.test.mjs";
+import { mapTests, toyMapTests } from "./map.test.mjs";
 
 // Every plain-English note: a full Lean name, one short sentence or two, nothing about proofs.
 for (const [name, text] of Object.entries(GLOSS)) {
@@ -5637,6 +5637,7 @@ for (const width of [1300, 390]) {
 }
 
 await mapTests({ check, origin, root, dir: "atlas", atlas: ATLAS.atlas, text: ATLAS.text, release: TOY.release, python: process.env.PYTHON || "python3", frames, claims: TOY.claims, browserPath: process.env.CHROMIUM || chromium.executablePath() });
+await toyMapTests({ check, origin, root, reader });
 
 await browser.close();
 server.close();
