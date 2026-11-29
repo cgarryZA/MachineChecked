@@ -571,16 +571,28 @@
     if (wasPresent && !now) tick().then(() => document.querySelector(".map-view .present-btn")?.focus());
     wasPresent = now;
   });
-  // P presents the map (or leaves), Esc leaves; not while typing.
+  // A field that takes typed text: there, keys are text, never commands (the search box keeps
+  // its own Esc). A checkbox, a radio button or a list is not one.
+  const TYPED = new Set(["text", "search", "email", "url", "tel", "password", "number"]);
+  const typing = (el) => !!el && (el.isContentEditable || el.tagName === "TEXTAREA" ||
+    (el.tagName === "INPUT" && TYPED.has((el.getAttribute("type") || "text").toLowerCase())));
+  // P presents the map (or leaves); Esc leaves it, then closes an open panel (back to the tool that
+  // opened it), then the card, whatever control has the focus outside a text field.
   $effect(() => {
     const onKey = (e) => {
       if (e.altKey || e.ctrlKey || e.metaKey || table) return;
-      if (/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || "")) return;
-      if (e.key === "p" || e.key === "P") { e.preventDefault(); setPresent(!present); }
-      else if (e.key === "e" || e.key === "E") { if (A?.hasApart) { e.preventDefault(); setApart(!apart); } }
-      else if (e.key === "/" && !present) { e.preventDefault(); pop = "find"; tick().then(() => findBox?.focus()); }
+      if (typing(document.activeElement)) return;
+      const field = /^(INPUT|SELECT)$/.test(document.activeElement?.tagName || "");
+      if ((e.key === "p" || e.key === "P") && !field) { e.preventDefault(); setPresent(!present); }
+      else if ((e.key === "e" || e.key === "E") && !field) { if (A?.hasApart) { e.preventDefault(); setApart(!apart); } }
+      else if (e.key === "/" && !present && !field) { e.preventDefault(); pop = "find"; tick().then(() => findBox?.focus()); }
       else if (e.key === "Escape" && present) { e.preventDefault(); e.stopPropagation(); setPresent(false); }
-      else if (e.key === "Escape" && pop) { e.preventDefault(); e.stopPropagation(); pop = null; }
+      else if (e.key === "Escape" && pop) {
+        e.preventDefault(); e.stopPropagation();
+        const was = pop;
+        pop = null;
+        tick().then(() => document.querySelector(`.map-view [aria-controls="pop-${was}"]`)?.focus());
+      } else if (e.key === "Escape" && selected >= 0 && !present) { e.preventDefault(); e.stopPropagation(); select(-1, false); }
     };
     addEventListener("keydown", onKey, true);
     return () => removeEventListener("keydown", onKey, true);
