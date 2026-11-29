@@ -392,8 +392,8 @@ def public_map(cfg: Config, data: Path, release: str, paper: str | None,
     and only in an export of the whole audit, or of its one paper. It is the map the build
     wrote for this release; its claims are those the export publishes. With `with_changes`
     (the export carries `changes.json`), the map's comparison with the release before goes with
-    it (`atlas-changes.json`, `atlas_changes`), naming only the claims the export publishes, or
-    the reason the build gave for having none (`atlas_changes_unavailable`)."""
+    it, naming only the claims the export publishes, or the reason the build gave for having
+    none; the comparisons with older releases stay out of an export."""
     from .util import read_json
     if not all(p.publish.lean for p in cfg.papers):
         return {"atlas_unavailable": NO_LEAN_MAP}
@@ -418,19 +418,25 @@ def public_map(cfg: Config, data: Path, release: str, paper: str | None,
     keys = {"atlas": "data/atlas.json"}
     if not with_changes:
         return keys
-    if index.get("atlas_changes_unavailable"):
-        keys["atlas_changes_unavailable"] = index["atlas_changes_unavailable"]
+    # Only the comparison with the release before, whose change summary the export carries.
+    first = (index.get("atlas_changes") or [None])[0]
+    if not first:
+        return keys
+    if first.get("unavailable"):
+        keys["atlas_changes"] = [first]
+        return keys
     try:
-        cmp = read_json(site / "atlas-changes.json") if index.get("atlas_changes") else None
-    except (OSError, ValueError):
-        cmp = None
-    if cmp is not None and cmp.get("release") == release:
-        cmp["changed"] = [{**c, "claims_reopened": [k for k in c["claims_reopened"]
-                                                     if k in claims]} for c in cmp["changed"]]
-        cmp["claims_reopened"] = [k for k in cmp["claims_reopened"] if k in claims]
-        cmp["counts"]["claims_reopened"] = len(cmp["claims_reopened"])
-        write_json(data / "atlas-changes.json", cmp, indent=None)
-        keys["atlas_changes"] = index["atlas_changes"]
+        cmp = read_json(site.parent / first["path"])
+    except (OSError, ValueError, KeyError):
+        return keys
+    if cmp.get("release") != release:
+        return keys
+    cmp["changed"] = [{**c, "claims_reopened": [k for k in c["claims_reopened"] if k in claims]}
+                      for c in cmp["changed"]]
+    cmp["claims_reopened"] = [k for k in cmp["claims_reopened"] if k in claims]
+    cmp["counts"]["claims_reopened"] = len(cmp["claims_reopened"])
+    write_json(data.parent / first["path"], cmp, indent=None)
+    keys["atlas_changes"] = [first]
     return keys
 
 

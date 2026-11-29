@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/cgarryZA/ProofLens/schema/atlas-changes.schema.json",
   "title": "What changed on the map between two releases",
-  "description": "The map's comparison with the release before (docs/DATA_MODEL.md), by the later map's declaration numbers. A display: no status is in it or computed from it. A change is the change report's words for the declarations it lists (basis `changes`), else a plain difference of the two releases' maps (basis `map`).",
+  "description": "The map's comparison with one earlier release (docs/DATA_MODEL.md), by the later map's declaration numbers. A display: no status is in it or computed from it. A change is the change report's words for the declarations it lists (basis `changes`), else a plain difference of the two releases' maps (basis `map`).",
   "type": "object",
   "required": [
     "schema",

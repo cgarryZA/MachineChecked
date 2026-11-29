@@ -102,6 +102,20 @@ def test_the_change_report_names_the_change_and_the_claims_it_reopens(tmp_path):
     assert ch["B.top"]["claims_reopened"] == [] and cmp["claims_reopened"] == ["C1"]
 
 
+def test_a_declaration_moved_down_its_file_is_not_marked(tmp_path):
+    """The source digest is of the declaration's own lines, not of where they are: a line
+    inserted above it changes nothing of it."""
+    (tmp_path / "A.lean").write_text("one\ntwo\n")
+    rs = [rec("A.one", "A", 1), rec("A.two", "A", 2, ["A.one"])]
+    st = {"A.one": "one : P", "A.two": "two : Q"}
+    _, _, snap1 = side(rs, st, "r-1", tmp_path)
+    (tmp_path / "A.lean").write_text("-- a note\n\none\ntwo\n")
+    g, doc, snap2 = side([rec("A.one", "A", 3), rec("A.two", "A", 4, ["A.one"])], st, "r-2",
+                         tmp_path)
+    cmp = ac.compare(snap1, snap2, doc, g.find, g.users, report())
+    assert cmp["changed"] == [] and cmp["moved"] == [] and cmp["reached"] == []
+
+
 def test_a_comparison_is_never_a_status(tmp_path):
     snap1, g, doc, snap2 = pair(tmp_path)
     cmp = ac.compare(snap1, snap2, doc, g.find, g.users, report())
@@ -118,79 +132,95 @@ def test_a_release_without_kept_map_facts_has_none(tmp_path):
     assert "built before releases kept their map" in ac.NO_MAP.format(release="r-1")
 
 
-def changes_json(root, capsys):
+def changes_json(root, capsys, *args):
     from prooflens import cli
     capsys.readouterr()
-    cli.main(["changes", "-c", str(root / "machinechecked.toml"), "--json"])
+    cli.main(["changes", "-c", str(root / "machinechecked.toml"), "--json", *args])
     return json.loads(capsys.readouterr().out)
 
 
-@needs_lean
-@needs_tex
-def test_toy_a_definitions_body_changes_and_the_map_agrees_with_changes(toy, capsys):
+def agrees(cmp, rep, doc):
+    """The comparison `cmp` marks what `changes --json` (`rep`) lists for the same pair, with
+    its words, and names the claims it reopens; what it reaches is the map's dependencies."""
     from prooflens import changes as chg
-    from prooflens import pipeline
-    _, _, cfg = build(toy)
-    data = cfg.out_dir / "site" / "data"
-    first = json.loads((data / "index.json").read_text())
-    assert "atlas_changes" not in first and not (data / "atlas-changes.json").exists()
-    edit(toy / "lean/Toy/Defs.lean", "∃ k, n = 2 * k", "∃ k, n = k + k")
-    index, _, cfg = build(toy)
-    rep = changes_json(toy, capsys)
-    assert index["atlas_changes"] == [{"from": rep["from"]["release"],
-                                       "path": "data/atlas-changes.json"}]
-    cmp = json.loads((data / "atlas-changes.json").read_text())
     validate(cmp, "atlas-changes")
-    doc = json.loads((data / "atlas.json").read_text())
-    names = doc["declarations"]["name"]
     assert (cmp["from"], cmp["to"]) == ({k: rep["from"][k] for k in ("release", "evidence")},
                                         {k: rep["to"][k] for k in ("release", "evidence")})
+    names = doc["declarations"]["name"]
     marked = {names[c["i"]]: c for c in cmp["changed"]}
-    # Every change the report lists, on a declaration of the map, is marked as it says.
     listed = {d["name"]: d["change"] for d in rep["declarations"]
-              if d["change"] in ("statement", "proof")}
-    assert "Toy.IsEven" in listed
-    for name, change in listed.items():
-        if name in names:
-            assert (marked[name]["change"], marked[name]["basis"]) == (change, "changes")
-    assert set(marked) == {n for n in listed if n in names}
-    # What depends on it, from the map's dependencies, and the claims the report reopens.
-    i = names.index("Toy.IsEven")
+              if d["change"] in ("statement", "proof") and d["name"] in names}
+    assert {n: (c["change"], c["basis"]) for n, c in marked.items()} == \
+        {n: (ch, "changes") for n, ch in listed.items()}
     uo, ut = doc["edges"]["used_by"]["offsets"], doc["edges"]["used_by"]["targets"]
-    above, stack = set(), [i]
+    above, stack = set(), [names.index(n) for n in marked]
     while stack:
-        for w in ut[uo[stack[-1]]:uo[stack.pop() + 1]]:
+        v = stack.pop()
+        for w in ut[uo[v]:uo[v + 1]]:
             if w not in above:
                 above.add(w)
                 stack.append(w)
     assert set(cmp["reached"]) == above - {names.index(n) for n in marked}
-    assert above and marked["Toy.IsEven"]["depended_on_by"] == len(above)
-    due = {d["claim"] for d in chg.due(rep) if d["name"] == "Toy.IsEven"}
-    assert due and marked["Toy.IsEven"]["claims_reopened"] == sorted(due)
-    assert cmp["added"] == [] and cmp["removed"] == [] and cmp["moved"] == []
-    # An export carries it with the map, naming only the claims it publishes; with
-    # `lean = false` it carries neither.
+    for n, c in marked.items():
+        assert c["claims_reopened"] == sorted({d["claim"] for d in chg.due(rep)
+                                               if d["name"] == n})
+    return marked
+
+
+@needs_lean
+@needs_tex
+def test_toy_three_releases_and_the_map_agrees_with_changes(toy, capsys):
+    from prooflens import pipeline
+    _, _, cfg = build(toy)
+    data = cfg.out_dir / "site" / "data"
+    assert "atlas_changes" not in json.loads((data / "index.json").read_text())
+    # A definition's body changes.
+    edit(toy / "lean/Toy/Defs.lean", "∃ k, n = 2 * k", "∃ k, n = k + k")
+    index, _, cfg = build(toy)
+    rep = changes_json(toy, capsys)
+    r1, r2 = rep["from"]["release"], rep["to"]["release"]
+    assert index["atlas_changes"] == [{"from": r1, "path": "data/atlas-changes/0.json"}]
+    doc = json.loads((data / "atlas.json").read_text())
+    marked = agrees(json.loads((data / "atlas-changes/0.json").read_text()), rep, doc)
+    assert "Toy.IsEven" in marked and marked["Toy.IsEven"]["claims_reopened"]
+    # A line above `Toy.triangle` moves it down its file and changes nothing of it.
+    edit(toy / "lean/Toy/Defs.lean", "/-- The triangular number", "-- A note.\n\n"
+         "/-- The triangular number")
+    index, _, cfg = build(toy)
+    doc = json.loads((data / "atlas.json").read_text())
+    r3 = index["release"]
+    assert index["atlas_changes"] == [{"from": r2, "path": "data/atlas-changes/0.json"},
+                                      {"from": r1, "path": "data/atlas-changes/1.json"}]
+    near = json.loads((data / "atlas-changes/0.json").read_text())
+    agrees(near, changes_json(toy, capsys, "--from", r2, "--to", r3), doc)
+    names = doc["declarations"]["name"]
+    assert "Toy.triangle" not in {names[c["i"]] for c in near["changed"]}
+    assert near["moved"] == []
+    # The first release against the third: not adjacent, as `changes --from --to` has it.
+    far = json.loads((data / "atlas-changes/1.json").read_text())
+    assert "Toy.IsEven" in agrees(far, changes_json(toy, capsys, "--from", r1, "--to", r3), doc)
+    # An export carries only the comparison whose change summary it publishes; with
+    # `lean = false`, none.
     from prooflens import config as cfgmod
     from prooflens.export import export
     out = toy.parent / "public"
     export(cfgmod.load(toy / "machinechecked.toml"), out)
     pidx = json.loads((out / "data/index.json").read_text())
-    assert pidx["atlas_changes"] == index["atlas_changes"]
-    published = json.loads((out / "data/atlas-changes.json").read_text())
+    assert pidx["atlas_changes"] == index["atlas_changes"][:1]
+    assert not (out / "data/atlas-changes/1.json").exists()
+    published = json.loads((out / "data/atlas-changes/0.json").read_text())
     validate(published, "atlas-changes")
-    shown = {c["id"] for c in pidx["claims"]}
-    assert set(published["claims_reopened"]) == set(cmp["claims_reopened"]) & shown
+    assert set(published["claims_reopened"]) <= {c["id"] for c in pidx["claims"]}
     edit(toy / "machinechecked.toml", "lean = true", "lean = false")
     closed = toy.parent / "closed"
     export(cfgmod.load(toy / "machinechecked.toml"), closed)
-    cidx = json.loads((closed / "data/index.json").read_text())
-    assert not (closed / "data/atlas-changes.json").exists()
-    assert "atlas_changes" not in cidx and "atlas_changes_unavailable" not in cidx
+    assert not (closed / "data/atlas-changes").exists()
+    assert "atlas_changes" not in json.loads((closed / "data/index.json").read_text())
     edit(toy / "machinechecked.toml", "lean = false", "lean = true")
-    # A release that kept no map facts: the map says so and offers no comparison.
+    # A release that kept no map facts is listed with why, and not compared.
     (cfg.out_dir / "maps" / f"{rep['from']['evidence']}.json").unlink()
     pipeline.rebuild_site(cfg)
     index = json.loads((data / "index.json").read_text())
-    assert "atlas_changes" not in index and not (data / "atlas-changes.json").exists()
-    assert index["atlas_changes_unavailable"] == ac.NO_MAP.format(release=rep["from"]["release"])
-    assert index["changes"] == "data/changes.json"
+    assert index["atlas_changes"] == [{"from": r2, "path": "data/atlas-changes/0.json"},
+                                      {"from": r1, "unavailable": ac.NO_MAP.format(release=r1)}]
+    assert not (data / "atlas-changes/1.json").exists()

@@ -523,19 +523,26 @@ none) and `doc`, the docstring.
 
 ## What changed on the map (`machinechecked/atlas-changes@1`), derived
 
-`data/atlas-changes.json` of a site (`atlas-changes.schema.json`, written by
-`atlas_changes.py`): the map's comparison with the release before, the same pair as
-`data/changes.json`. The index lists it as `atlas_changes`, `[{from, path}]` (the release it
-compares with and its file), or says why there is none as `atlas_changes_unavailable`. It is
-written with the map, in either form of the map: declarations are referred to by the later
-map's numbers, and a removed one by its name. No status, fingerprint or gate reads it. An
-export carries it only with the map and the change summary (`changes.json`), and its
-`claims_reopened` only name claims the export publishes; with `lean = false` for any paper it
-carries none of it.
+`data/atlas-changes/<k>.json` of a site (`atlas-changes.schema.json`, written by
+`atlas_changes.py`): the map's comparisons with earlier releases. The index lists them as
+`atlas_changes`, newest first, each `{from, path}` (the release compared with and its file) or
+`{from, unavailable}` (why that release cannot be compared, in a sentence: it kept no map facts,
+its evidence was pruned, or it is beyond the limit). The first entry is the release before, the
+same pair as `data/changes.json`; the others are the earlier stored releases, each compared
+through its own change report, the one `machinechecked changes --from RELEASE --to LATER --json`
+prints. Only the 10 most recent earlier releases are compared; older ones are listed as beyond
+the limit. Measured: a comparison takes about 13 ms for a synthetic project of 5,000
+declarations and is about 50 KB there (most of it `reached`), and about 1 KB on the toy example.
+Each is written with the map, in either form of the map: declarations are referred to by the
+later map's numbers, and a removed one by its name. No status, fingerprint or gate reads them.
+An export carries only the first, the comparison whose change summary (`changes.json`) it
+publishes, with `claims_reopened` naming only claims the export publishes; the comparisons with
+older releases stay out of an export, and with `lean = false` for any paper it carries none of
+them.
 
 | Field | Content |
 |---|---|
-| `release`, `from`, `to` | the later release, and the two releases compared, each `{release, evidence}` as `changes` names them |
+| `release`, `from`, `to` | the later release, and the two releases compared, each `{release, evidence}` as `changes --from --to` names them |
 | `counts` | `added`, `removed`, `moved`, `changed`, `reached`, `claims_reopened` |
 | `added` | the later map's declarations the earlier map has no declaration of that name for |
 | `changed` | each `{i, change, basis, depended_on_by, claims_reopened}`: `basis` `changes` when the change report lists the declaration (then `change` is its `statement` or `proof`), else `map`, when the two maps' digests of its printed statement (`statement`) or only of its source lines (`source`) differ; `claims_reopened` the claims whose reopened or dropped evidence the report gives this declaration for (the declaration reviewed, or the Lean dependency named) |
@@ -551,8 +558,8 @@ A build keeps the map's facts of its release beside its evidence record:
 `source` (the first 16 hexadecimal digits of the SHA-256 of its statement as Lean prints it and
 of its source lines), `x`, `y`, `apart_x`, `apart_y` and `cluster`. The evidence record is
 unchanged by it, and `evidence prune` deletes it with the evidence. `site` writes the
-comparison from the facts kept, and keeps none of its own; a release built before builds kept
-them has none, and `atlas_changes_unavailable` says so.
+comparisons from the facts kept, and keeps none of its own; a release built before builds kept
+them has none, and its entry in `atlas_changes` says so.
 
 ## Version map (`prooflens/version-map@1`), derived
 

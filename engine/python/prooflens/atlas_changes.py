@@ -6,8 +6,10 @@ kind and module, a digest of its statement as Lean prints it and of its source l
 position in both arrangements and its cluster. The evidence record itself is unchanged, so its
 id, and the releases it names, are those of a build without a map.
 
-The comparison (`machinechecked/atlas-changes@1`, `data/atlas-changes.json`) is of the same two
-releases as `data/changes.json` (`changes.py`), and draws on it:
+A comparison (`machinechecked/atlas-changes@1`, `data/atlas-changes/<k>.json`) is of the later
+release with one earlier one: the release before first (the pair of `data/changes.json`), then
+the other stored releases, newest first, up to LIMIT. Each draws on the change report of its
+own pair (`changes.py`):
 
 - a declaration of the later map that the earlier one does not have is added; one the earlier
   map has and the later does not is removed, drawn where it was; one with the same name in
@@ -31,14 +33,17 @@ from pathlib import Path
 
 SNAPSHOT = "machinechecked/atlas-release@1"
 SCHEMA = "machinechecked/atlas-changes@1"
-FILE = "data/atlas-changes.json"
+DIR = "data/atlas-changes"
+LIMIT = 10
 NOTE = ("A mark is what changed in Lean between the two releases: the change report's words "
         "for the declarations it lists, else a plain difference of the two maps. A dependency "
         "means Lean's term for one declaration mentions the other: what depends on a change is "
         "what it could affect, not what it broke. The claims named are those whose evidence "
         "the change report reopens.")
 NO_MAP = ("The map cannot be compared with release {release}: that release was built before "
-          "releases kept their map. Build it again to compare with it.")
+          "releases kept their map.")
+OVER = ("The map is compared with the {limit} most recent earlier releases only; compare with "
+        "release {release} with `machinechecked changes --from {release}`.")
 
 
 def _digest(text: str | None) -> str | None:
@@ -101,6 +106,42 @@ def load(out_dir: Path | None, eid: str | None) -> dict | None:
     except (OSError, ValueError):
         return None
     return snap if snap.get("schema") == SNAPSHOT else None
+
+
+def pairs(out_dir: Path, release: str | None, before: dict):
+    """The earlier releases the map of `release` is compared with, newest first and the
+    release before (whose change report is `before`, as `data/changes.json` has it) first:
+    each `(release, change report, why not)`. The report of any other pair is the one
+    `machinechecked changes --from RELEASE --to release` prints (`changes.between`). Only the
+    first LIMIT are compared; a release whose evidence is the later one's is left out."""
+    from . import changes as chg
+    from . import evidence as ev
+    from .util import read_json
+    first = (before.get("from") or {}).get("release")
+    mine = (before.get("to") or {}).get("evidence")
+    out = [(first, before, None)]
+    seen = {first, release}
+    rels = [read_json(p) for p in ev.releases(out_dir)]
+    names = [r.get("release") for r in rels]
+    if release in names:
+        rels = rels[:names.index(release)]
+    for r in reversed(rels):
+        name = r.get("release")
+        if name in seen or r.get("evidence") == mine:
+            continue
+        seen.add(name)
+        if len(out) >= LIMIT:
+            out.append((name, None, OVER.format(limit=LIMIT, release=name)))
+            continue
+        why = ev.release_unavailable(out_dir, name)
+        if why:
+            out.append((name, None, f"The map cannot be compared with release {name}: {why}."))
+            continue
+        try:
+            out.append((name, chg.between(out_dir, name, release), None))
+        except (chg.ChangesError, ev.EvidenceError, KeyError, TypeError, ValueError) as e:
+            out.append((name, None, f"The map cannot be compared with release {name}: {e}."))
+    return out
 
 
 def _reopened(report: dict) -> dict[str, set[str]]:

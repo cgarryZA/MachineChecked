@@ -1033,8 +1033,9 @@ def write_site(data: Path, index: dict, chunks: dict[str, dict], facts: dict | N
     `given` the caller's copy; both get the key. Nothing is written when `facts` is None.
     With `evidence`, the build's evidence id, the map's facts are kept beside it in `work_dir`
     (`atlas_changes.save`); with `changes`, the change report of the release before, the map's
-    comparison with that release is written as well (`atlas_changes.json`, listed as
-    `atlas_changes`), or why there is none (`atlas_changes_unavailable`)."""
+    comparisons with that release and the earlier ones are written as well
+    (`atlas_changes.pairs`, `data/atlas-changes/<k>.json`), listed as `atlas_changes` with,
+    for a release that cannot be compared, why."""
     from . import atlas_changes as ac
     from .schemas import validate
     from .util import write_json
@@ -1069,17 +1070,22 @@ def write_site(data: Path, index: dict, chunks: dict[str, dict], facts: dict | N
         snap = ac.snapshot(doc, g.fold.names, g.fold.records, facts.get("statements"), root)
         if evidence and work_dir is not None:
             ac.save(work_dir, evidence, snap)
-        if changes is not None:
-            before = changes.get("from") or {}
-            old = ac.load(work_dir, before.get("evidence"))
-            if old is None:
-                keys["atlas_changes_unavailable"] = ac.NO_MAP.format(
-                    release=before.get("release"))
-            else:
-                cmp = ac.compare(old, snap, doc, g.find, g.users, changes)
+        if changes is not None and work_dir is not None:
+            entries = []
+            for k, (rel, rep, why) in enumerate(ac.pairs(work_dir, index.get("release"),
+                                                         changes)):
+                old = ac.load(work_dir, (rep.get("from") or {}).get("evidence")) if rep else None
+                if why is None and old is None:
+                    why = ac.NO_MAP.format(release=rel)
+                if why is not None:
+                    entries.append({"from": rel, "unavailable": why})
+                    continue
+                cmp = ac.compare(old, snap, doc, g.find, g.users, rep)
                 validate(cmp, "atlas-changes")
-                write_json(data / "atlas-changes.json", cmp, indent=None)
-                keys["atlas_changes"] = [{"from": before.get("release"), "path": ac.FILE}]
+                write_json(data / "atlas-changes" / f"{k}.json", cmp, indent=None)
+                entries.append({"from": rel, "path": f"{ac.DIR}/{k}.json"})
+            if entries:
+                keys["atlas_changes"] = entries
     index.update(keys)
     if given is not None:
         given.update(keys)

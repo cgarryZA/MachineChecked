@@ -334,20 +334,40 @@
     },
     "atlas_changes": {
       "type": "array",
-      "description": "The comparisons of the map with earlier releases (machinechecked/atlas-changes@1): each the release it compares with and its file.",
+      "description": "The earlier releases the map is compared with (machinechecked/atlas-changes@1), newest first, the release before first: each the release and its file, or why it cannot be compared.",
       "items": {
         "type": "object",
-        "required": ["from", "path"],
+        "required": [
+          "from"
+        ],
         "additionalProperties": false,
         "properties": {
-          "from": {"type": "string"},
-          "path": {"type": "string"}
-        }
+          "from": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "path": {
+            "type": "string"
+          },
+          "unavailable": {
+            "type": "string"
+          }
+        },
+        "oneOf": [
+          {
+            "required": [
+              "path"
+            ]
+          },
+          {
+            "required": [
+              "unavailable"
+            ]
+          }
+        ]
       }
-    },
-    "atlas_changes_unavailable": {
-      "type": "string",
-      "description": "Why the map offers no comparison with the release before, in a plain sentence."
     }
   },
   "$defs": {
