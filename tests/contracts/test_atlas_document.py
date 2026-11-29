@@ -212,7 +212,7 @@ def test_the_same_project_gives_the_same_positions():
     a, _ = doc_of(project())
     b, _ = doc_of(list(reversed(project())))
     assert json.dumps(a, sort_keys=True) == json.dumps(b, sort_keys=True)
-    assert a["layout"] == {"version": "atlas-layout@1"}
+    assert a["layout"] == {"version": "atlas-layout@3", "arrangements": ["together", "apart"]}
     n = a["counts"]["declarations"]
     assert all(t == -1 or a["declarations"]["cluster"][t] == a["declarations"]["cluster"][i]
                for i, t in enumerate(a["declarations"]["tree"]))
@@ -220,44 +220,63 @@ def test_the_same_project_gives_the_same_positions():
 
 
 def test_a_new_leaf_moves_only_its_neighbourhood():
-    before, _ = doc_of(project())
-    leaf = rec("Lib.PartA.leaf", module="Lib.PartA", line=999, uses=["Lib.PartA.d30"])
-    after, _ = doc_of(project(extra=[leaf]))
-    pos = lambda d: {n: (x, y) for n, x, y in zip(d["declarations"]["name"],  # noqa: E731
-                                                     d["declarations"]["x"], d["declarations"]["y"])}
-    p, q = pos(before), pos(after)
-    moved = [n for n in p if abs(p[n][0] - q[n][0]) + abs(p[n][1] - q[n][1]) > 0.05]
-    # The leaf is a root of its cluster: only declarations of that cluster can move.
-    assert all(n.startswith("Lib.PartA.") for n in moved)
-    assert len(moved) <= len([n for n in p if n.startswith("Lib.PartA.")]) // 2
+    """One new lemma leaves every other cluster where it was, in both arrangements, unless its
+    own cluster's extent crosses a step; inside its cluster a new root can reshuffle the head.
+    Across leaves added to different places of projects of three sizes, most leave the extent
+    as it was."""
+    kept = tried = 0
+    for n in (120, 300, 600):
+        before, _ = doc_of(project(n))
+        for at in range(3, 60, 7):
+            leaf = rec("Lib.PartA.leaf", module="Lib.PartA", line=99999,
+                       uses=[f"Lib.PartA.d{3 * at}"])
+            after, _ = doc_of(project(n, extra=[leaf]))
+            tried += 1
+            if [c["r"] for c in before["clusters"]["list"]] != \
+                    [c["r"] for c in after["clusters"]["list"]]:
+                continue
+            kept += 1
+            pos = lambda d: {k: v for k, *v in zip(  # noqa: E731
+                d["declarations"]["name"], d["declarations"]["x"], d["declarations"]["y"],
+                d["declarations"]["apart_x"], d["declarations"]["apart_y"])}
+            p, q = pos(before), pos(after)
+            assert all(p[k] == q[k] for k in p if not k.startswith("Lib.PartA.")), at
+    assert kept * 3 >= tried * 2, (kept, tried)
 
 
 # The same picture on every machine: the layout is computed with + - * / and square roots only,
 # which IEEE 754 rounds correctly everywhere, so its positions are the same bits on any platform
 # and Python version. The hash below was computed on one machine; CI's runners must agree.
-LAYOUT_BITS = "29057211a629b638bb461f537db1743ac64c3caf58cec343abda61e2c7725107"
+LAYOUT_BITS = "b6b90658d24c557556ac81674bcbdb60e6212c169c056dceb3df955dc661e487"
 
 
 def test_the_layout_is_the_same_bits_on_every_machine():
     import hashlib
     g = atlas.Graph(project())
-    cl, lst = atlas.computed_clusters([r["module"] for r in g.fold.records])
-    x, y, _, cx, cy, rad = atlas.layout(g.n, g.fold.shown, g.uses, g.users, cl, len(lst),
-                                        g.measures["depth"])
-    bits = " ".join(v.hex() for v in x + y + cx + cy + rad)
+    cl, lst, _ = atlas.computed_clusters([r["module"] for r in g.fold.records],
+                                         [u + b for u, b in zip(g.uses, g.users)])
+    pos = atlas.layout(g.n, g.fold.shown, g.uses, g.users, cl, len(lst), g.measures["depth"],
+                       [c["label"] for c in lst])
+    bits = " ".join(v.hex() for k in ("x", "y", "apart_x", "apart_y", "cx", "cy", "apart_cx",
+                                      "apart_cy", "r", "turn") for v in pos[k])
     assert hashlib.sha256(bits.encode()).hexdigest() == LAYOUT_BITS
 
 
 def test_the_layout_calls_no_function_of_the_platforms_mathematical_library():
     import inspect
     import re
-    src = "".join(inspect.getsource(f) for f in (atlas.layout, atlas._cos_sin, atlas._ln1p,
-                                                 atlas._norm, atlas.unit))
+    src = "".join(inspect.getsource(f) for f in (
+        atlas.layout, atlas._burst, atlas._settle, atlas._separate, atlas._extent,
+        atlas._cos_sin, atlas._ln1p, atlas._atan2, atlas._remainder, atlas._norm, atlas.unit))
     used = set(re.findall(r"math\.(\w+)", src))
     assert used <= {"sqrt", "floor", "ceil"}, used
     assert not re.search(r"\*\*\s*[0-9.]*\.", src), "a fractional power"
     assert abs(atlas._cos_sin(1.0)[0] - 0.5403023058681398) < 1e-12
     assert abs(atlas._ln1p(9.0) - 2.302585092994046) < 1e-9
+    import math
+    for y, x in ((1.0, 2.0), (-3.0, 0.5), (0.2, -4.0), (-1.0, -1.0), (5.0, 0.0), (0.0, -2.0)):
+        assert abs(atlas._atan2(y, x) - math.atan2(y, x)) < 1e-12, (y, x)
+    assert abs(atlas._remainder(7.0) - math.remainder(7.0, 2 * math.pi)) < 1e-12
 
 
 def test_the_document_does_not_depend_on_the_order_python_hashes_strings_in():
@@ -274,3 +293,88 @@ def test_the_document_does_not_depend_on_the_order_python_hashes_strings_in():
                                 "PYTHONPATH": os.pathsep.join([str(here), *sys.path])},
                            check=True).stdout for seed in ("1", "2")}
     assert len(outs) == 1
+
+
+# -- the two arrangements (#815) -------------------------------------------------------------
+
+def entangled(n=3000, k=24):
+    """A synthetic library whose clusters use one another heavily: each declaration uses three
+    earlier ones, two of them in other modules, and every module has a long chain of lemmas."""
+    import random
+    rnd = random.Random(7)
+    mods = [f"Lib.Part{c}{w}" for c in "ABCDEF" for w in ("Basic", "Main", "Aux", "More")][:k]
+    rs = []
+    for i in range(n):
+        m = mods[i % len(mods)]
+        uses = set()
+        if i >= len(mods):
+            uses.add(f"d{i - len(mods)}")
+        for _ in range(2):
+            if i:
+                uses.add(f"d{rnd.randrange(i)}")
+        rs.append(rec(f"d{i}", module=m, line=i + 1, uses=sorted(uses)))
+    return rs
+
+
+def test_apart_has_no_overlapping_extents_and_each_cluster_moves_as_one():
+    d, _ = doc_of(entangled())
+    D, C = d["declarations"], d["clusters"]["list"]
+    assert len(C) >= 4
+    for a in range(len(C)):
+        for b in range(a + 1, len(C)):
+            dx, dy = C[a]["apart_x"] - C[b]["apart_x"], C[a]["apart_y"] - C[b]["apart_y"]
+            assert (dx * dx + dy * dy) ** 0.5 >= C[a]["r"] + C[b]["r"], (C[a], C[b])
+    for i, c in enumerate(D["cluster"]):
+        move = (round(C[c]["apart_x"] - C[c]["x"], 2), round(C[c]["apart_y"] - C[c]["y"], 2))
+        assert (round(D["apart_x"][i] - D["x"][i], 2), round(D["apart_y"][i] - D["y"][i], 2)) \
+            == move, D["name"][i]
+    # Together draws clusters that use one another close: their discs may overlap there.
+    near = sum(1 for a in range(len(C)) for b in range(a + 1, len(C))
+               if ((C[a]["x"] - C[b]["x"]) ** 2 + (C[a]["y"] - C[b]["y"]) ** 2) ** 0.5
+               < C[a]["r"] + C[b]["r"])
+    assert near > 0
+    # Each cluster's extent holds 95 in 100 of its declarations, round its centre of mass.
+    for c, cl in enumerate(C):
+        own = [i for i, k in enumerate(D["cluster"]) if k == c]
+        inside = sum(1 for i in own if ((D["x"][i] - cl["x"]) ** 2
+                                        + (D["y"][i] - cl["y"]) ** 2) ** 0.5 <= cl["r"] + 0.02)
+        assert inside >= 0.95 * len(own) - 1, cl["label"]
+
+
+# -- small families (#814) -------------------------------------------------------------------
+
+def test_a_directory_of_many_small_families_joins_them_to_the_clusters_they_use():
+    """Forty files `Toy/Limit*`, thirty `Toy/Bound*` and fifty more, each with a first word of
+    its own and five declarations: `Limit…` and `Bound…`, cut further by their next word, and
+    each of the fifty joins the cluster it uses or is used by most, not fifty clusters of five.
+    A family tied to nothing goes to `Other`."""
+    words = ["Alpha", "Beta", "Gamma", "Delta", "Eps", "Zeta", "Eta", "Theta", "Iota", "Kappa"]
+    rs = []
+    for f in range(40):
+        m = f"Toy.Limit{words[f % 10]}{f}"
+        rs += [rec(f"{m}.d{k}", module=m, line=k + 1, uses=[f"{m}.d{k - 1}"] if k else [])
+               for k in range(5)]
+    for f in range(30):
+        m = f"Toy.Bound{words[f % 10]}{f}"
+        rs += [rec(f"{m}.d{k}", module=m, line=k + 1) for k in range(5)]
+    for f in range(50):
+        m = f"Toy.{chr(65 + f // 26)}{chr(97 + f % 26)}{chr(97 + (7 * f) % 26)}Lemma"
+        target = "Toy.LimitAlpha0.d0" if f % 2 else "Toy.BoundAlpha0.d0"
+        rs += [rec(f"{m}.d{k}", module=m, line=k + 1, uses=[target] if f < 49 else [])
+               for k in range(5)]
+    d, _ = doc_of(rs)
+    C = d["clusters"]["list"]
+    labels = [c["label"] for c in C]
+    assert len(C) < 50 and any(l.startswith("Limit") for l in labels) \
+        and any(l.startswith("Bound") for l in labels), labels
+    # The fifty families joined clusters they use; their names are not in the labels.
+    assert all(l.startswith(("Limit", "Bound", "Other")) for l in labels), labels
+    lim = next(c for c in C if "Toy.LimitAlpha0" in c["prefixes"])
+    assert "Toy.AbhLemma" in lim["prefixes"]
+    # The one family tied to nothing is in `Other`.
+    other = next(c for c in C if c["label"] == "Other")
+    assert other["prefixes"] == ["Toy.BxfLemma"]
+    # Families for the palette: in order of size, every cluster in one.
+    fams = d["clusters"]["families"]
+    assert sorted(k for f in fams for k in f["clusters"]) == list(range(len(C)))
+    assert [f["size"] for f in fams] == sorted((f["size"] for f in fams), reverse=True)

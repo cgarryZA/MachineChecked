@@ -628,12 +628,16 @@ an interface lemma.
 
 **Clusters** come from module names. Directories are the first levels, and the words of a file
 name further ones (`Ito/JumpFormulaClosure.lean` has the levels `Ito`, `Jump`, `Formula`,
-`Closure`; `C12Mollify` is `C12`, `Mollify`). Starting from the first level, the largest
+`Closure`; `C12Mollify` is `C12`, `Mollify`). Starting from the whole project, the largest
 cluster is cut at its next level until there are about thirty and none holds more than a
 twelfth of the declarations; what a cut leaves too small to stand stays with its parent, as
-`Ito · other`. A label keeps directories apart and joins the words the members share
-(`Ito · JumpFormula`). The rule depends only on the module names, so the same project gets the
-same clusters. To name them yourself, list module prefixes in `machinechecked.toml`:
+`Ito · other`. The first cut keeps at most two thirds of the clusters, the largest families, so
+that a directory of many small files still leaves clusters to spend on its large ones; each
+small family it leaves joins the cluster it shares the most uses with, in either direction, and
+families tied to no cluster make one cluster, `Other`. A label keeps directories apart and joins
+the words the members share (`Ito · JumpFormula`); it names the members the cluster was cut as,
+not the small families that joined it, so a declaration's card gives its own module. The rule
+depends only on the module names and the uses, so the same project gets the same clusters. To name them yourself, list module prefixes in `machinechecked.toml`:
 
 ```toml
 [[atlas.clusters]]
@@ -644,15 +648,23 @@ prefixes = ["Toy.Bounds"]
 Each declaration then goes to the longest prefix of its module; modules no prefix covers are
 listed as such and drawn as one cluster of their own.
 
-**Positions** are computed by the build, with no randomness but a hash of each declaration's
-name: the same project gives the same picture, and adding a lemma moves only declarations of
-its own cluster. Each declaration hangs from the declaration of its cluster that uses it most
-immediately; the declarations nothing in the cluster uses sit in rings around its centre, single
-declarations inside and large trees outside, and what each rests on fans outwards from it, a
-chain of lemmas in a line. Clusters that use one another lie near one another. For 100,000
-synthetic declarations with 600,000 uses the map takes about 22 seconds and 480 MB on one core
-(12 seconds of it counting what each declaration rests on); for 5,000 declarations, under a
-second.
+**Positions** are computed by the build, in two arrangements, with no randomness but a hash of
+each declaration's name and arithmetic that gives the same bits on every machine, so the same
+project gives the same picture. Each cluster is a burst: a declaration hangs from the
+declaration of its cluster that uses it most immediately; those nothing in the cluster uses make
+its head, single declarations in the core and large trees at its rim, at the golden angle; what
+each rests on fans out from it over a cone, the largest branches in the middle, a chain of lemmas
+in a line, and every tree leans to the same side, so the cluster reads as a head with a spray.
+A cluster is centred on its centre of mass, and its extent is the distance within which 95 in
+100 of its declarations lie (rounded up a step). *Together*, the normal view, draws clusters
+that use one another close, their outer branches crossing; *apart* starts from it pushed
+outwards, so every cluster keeps its neighbours, and gives each room: no two clusters' extents
+overlap. Each cluster is turned to point away from the middle of the map by the same angle in
+both, so going from one to the other moves it without changing its shape. One new lemma leaves
+every other cluster where it was, in both, unless its own cluster's extent crosses a step;
+inside its cluster, a new lemma that nothing there uses joins the head and can reshuffle it.
+For 100,000 synthetic declarations with 600,000 uses the map takes about 11 seconds and
+480 MB on one core; for 5,000 declarations, under a second.
 
 In a Lake project with no paper, `view` and `build` show the map alone. `machinechecked inspect
 --all` prints the same measures from the last build, for scripts and agents
