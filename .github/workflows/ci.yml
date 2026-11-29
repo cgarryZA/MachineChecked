@@ -322,9 +322,15 @@ jobs:
           test "$SUBPATH_ARTIFACT" = machinechecked-audit-v1
           test -f site/audit.json && test -f site/v1/audit.json
           test -f site/v1/data/index.json && test -f site/v1/index.html
-      - name: The published audit opens with its map
+      # The plain example imports nothing, and at the pinned commit the reference map tool's
+      # probe compiles only in a project that imports Lean (#883): its audit has no map, and its
+      # index says why.
+      - name: The published audit has no map, and says why
         run: |
           for d in site site/v1; do
-            test -f "$d/data/atlas.json" && test -f "$d/data/atlas-text.json"
-            grep -q '"atlas": *"data/atlas.json"' "$d/data/index.json"
+            test ! -e "$d/map"
+            test ! -e "$d/data/atlas.json"
+            test ! -e "$d/data/atlas-text.json"
+            if grep -q '"atlas": *"data/atlas.json"' "$d/data/index.json"; then exit 1; fi
+            grep -q '"atlas_unavailable": *"The map was not made: ' "$d/data/index.json"
           done
