@@ -54,12 +54,18 @@ export class Atlas {
         if (!seen[w]) { seen[w] = 1; this.prev[w] = v; q.push(w); }
       }
     }
-    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
-    for (let i = 0; i < this.n; i++) {
-      if (this.x[i] < x0) x0 = this.x[i]; if (this.x[i] > x1) x1 = this.x[i];
-      if (this.y[i] < y0) y0 = this.y[i]; if (this.y[i] > y1) y1 = this.y[i];
-    }
-    this.bounds = this.n ? { x0, x1, y0, y1 } : { x0: -1, x1: 1, y0: -1, y1: 1 };
+    // The two arrangements (#815): together (the picture) and apart (every cluster has room).
+    // A map without the second has one arrangement, used for both.
+    const apart = Array.isArray(d.apart_x) && d.apart_x.length === this.n && Array.isArray(d.apart_y);
+    this.at = [
+      { x: this.x, y: this.y, cx: this.clusters.map((c) => c.x), cy: this.clusters.map((c) => c.y) },
+      apart ? { x: Float32Array.from(d.apart_x), y: Float32Array.from(d.apart_y),
+                cx: this.clusters.map((c) => c.apart_x ?? c.x), cy: this.clusters.map((c) => c.apart_y ?? c.y) } : null,
+    ];
+    this.at[1] ||= this.at[0];
+    this.hasApart = apart;
+    for (const a of this.at) a.bounds = boundsOf(a.x, a.y, this.n);
+    this.bounds = this.at[0].bounds;
   }
 
   uses(i) { return Array.from(this.usesTo.subarray(this.usesOff[i], this.usesOff[i + 1])); }
@@ -189,4 +195,13 @@ export class AtlasText {
   of(i) {
     return { statement: this.statement[i] ?? null, cut: !!this.cut[i], doc: this.doc[i] ?? null };
   }
+}
+
+function boundsOf(xs, ys, n) {
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (let i = 0; i < n; i++) {
+    if (xs[i] < x0) x0 = xs[i]; if (xs[i] > x1) x1 = xs[i];
+    if (ys[i] < y0) y0 = ys[i]; if (ys[i] > y1) y1 = ys[i];
+  }
+  return n ? { x0, x1, y0, y1 } : { x0: -1, x1: 1, y0: -1, y1: 1 };
 }

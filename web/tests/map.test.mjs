@@ -244,6 +244,72 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
     assert.equal(await card(pg).count(), 0);
   });
 
+  // Records where the map is between its arrangements at every frame until it rests.
+  const recordMove = (pg) => pg.evaluate(() => new Promise((done) => {
+    const s = document.querySelector(".map-canvas").__scene, out = [], t0 = performance.now();
+    const step = () => {
+      out.push({ t: performance.now() - t0, mix: s.mixT, web: s.webShown });
+      if (performance.now() - t0 > 4000 || (out.length > 3 && !s.anim)) done(out); else requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  }));
+
+  await check("E moves the map between its two arrangements, each cluster as one piece", 1300, async (pg) => {
+    await open(pg);
+    const tool = pg.getByRole("button", { name: "Spread the clusters apart" });
+    assert.equal(await tool.getAttribute("aria-pressed"), "false");
+    assert.equal(await scene(pg, (s) => s.mixT), 0);
+    const rec = recordMove(pg);
+    await pg.keyboard.press("e");
+    // A frame in the middle: every declaration is the same share of the way, so each cluster
+    // has moved as one piece.
+    await pg.waitForFunction(() => { const m = document.querySelector(".map-canvas").__scene.mixT; return m > 0.3 && m < 0.7; });
+    const mid = await scene(pg, (s) => {
+      const [a, b] = s.A.at, m = s.mixT;
+      let worst = 0;
+      for (let i = 0; i < s.A.n; i++) worst = Math.max(worst, Math.abs(s.X[i] - (a.x[i] + (b.x[i] - a.x[i]) * m)), Math.abs(s.Y[i] - (a.y[i] + (b.y[i] - a.y[i]) * m)));
+      return { m, worst };
+    });
+    assert.ok(mid.worst < 1e-3, JSON.stringify(mid));
+    const frames = await rec;
+    // Its start, its middle and its end, on one clock of about 1.3 seconds.
+    assert.ok(frames[0].mix < 0.1, "starts together: " + frames[0].mix);
+    assert.ok(frames.some((f) => f.mix > 0.2 && f.mix < 0.8), "passes through the middle");
+    assert.ok(frames.every((f, k) => !k || f.mix >= frames[k - 1].mix), "moves one way");
+    assert.ok(frames.some((f) => f.web === 0), "the threads between clusters fade out on the way");
+    const end = frames[frames.length - 1];
+    assert.equal(end.mix, 1);
+    assert.equal(end.web, 1);
+    assert.ok(end.t > 1000 && end.t < 2500, "takes about 1.3 s: " + end.t);
+    // Apart, every declaration is where the atlas document puts it.
+    const [x, y] = await scene(pg, (s, k) => [s.X[k], s.Y[k]], thmBound);
+    assert.ok(Math.abs(x - atlas.declarations.apart_x[thmBound]) < 1e-4 && Math.abs(y - atlas.declarations.apart_y[thmBound]) < 1e-4);
+    assert.equal(await scene(pg, (s, k) => s.pick(...s.toScreen(k)), thmBound), thmBound);
+    const back = pg.getByRole("button", { name: "Bring the clusters together" });
+    assert.equal(await back.getAttribute("aria-pressed"), "true");
+    assert.match(await pg.evaluate(() => location.hash), /[?&]view=apart/);
+    await back.click();
+    await pg.waitForFunction(() => { const s = document.querySelector(".map-canvas").__scene; return s.mixT === 0 && !s.anim; });
+    assert.doesNotMatch(await pg.evaluate(() => location.hash), /view=apart/);
+  });
+
+  await check("?view=apart opens the map apart, and a chosen declaration stays in the middle as it moves", 1300, async (pg) => {
+    await open(pg, "?view=apart");
+    assert.equal(await scene(pg, (s) => s.mixT), 1);
+    await open(pg, "?decl=Toy.Acceptance.thm_bound&view=apart");
+    await card(pg).waitFor();
+    const rest = () => pg.waitForFunction(() => !document.querySelector(".map-canvas").__scene.anim);
+    await rest();
+    const before = await scene(pg, (s, k) => [s.toScreen(k), s.view.scale / s.base], thmBound);
+    await pg.keyboard.press("e");
+    await pg.waitForFunction(() => document.querySelector(".map-canvas").__scene.mixT === 0);
+    await rest();
+    const after = await scene(pg, (s, k) => [s.toScreen(k), s.view.scale / s.base], thmBound);
+    assert.ok(Math.hypot(after[0][0] - before[0][0], after[0][1] - before[0][1]) < 2, JSON.stringify([before, after]));
+    assert.ok(Math.abs(after[1] - before[1]) < 1e-6, "at the closeness it had");
+    assert.equal(await card(pg).getAttribute("data-decl"), "Toy.Acceptance.thm_bound");
+  });
+
   await check("while the map is open the reader's header takes its look, and leaving gives the theme back", 1300, async (pg) => {
     const ink = () => pg.locator(".shell-top").evaluate((e) => getComputedStyle(e).color);
     const ground = () => pg.locator(".top").evaluate((e) => getComputedStyle(e).backgroundColor);
@@ -704,7 +770,7 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
     await card(pg).waitFor({ state: "detached" });
   });
 
-  await check("with reduced motion the map jumps to a declaration instead of flying", 1300, async (pg) => {
+  await check("with reduced motion the map jumps to a declaration, and between its arrangements, instead of moving", 1300, async (pg) => {
     await pg.emulateMedia({ reducedMotion: "reduce" });
     await open(pg);
     const box = await findBox(pg);
@@ -717,6 +783,11 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
     assert.deepEqual(await scene(pg, (s) => ({ ...s.view })), a, "no motion after the jump");
     const [x, y] = await scene(pg, (s, n) => s.toScreen(s.A.find(n)), "Toy.triangle");
     assert.ok(x > 0 && y > 0, "it is in view");
+    // Spreading the clusters apart is a jump too.
+    await pg.getByRole("button", { name: "Spread the clusters apart" }).click();
+    assert.equal(await scene(pg, (s) => s.mixT), 1);
+    await frames(pg, 3);
+    assert.equal(await scene(pg, (s) => s.anim), 0);
   });
 
   // A one-file bundle opened from disk: the map's code comes from the page itself.

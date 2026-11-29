@@ -52,6 +52,15 @@
     remember();
   }
   $effect(() => { look; untrack(() => tick().then(() => scene?.readTheme())); });
+  // Together (the picture) or apart (every cluster has room); the map moves between them.
+  let apart = $state(route.apart);
+  function setApart(on) {
+    if (!A?.hasApart || on === apart) return;
+    apart = on;
+    scene?.setApart(on);
+    remember();
+  }
+  $effect(() => { const r = route.apart; untrack(() => { if (r !== apart) setApart(r); }); });
   $effect(() => {
     const root = document.documentElement;
     root.dataset.mapLook = look;
@@ -88,7 +97,7 @@
     scene = s;
     // The browser tests find points through it (web/tests/map.test.mjs).
     host.__scene = s;
-    untrack(() => { pad(); if (selected >= 0) flyTo(selected); });
+    untrack(() => { pad(); if (apart && A.hasApart) s.setApart(true, false); if (selected >= 0) flyTo(selected); });
     return () => { s.destroy(); scene = null; };
   });
 
@@ -207,6 +216,7 @@
       if (e.altKey || e.ctrlKey || e.metaKey || table) return;
       if (/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || "")) return;
       if (e.key === "p" || e.key === "P") { e.preventDefault(); setPresent(!present); }
+      else if (e.key === "e" || e.key === "E") { if (A?.hasApart) { e.preventDefault(); setApart(!apart); } }
       else if (e.key === "/" && !present) { e.preventDefault(); pop = "find"; tick().then(() => findBox?.focus()); }
       else if (e.key === "Escape" && present) { e.preventDefault(); e.stopPropagation(); setPresent(false); }
       else if (e.key === "Escape" && pop) { e.preventDefault(); e.stopPropagation(); pop = null; }
@@ -224,6 +234,7 @@
     if (claimFor) query.set("for", claimFor);
     if (p) query.set("present", p === "bare" ? "bare" : "");
     if (route.look) query.set("theme", look);
+    if (apart && A.hasApart) query.set("view", "apart");
     const s = query.toString();
     return href(index.release, "map") + (s ? "?" + s : "");
   }
@@ -349,6 +360,10 @@
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h11M2.5 11.5h11" /><circle cx="6" cy="4.5" r="1.6" /><circle cx="10.5" cy="11.5" r="1.6" /></svg></button>
           <button class="tool" type="button" aria-label="Clusters" title="Clusters" aria-expanded={pop === "clusters"} aria-controls="pop-clusters" onclick={() => togglePop("clusters")}>
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4h7.5M6 8h7.5M6 12h7.5" /><circle cx="3" cy="4" r=".6" /><circle cx="3" cy="8" r=".6" /><circle cx="3" cy="12" r=".6" /></svg></button>
+          {#if A.hasApart}
+          <button class="tool" type="button" aria-label={apart ? "Bring the clusters together" : "Spread the clusters apart"} title={(apart ? "Bring the clusters together" : "Spread the clusters apart") + " ( E )"} aria-pressed={apart} onclick={() => setApart(!apart)}>
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 6 2.5 2.5M2.5 5.2V2.5h2.7M10 6l3.5-3.5M10.8 2.5h2.7v2.7M6 10l-3.5 3.5M2.5 10.8v2.7h2.7M10 10l3.5 3.5M13.5 10.8v2.7h-2.7" /></svg></button>
+          {/if}
           <button class="tool" type="button" aria-label="Show as a table" title="Show as a table" onclick={() => showTable(true)}>
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3.5h11v9h-11zM2.5 6.5h11M2.5 9.5h11M6.5 3.5v9" /></svg></button>
           <button class="tool present-btn" type="button" aria-label="Present: only the map and its caption" title="Show only the map ( P ); Esc brings the tools back" onclick={() => setPresent(true)}>

@@ -25,6 +25,10 @@ const MAX_NAMES = 70;
 const TUNED_AT = 7.5;
 // A WebGL line is one pixel wide: a thread drawn thinner is drawn at that share of its opacity.
 const TREE_W = 0.7, WEB_W = 0.6;
+// The move between the two arrangements, and how the threads between clusters fade out and back
+// in during it (they are redrawn once, for the arrangement the map is going to, while hidden).
+const MOVE_MS = 1300, FADE = 0.3;
+const ease = (u) => (u < 0.5 ? 4 * u * u * u : 1 - (-2 * u + 2) ** 3 / 2);
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 // A pass's opacity is applied as its 2.2nd root, as the prototype's drawing library applies a
 // layer's opacity, so that the same numbers give the same picture.
@@ -73,6 +77,12 @@ class Scene {
     this.moved = false;
     this.dirty = true;
     this.mark = new Uint8Array(atlas.n);
+    // Where the map is between its arrangements: 0 together, 1 apart. `apart` is where it is
+    // going; the threads between clusters are drawn for arrangement `webAt`, at `webShown`.
+    this.apart = false;
+    this.mixT = 0;
+    this.webAt = 0;
+    this.webShown = 1;
     this.buildGeometry();
     this.readTheme();
     this.resize();
@@ -87,6 +97,8 @@ class Scene {
 
   buildGeometry() {
     const A = this.A, n = A.n;
+    this.X = Float32Array.from(A.x);
+    this.Y = Float32Array.from(A.y);
     this.pos = new Float32Array(2 * n);
     this.size = new Float32Array(n);
     for (let i = 0; i < n; i++) {
@@ -106,18 +118,29 @@ class Scene {
     this.treePos = this.pairPositions(this.treePairs);
     this.webPairs = Uint32Array.from(web);
     this.webPos = this.pairPositions(this.webPairs);
+    // In *apart* a long thread, or one that ends at a much-used declaration, is fainter, so that
+    // hubs do not become searchlights.
+    const ap = A.at[1];
+    this.webFade = new Float32Array(web.length / 2);
+    for (let k = 0; k < web.length; k += 2) {
+      const i = web[k], j = web[k + 1];
+      this.webFade[k / 2] = Math.min(1, 9 / (Math.hypot(ap.x[i] - ap.x[j], ap.y[i] - ap.y[j]) + 3)) / (1 + 0.12 * Math.sqrt(A.usedByCount[j]));
+    }
     this.gl.setPoints(this.pos, this.size, this.colors);
-    // Spatial index for picking: a grid of cells holding the declarations whose points lie in them.
-    const b = A.bounds, w = Math.max(1e-6, b.x1 - b.x0), h = Math.max(1e-6, b.y1 - b.y0);
-    const cell = Math.max(0.05, Math.sqrt((w * h) / Math.max(1, n)) * 2);
-    const gx = Math.max(1, Math.ceil(w / cell) + 1), gy = Math.max(1, Math.ceil(h / cell) + 1);
-    const counts = new Int32Array(gx * gy + 1);
-    const cellOf = (i) => Math.floor((A.x[i] - b.x0) / cell) + gx * Math.floor((A.y[i] - b.y0) / cell);
-    for (let i = 0; i < n; i++) counts[cellOf(i) + 1]++;
-    for (let k = 0; k < gx * gy; k++) counts[k + 1] += counts[k];
-    const items = new Int32Array(n), fill = counts.slice(0, gx * gy);
-    for (let i = 0; i < n; i++) items[fill[cellOf(i)]++] = i;
-    this.grid = { cell, gx, gy, x0: b.x0, y0: b.y0, start: counts, items };
+    // Spatial index for picking, one for each arrangement: a grid of cells holding the
+    // declarations whose points lie in them.
+    this.grids = A.at.map(({ x, y, bounds: b }) => {
+      const w = Math.max(1e-6, b.x1 - b.x0), h = Math.max(1e-6, b.y1 - b.y0);
+      const cell = Math.max(0.05, Math.sqrt((w * h) / Math.max(1, n)) * 2);
+      const gx = Math.max(1, Math.ceil(w / cell) + 1), gy = Math.max(1, Math.ceil(h / cell) + 1);
+      const counts = new Int32Array(gx * gy + 1);
+      const cellOf = (i) => Math.floor((x[i] - b.x0) / cell) + gx * Math.floor((y[i] - b.y0) / cell);
+      for (let i = 0; i < n; i++) counts[cellOf(i) + 1]++;
+      for (let k = 0; k < gx * gy; k++) counts[k + 1] += counts[k];
+      const items = new Int32Array(n), fill = counts.slice(0, gx * gy);
+      for (let i = 0; i < n; i++) items[fill[cellOf(i)]++] = i;
+      return { cell, gx, gy, x0: b.x0, y0: b.y0, start: counts, items };
+    });
     // The members of each small cluster, whose label must not hide them.
     this.small = A.clusters.map((c) => (c.size <= SMALL ? [] : null));
     for (let i = 0; i < n; i++) this.small[A.cluster[i]]?.push(i);
@@ -128,10 +151,33 @@ class Scene {
     return 0.085 + 0.032 * Math.sqrt(Math.min(this.A.usedByCount[i], 140)) + (this.A.mainSet.has(i) ? 0.1 : 0);
   }
 
-  pairPositions(pairs) {
+  // The ends of the given pairs of declarations, where they are drawn now (or in arrangement `at`).
+  pairPositions(pairs, at = null) {
+    const X = at == null ? this.X : this.A.at[at].x, Y = at == null ? this.Y : this.A.at[at].y;
     const out = new Float32Array(2 * pairs.length);
-    for (let k = 0; k < pairs.length; k++) { out[2 * k] = this.A.x[pairs[k]]; out[2 * k + 1] = this.A.y[pairs[k]]; }
+    for (let k = 0; k < pairs.length; k++) { out[2 * k] = X[pairs[k]]; out[2 * k + 1] = Y[pairs[k]]; }
     return out;
+  }
+
+  // Puts every declaration at `mix` between the arrangements (0 together, 1 apart): each cluster
+  // moves as one piece. The points and the threads of the bursts move with it.
+  placeAt(mix) {
+    const A = this.A, [a, b] = A.at, n = A.n;
+    this.mixT = mix;
+    for (let i = 0; i < n; i++) {
+      this.X[i] = a.x[i] + (b.x[i] - a.x[i]) * mix; this.Y[i] = a.y[i] + (b.y[i] - a.y[i]) * mix;
+      this.pos[2 * i] = this.X[i]; this.pos[2 * i + 1] = this.Y[i];
+    }
+    this.gl.setPointPositions(this.pos);
+    this.treePos = this.pairPositions(this.treePairs);
+    this.gl.setLinePositions("tree", this.treePos);
+    if (this.hlPairs) this.gl.setLinePositions("hl", this.pairPositions(this.hlPairs));
+  }
+
+  // Where cluster `k`'s centre is drawn now.
+  centreOf(k) {
+    const [a, b] = this.A.at, t = this.mixT;
+    return [a.cx[k] + (b.cx[k] - a.cx[k]) * t, a.cy[k] + (b.cy[k] - a.cy[k]) * t];
   }
 
   readTheme() {
@@ -204,11 +250,15 @@ class Scene {
     };
     if (!hl) {
       const t = this.dark ? 58 : 70;
-      this.gl.setLines("tree", this.treePos, lines(this.treePairs, (i) => TREE_W * t * this.pres[i]));
+      this.gl.setLines("tree", this.pairPositions(this.treePairs), lines(this.treePairs, (i) => TREE_W * t * this.pres[i]));
     } else this.gl.clearLines("tree");
     if (s.edges && !hl) {
-      const w = this.dark ? 9 : 12;
-      this.gl.setLines("web", this.webPos, lines(this.webPairs, (i, j) => WEB_W * w * this.pres[i] * this.pres[j]));
+      // Together, an even 3.5% (9 of 255 in the dark); apart, brighter but fading with length
+      // and with how much the far end is used.
+      const apart = this.webAt === 1, w = apart ? (this.dark ? 34 : 40) : this.dark ? 9 : 12;
+      let e = 0;
+      const pos = this.pairPositions(this.webPairs, this.webAt);
+      this.gl.setLines("web", pos, lines(this.webPairs, (i, j) => WEB_W * w * (apart ? this.webFade[e++] : 1) * this.pres[i] * this.pres[j]));
     } else this.gl.clearLines("web");
     if (hl && hl.edges.length && !hl.thick) {
       const pairs = Uint32Array.from(hl.edges), a = pairs.length > 3000 ? 70 : 150;
@@ -217,8 +267,9 @@ class Scene {
         const j = pairs[k + 1];
         for (const e of [k, k + 1]) { pc[4 * e] = this.base_rgb[3 * j]; pc[4 * e + 1] = this.base_rgb[3 * j + 1]; pc[4 * e + 2] = this.base_rgb[3 * j + 2]; pc[4 * e + 3] = Math.round(0.8 * a); }
       }
+      this.hlPairs = pairs;
       this.gl.setLines("hl", this.pairPositions(pairs), pc);
-    } else this.gl.clearLines("hl");
+    } else { this.hlPairs = null; this.gl.clearLines("hl"); }
     this.request();
   }
 
@@ -255,7 +306,7 @@ class Scene {
 
   // The view that shows the whole map inside the padding the owner's panels leave.
   fitted() {
-    const b = this.A.bounds, p = this.pad;
+    const b = this.A.at[this.apart ? 1 : 0].bounds, p = this.pad;
     const fw = Math.max(120, this.w - p.l - p.r), fh = Math.max(120, this.h - p.t - p.b);
     const scale = Math.min(fw / Math.max(1e-3, b.x1 - b.x0), fh / Math.max(1e-3, b.y1 - b.y0));
     const cx = (b.x0 + b.x1) / 2 - (p.l - p.r) / 2 / scale, cy = (b.y0 + b.y1) / 2 - (p.t - p.b) / 2 / scale;
@@ -271,18 +322,61 @@ class Scene {
 
   reduced() { return matchMedia("(prefers-reduced-motion: reduce)").matches; }
 
-  go(target, animate = true) {
+  // Moves the view to `target`, and the map to the arrangement it is going to (`this.apart`), on
+  // one clock: points, threads, labels and view together, a frame at a time.
+  go(target, animate = true, dur = 650) {
+    // A move under way goes on from where it is, on this clock.
     cancelAnimationFrame(this.anim);
-    if (!animate || this.reduced()) { this.view = { ...target }; this.changed(); return; }
-    const from = { ...this.view }, t0 = performance.now(), dur = 650;
+    this.anim = 0;
+    const to = this.apart ? 1 : 0;
+    if (!animate || this.reduced()) { this.view = { ...target }; this.settle(); this.changed(); return; }
+    const from = { ...this.view, mix: this.mixT }, t0 = performance.now(), moving = from.mix !== to;
     const step = (t) => {
-      const u = Math.min(1, (t - t0) / dur), e = u < 0.5 ? 4 * u * u * u : 1 - (-2 * u + 2) ** 3 / 2;
+      const u = Math.min(1, (t - t0) / dur), e = ease(u);
       const ls = Math.log(from.scale) + (Math.log(target.scale) - Math.log(from.scale)) * e;
       this.view = { cx: from.cx + (target.cx - from.cx) * e, cy: from.cy + (target.cy - from.cy) * e, scale: Math.exp(ls) };
-      this.changed();
-      if (u < 1) this.anim = requestAnimationFrame(step);
+      if (moving) {
+        this.placeAt(from.mix + (to - from.mix) * e);
+        // The threads between clusters fade out, are redrawn for where the map is going, and
+        // fade back in.
+        this.webShown = u < FADE ? 1 - u / FADE : u < 1 - FADE ? 0 : (u - (1 - FADE)) / FADE;
+        if (u >= FADE && this.webAt !== to) { this.webAt = to; this.recolor(); }
+      }
+      if (u < 1) { this.anim = requestAnimationFrame(step); this.changed(); }
+      else { this.anim = 0; this.settle(); this.changed(); }
     };
     this.anim = requestAnimationFrame(step);
+  }
+
+  // Stops a move under way; the map ends in the arrangement it was going to.
+  stop() {
+    cancelAnimationFrame(this.anim);
+    this.anim = 0;
+    this.settle();
+  }
+  settle() {
+    const to = this.apart ? 1 : 0;
+    if (this.mixT !== to) this.placeAt(to);
+    const web = this.webAt !== to;
+    this.webAt = to;
+    this.webShown = 1;
+    if (web) this.recolor(); else this.request();
+  }
+
+  // Together or apart. The map moves between them in 1.3 seconds; a chosen declaration stays in
+  // the middle at the closeness it had, else the whole map is shown.
+  setApart(on, animate = true) {
+    if (this.apart === on) return;
+    const closeness = this.view.scale / this.base, keep = this.state.selected >= 0 && this.moved;
+    this.apart = on;
+    const f = this.fitted();
+    this.base = f.scale;
+    let target = f;
+    if (keep) {
+      const p = this.pad, at = this.A.at[on ? 1 : 0], i = this.state.selected, scale = f.scale * closeness;
+      target = { cx: at.x[i] - (p.l - p.r) / 2 / scale, cy: at.y[i] - (p.t - p.b) / 2 / scale, scale };
+    } else this.moved = false;
+    this.go(target, animate, MOVE_MS);
   }
 
   // Fits the declarations given in the room the panels leave, no closer than names are shown.
@@ -290,7 +384,8 @@ class Scene {
     if (!nodes.length) return;
     const A = this.A, p = this.pad;
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
-    for (const i of nodes) { x0 = Math.min(x0, A.x[i]); x1 = Math.max(x1, A.x[i]); y0 = Math.min(y0, A.y[i]); y1 = Math.max(y1, A.y[i]); }
+    const at = A.at[this.apart ? 1 : 0];
+    for (const i of nodes) { x0 = Math.min(x0, at.x[i]); x1 = Math.max(x1, at.x[i]); y0 = Math.min(y0, at.y[i]); y1 = Math.max(y1, at.y[i]); }
     const fw = Math.max(120, this.w - p.l - p.r), fh = Math.max(120, this.h - p.t - p.b);
     const scale = Math.min(this.base * 2 ** (NAMES_AT + 0.7), Math.max(this.base, 0.85 * Math.min(fw / Math.max(1e-3, x1 - x0), fh / Math.max(1e-3, y1 - y0))));
     this.moved = true;
@@ -301,12 +396,14 @@ class Scene {
   flyTo(i) {
     const p = this.pad;
     const scale = Math.max(this.view.scale, this.base * 2 ** (NAMES_AT + 0.7));
-    const cx = this.A.x[i] - (p.l - p.r) / 2 / scale, cy = this.A.y[i] - (p.t - p.b) / 2 / scale;
+    const at = this.A.at[this.apart ? 1 : 0];
+    const cx = at.x[i] - (p.l - p.r) / 2 / scale, cy = at.y[i] - (p.t - p.b) / 2 / scale;
     this.moved = true;
     this.go({ cx, cy, scale });
   }
 
   zoomBy(f, px = this.w / 2, py = this.h / 2) {
+    this.stop();
     const v = this.view;
     const scale = Math.min(this.base * 2 ** 8, Math.max(this.base / 3, v.scale * f));
     const wx = v.cx + (px - this.w / 2) / v.scale, wy = v.cy + (py - this.h / 2) / v.scale;
@@ -316,6 +413,7 @@ class Scene {
   }
 
   panBy(dx, dy) {
+    this.stop();
     this.view = { ...this.view, cx: this.view.cx - dx / this.view.scale, cy: this.view.cy - dy / this.view.scale };
     this.moved = true;
     this.changed();
@@ -328,7 +426,7 @@ class Scene {
 
   toScreen(i) {
     const v = this.view;
-    return [(this.A.x[i] - v.cx) * v.scale + this.w / 2, (this.A.y[i] - v.cy) * v.scale + this.h / 2];
+    return [(this.X[i] - v.cx) * v.scale + this.w / 2, (this.Y[i] - v.cy) * v.scale + this.h / 2];
   }
   zin() { return Math.max(0, Math.log2(this.view.scale / this.base)); }
   pxRadius(i) {
@@ -339,8 +437,18 @@ class Scene {
 
   // The declaration under a point of the canvas, within a few pixels; -1 when none is.
   pick(px, py) {
-    const v = this.view, g = this.grid, A = this.A;
+    const v = this.view, A = this.A, X = this.X, Y = this.Y;
     const wx = v.cx + (px - this.w / 2) / v.scale, wy = v.cy + (py - this.h / 2) / v.scale;
+    // Between the arrangements no grid holds the points where they are: every one is looked at.
+    if (this.mixT !== 0 && this.mixT !== 1) {
+      let best = -1, bestD = Infinity;
+      for (let i = 0; i < A.n; i++) {
+        const d = Math.hypot((X[i] - wx) * v.scale, (Y[i] - wy) * v.scale);
+        if (d <= this.pxRadius(i) + 5 && d < bestD) { bestD = d; best = i; }
+      }
+      return best;
+    }
+    const g = this.grids[this.mixT];
     const reach = (MAX_PX + CLAIM_PX + 5) / v.scale;
     const c0 = Math.max(0, Math.floor((wx - reach - g.x0) / g.cell)), c1 = Math.min(g.gx - 1, Math.floor((wx + reach - g.x0) / g.cell));
     const r0 = Math.max(0, Math.floor((wy - reach - g.y0) / g.cell)), r1 = Math.min(g.gy - 1, Math.floor((wy + reach - g.y0) / g.cell));
@@ -351,7 +459,7 @@ class Scene {
       for (let k = g.start[cell]; k < g.start[cell + 1]; k++) {
         const i = g.items[k];
         // The nearest centre among the points within a few pixels of the pointer.
-        const d = Math.hypot((A.x[i] - wx) * v.scale, (A.y[i] - wy) * v.scale);
+        const d = Math.hypot((X[i] - wx) * v.scale, (Y[i] - wy) * v.scale);
         if (d <= this.pxRadius(i) + 5 && d < bestD) { bestD = d; best = i; }
       }
     }
@@ -361,7 +469,7 @@ class Scene {
   // The declarations whose points are in view.
   inView() {
     const v = this.view, A = this.A, hw = this.w / 2 / v.scale, hh = this.h / 2 / v.scale, out = [];
-    for (let i = 0; i < A.n; i++) if (Math.abs(A.x[i] - v.cx) < hw && Math.abs(A.y[i] - v.cy) < hh) out.push(i);
+    for (let i = 0; i < A.n; i++) if (Math.abs(this.X[i] - v.cx) < hw && Math.abs(this.Y[i] - v.cy) < hh) out.push(i);
     return out;
   }
 
@@ -400,7 +508,7 @@ class Scene {
       pts.set(e.pointerId, local(e));
       if (pts.size === 1) down = { at: local(e), moved: 0 };
       if (pts.size === 2) { const [a, b] = [...pts.values()]; pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]) }; }
-      cancelAnimationFrame(this.anim);
+      this.stop();
     });
     this.on(el, "pointermove", (e) => {
       const p = local(e);
@@ -465,7 +573,7 @@ class Scene {
     if (this.lost) return;
     const s = this.state, hl = s.highlight, dark = this.dark;
     const zin = this.zin(), G = gainsAt(this.view.scale / TUNED_AT), lit = dark ? 1 : 0.8;
-    const passes = [{ lines: "web", gain: G.thread }, { lines: "tree", gain: G.thread }, { lines: "hl", gain: G.marked }];
+    const passes = [{ lines: "web", gain: G.thread * this.webShown }, { lines: "tree", gain: G.thread }, { lines: "hl", gain: G.marked }];
     // A soft halo under each point, in the dark: 3.4 times its radius, at 6%.
     if (dark) passes.push({ points: true, sizeMul: 3.4, px: [1.6, 9 + 1.5 * zin], alpha: 15 / 255, floor: 0, gain: G.halo(zin) });
     passes.push({ points: true, sizeMul: 1, px: [MIN_PX, maxPx(zin)], alpha: (165 / 255) * lit, floor: 0.14, gain: G.point });
@@ -581,7 +689,7 @@ class Scene {
         if (box) out.push({ key: "s", kind: "l-star", text: A.short[i], box });
       }
       // Cluster names under their bursts, fewer when the map is small on the screen.
-      const b = A.bounds, across = Math.min(this.w, (b.x1 - b.x0) * v.scale);
+      const b = A.at[this.apart ? 1 : 0].bounds, across = Math.min(this.w, (b.x1 - b.x0) * v.scale);
       const most = Math.round(clamp(across / 130, 3, 10) + 10 * zin);
       const order = A.clusters.map((c, k) => k).sort((a, c) => A.clusters[c].size - A.clusters[a].size || a - c);
       let shown = 0;
@@ -589,7 +697,8 @@ class Scene {
         if (s.focus >= 0 ? k !== s.focus : shown >= most) continue;
         const c = A.clusters[k], text = String(c.label).toUpperCase(), font = `500 9px ${this.fonts.sans}`;
         const w = this.measure(text, font, 0.9) + 2, h = 11;
-        let x = (c.x - v.cx) * v.scale + this.w / 2, y = (c.y + 0.7 * c.r - v.cy) * v.scale + this.h / 2;
+        const [ccx, ccy] = this.centreOf(k);
+        let x = (ccx - v.cx) * v.scale + this.w / 2, y = (ccy + 0.7 * c.r - v.cy) * v.scale + this.h / 2;
         // Over a small cluster's points the name would hide them: it goes under them instead.
         const members = this.small[k];
         if (members?.length) {

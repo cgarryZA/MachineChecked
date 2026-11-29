@@ -132,6 +132,11 @@ export class GL {
     this.setPointColors(color);
     b.count = pos.length / 2;
   }
+  setPointPositions(pos) {
+    const gl = this.gl;
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.pointBuf.pos);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, pos);
+  }
   setPointColors(color) {
     const gl = this.gl;
     gl.bindBuffer(gl.ARRAY_BUFFER, this.pointBuf.color);
@@ -147,6 +152,14 @@ export class GL {
     gl.bindBuffer(gl.ARRAY_BUFFER, s.pos); gl.bufferData(gl.ARRAY_BUFFER, pos, gl.DYNAMIC_DRAW);
     gl.bindBuffer(gl.ARRAY_BUFFER, s.color); gl.bufferData(gl.ARRAY_BUFFER, color, gl.DYNAMIC_DRAW);
     s.count = pos.length / 2;
+  }
+  // New ends for a set's lines, the same number of them.
+  setLinePositions(name, pos) {
+    const s = this.lineSets.get(name);
+    if (!s || s.count !== pos.length / 2) return;
+    const gl = this.gl;
+    gl.bindBuffer(gl.ARRAY_BUFFER, s.pos);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, pos);
   }
   clearLines(name) {
     const s = this.lineSets.get(name);
