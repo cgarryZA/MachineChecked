@@ -4,8 +4,9 @@
 // presentation view. From the back: layers of lines, discs and stars, each in groups of one
 // colour and opacity, then the type with its places. Lengths are in points and y runs down.
 
-import { gainsAt, TUNED_AT } from "./scene.js";
+import { gainsAt, TUNED_AT, BRIDGE } from "./scene.js";
 import { CHANGE_MARKS, parseColor } from "./colours.js";
+import { ringGeometry, ringMarks, placeRingNames } from "./ring.js";
 
 export const U = 8;
 const LEFT = 60, TOP = 60, BOTTOM = 104;
@@ -38,9 +39,17 @@ export function faint(alpha, k, floor) {
 // edge} (`x` its left end, `y` the middle of its line, `w` its width in Helvetica's measure).
 export function picture(scene, meta, floor) {
   const A = scene.A, s = scene.state, T = scene.T, dark = scene.dark, hl = s.highlight;
-  const at = A.at[scene.apart ? 1 : 0], B = at.bounds;
+  const at = A.at[scene.apart ? 1 : 0], B = { ...at.bounds };
+  // The page holds the outer ring too, when it is drawn.
+  if (s.ring) for (const j of s.ring.on) {
+    const x = scene.apart ? s.ring.apart_x[j] : s.ring.x[j], y = scene.apart ? s.ring.apart_y[j] : s.ring.y[j];
+    B.x0 = Math.min(B.x0, x); B.x1 = Math.max(B.x1, x); B.y0 = Math.min(B.y0, y); B.y1 = Math.max(B.y1, y);
+  }
+  // With room outside the ring for its names.
+  if (s.ring && s.labels) { B.x0 -= 90 / U; B.x1 += 90 / U; B.y0 -= 24 / U; B.y1 += 24 / U; }
   // The page is as wide as the map, or as its caption when that is wider; the map is centred.
-  const captionW = Math.max(helvetica(meta.counts.toUpperCase(), 7.5, 0.9), 0.5 * 19 * [...String(meta.title)].length);
+  const captionW = Math.max(helvetica(meta.counts.toUpperCase(), 7.5, 0.9), 0.5 * 19 * [...String(meta.title)].length,
+    meta.beside ? helvetica(meta.beside, 7.5, 0) : 0);
   const mapW = (B.x1 - B.x0) * U + 2 * LEFT;
   const W = Math.ceil(Math.max(mapW, LEFT - 26 + captionW + 40)), H = Math.ceil((B.y1 - B.y0) * U + TOP + BOTTOM);
   const left = LEFT + (W - mapW) / 2;
@@ -68,6 +77,11 @@ export function picture(scene, meta, floor) {
     add("line", dark, 0.6, grouped(web.length / 2, (k) => colour(web[2 * k]),
       (k) => ((apart ? (dark ? 34 : 40) * scene.webFade[k] : dark ? 9 : 12) / 255) * pres(web[2 * k]) * pres(web[2 * k + 1]) * G.thread,
       (k) => line(web[2 * k], web[2 * k + 1])));
+    // Threads from one library's map to another's: far fainter, by the faint-mark rule.
+    const br = scene.bridgePairs || [];
+    if (br.length) add("line", dark, 0.6, grouped(br.length / 2, (k) => colour(br[2 * k]),
+      (k) => (((dark ? 34 : 40) * scene.bridgeFade[k]) / 255) * pres(br[2 * k]) * pres(br[2 * k + 1]) * BRIDGE * G.thread,
+      (k) => line(br[2 * k], br[2 * k + 1])));
   }
   if (!hl) {
     add("line", dark, 0.7, grouped(tree.length / 2, (k) => colour(tree[2 * k]), (k) => ((dark ? 58 : 70) / 255) * pres(tree[2 * k]) * G.thread,
@@ -93,6 +107,14 @@ export function picture(scene, meta, floor) {
   // A comparison with an earlier release (lib/map/changes.js): what depends on a change quietly,
   // then each declaration added, changed or moved, and each removed one where the earlier map
   // had it, each kind in its own shape (lib/map/changemarks.js).
+  // The outer ring (#848), when it is drawn: its points, dimmer than the project's, and the links
+  // of the declaration chosen.
+  if (s.ring) {
+    const R = s.ring, rx = (j) => wx(scene.apart ? R.apart_x[j] : R.x[j]), ry = (j) => wy(scene.apart ? R.apart_y[j] : R.y[j]);
+    if (R.links.length) add("line", false, 0.8, [{ col: T.text, a: 0.35, items: R.links.map(([i, j]) => [X(i), Y(i), rx(j), ry(j)]) }]);
+    const m = ringMarks(R, U, dark);
+    add("disc", false, 0, [{ col: T.text, a: m.a, ring: true, items: R.on.map((j) => [rx(j), ry(j), m.r]) }].filter((g) => g.items.length));
+  }
   if (s.changes) {
     const C = s.changes, col = (k) => parseColor(CHANGE_MARKS[dark ? "dark" : "light"][k]);
     add("mark", false, 1, [{ col: col("reached"), a: 0.45, items: [...C.reached].map((i) => ["reached", X(i), Y(i)]) }].filter((g) => g.items.length));
@@ -129,9 +151,37 @@ export function picture(scene, meta, floor) {
       say("label", 8.5, 0.85, mix(T.palette[k] || T.text, T.text, dark ? 0.5 : 0.3), x - w / 2, y, str, hl ? 0.45 : 1, w, true, true);
     });
   }
+  // The outer ring's names, as the screen places them: every library, then the modules whose
+  // names fit their arcs, outside the ring and dimmer than the clusters'.
+  if (s.labels && s.ring?.groups?.length) {
+    const R = s.ring, rw = ringGeometry(R).outer[scene.apart ? 1 : 0], ink = mix(T.text, T.sky, 0.45);
+    const names = placeRingNames(R, scene.apart, U, {
+      at: (a) => [wx(rw * Math.cos(a)), wy(rw * Math.sin(a)), Math.cos(a), Math.sin(a)],
+      size: (str, mod) => [helvetica(str.toUpperCase(), mod ? 7.5 : 8.5, mod ? 0.6 : 0.85), mod ? 10 : 11],
+      put: (b) => {
+        const x = (b.l + b.r) / 2, y = (b.t + b.b) / 2, w = b.r - b.l, h = b.b - b.t;
+        if (b.l < 2 || b.r > W - 2 || b.t < 2 || b.b > H - 2 || !free(x, y, w, h)) return false;
+        placed.push({ x, y, w, h });
+        return true;
+      } });
+    for (const p of names) {
+      const str = p.name.toUpperCase(), w = p.box.r - p.box.l;
+      say("label", p.module ? 7.5 : 8.5, p.module ? 0.6 : 0.85, ink, p.box.l, (p.box.t + p.box.b) / 2, str, p.module ? 0.8 : 1, w, true, true);
+    }
+  }
+  // With other libraries' maps beside this one, each map's title above it.
+  if (s.labels && A.libraries && A.libraries.length > 1) {
+    for (const L of A.libraries) {
+      const t = L.top[scene.apart ? 1 : 0], str = String(L.title), w = 0.5 * 15 * [...str].length;
+      say("serif", 15, 0, mix(T.text, T.sky, 0.3), wx(t[0]) - w / 2, wy(t[1]), str, 1, w, true, true);
+    }
+  }
   // The caption: the title, and under it the counts in spaced capitals.
   say("serif", 19, 0, T.text, LEFT - 26, H - 52 - 0.34 * 19, meta.title, 1, 0.5 * 19 * [...String(meta.title)].length, false, false);
   const counts = meta.counts.toUpperCase();
   say("mono", 7.5, 0.9, mix(T.text, T.sky, 0.5), LEFT - 26, H - 34 - 0.34 * 7.5, counts, 1, helvetica(counts, 7.5, 0.9), false, false);
+  // The other maps shown, each named with its own counts and commit: never a total under this
+  // audit's name.
+  if (meta.beside) say("label", 7.5, 0, mix(T.text, T.sky, 0.5), LEFT - 26, H - 20 - 0.34 * 7.5, meta.beside, 1, helvetica(meta.beside, 7.5, 0), false, false);
   return { W, H, layers, texts, ground: T.sky, ground2: T.sky2 || T.sky, dark };
 }

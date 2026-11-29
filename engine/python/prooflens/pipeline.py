@@ -56,15 +56,31 @@ def project_provenance(cfg: Config) -> dict:
 
 
 def validate_inventory(inv: dict) -> None:
-    """Check the claim inventory against its schema, and that a review marker can record each
-    claim id (`review_sources.carried`)."""
-    validate(inv, "inventory")
+    """Check the claim inventory against its schema, saying in one line which entry and key is
+    wrong (`schemas.check`), and that a review marker can record each claim id
+    (`review_sources.carried`)."""
+    from .schemas import SchemaViolation, check
+    try:
+        check(inv, "inventory", "inventory", "claims")
+    except SchemaViolation as e:
+        raise ConfigError(str(e)) from None
     bad = [c["id"] for c in inv["claims"] if not carried(c["id"])]
     if bad:
         raise ConfigError(
             "a review marker cannot record the claim id " + ", ".join(repr(b) for b in bad[:5])
             + (f" and {len(bad) - 5} more" if len(bad) > 5 else "") + ": a claim id may not "
             "hold white space or `-->`; rename the claim in the inventory")
+
+
+def load_inventory(cfg: Config) -> dict:
+    """The claim inventory of `cfg`, checked (`validate_inventory`): what every command that
+    reads it reads."""
+    try:
+        inv = read_json(cfg.inventory)
+    except ValueError as e:
+        raise ConfigError(f"inventory: {cfg.inventory} is not JSON ({e})") from None
+    validate_inventory(inv)
+    return inv
 
 
 def build(cfg: Config, release: str | None = None, skip_lean: bool = False,
@@ -74,8 +90,7 @@ def build(cfg: Config, release: str | None = None, skip_lean: bool = False,
     # What this build reads, taken before it reads it: an edit made while it runs leaves the
     # recorded digest unlike the inputs, so `check` assesses them again.
     inputs = check_inputs_digest(cfg) if not (skip_lean or skip_tex) and lean_build else None
-    inv = read_json(cfg.inventory)
-    validate_inventory(inv)
+    inv = load_inventory(cfg)
     reviews, review_hashes = load_reviews(cfg.reviews, cfg.ai_reviewers, cfg.root)
     dismissals = load_dismissals(cfg.dismissals)
 
@@ -425,8 +440,7 @@ RUN_PROBE = "run `machinechecked build` without `--reuse-lean`"
 def inventory_changed(cfg: Config, body: dict) -> str | None:
     """Why the stored evidence `body` does not cover the current claim inventory, if it does
     not."""
-    inv = read_json(cfg.inventory)
-    validate_inventory(inv)
+    inv = load_inventory(cfg)
     if canonical_json(inv["claims"]) != canonical_json(body["inventory"]["claims"]):
         return ("the claim inventory changed since the last build: its Lean and LaTeX results "
                 "may not cover it; run `machinechecked build --reuse-lean` (or `machinechecked "
@@ -582,7 +596,7 @@ def reassess(cfg: Config, web_dist: Path | None = None, release: str | None = No
     why = inventory_changed(cfg, old)
     if why:
         raise StaleEvidence(why)
-    inv = read_json(cfg.inventory)
+    inv = load_inventory(cfg)
     reviews, review_hashes = load_reviews(cfg.reviews, cfg.ai_reviewers, cfg.root)
     dismissals = load_dismissals(cfg.dismissals)
     comp = cfg.comparator_log

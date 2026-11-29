@@ -236,6 +236,19 @@ unless the maintainer passes `--allow-revealed`.
 with the time of the report; `lock` refuses a new reading of it (a reading made after seeing the
 Lean would not be blind). A unit whose Lean changed since your report is a new review.
 
+**Units that are not open for you.** `review status` lists, after the units left to review,
+the queue's units that are not open for you and why: **reviewed** (an accepted review marker
+counts for its current Lean; who made it and at which hash are named, never its text) or
+**reported** by you (when, with your verdict). With `--json` they are `not_open`, each
+`{unit, reason, markers}` or `{unit, reason, report}`. A unit you were asked to review that is
+in neither list is not in this build's queue.
+
+**A unit with no account of the author's.** At step 3, `review author --json` begins with
+`unit_account`: the unit's own author review markers (`author_review`), the readings ledger's
+rows that name its declarations (`ledger`) and the author's account of each clause it states
+(`account`), with `recorded` false and a `message` when there is none of these. The records of
+the claims that use the unit come after, under `related`.
+
 **Resuming after an interruption.** `review status` lists each draft at its step with the times
 of the steps it has taken: the reading locked, the Lean shown, the verdict recorded, the
 author's review shown. With `--json`, `progress` gives them per draft (`locked_at`, `shown`,
