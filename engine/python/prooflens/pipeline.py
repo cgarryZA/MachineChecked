@@ -14,6 +14,7 @@ from . import evidence as ev
 from . import manifest as mf
 from . import review_queue as rq
 from . import steps as steps_mod
+from .shared_terms import share
 from .assess import Assessor, line_location
 from .config import Config, ConfigError
 from .probe import (FINGERPRINT_VERSION, MODDOCS, negations_request, probe_query, proof_key,
@@ -811,7 +812,7 @@ def write_preview(site: Path, index: dict, chunks: dict, store: dict, pdfs: dict
     chunks, proposals = steps_mod.split_proposals(chunks)
     for name, chunk in chunks.items():
         validate(chunk, "manifest-claim")
-        write_json(data / "claims" / name, chunk, indent=None)
+        write_json(data / "claims" / name, share(chunk), indent=None)
     for name, record in proposals.items():
         write_json(data / steps_mod.PROPOSALS / name, record, indent=None)
     for key, record in store.items():

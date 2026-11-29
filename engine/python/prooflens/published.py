@@ -11,6 +11,7 @@ from urllib.parse import quote, urlsplit, urljoin
 
 from . import manifest as mf
 from . import versions
+from .shared_terms import SharedTermsError, expand
 from .status import fields, STATUSES
 from .util import content_id
 from .schemas import validate
@@ -117,6 +118,33 @@ def semantic_part(summary, facts: dict[int, object]) -> dict | None:
     return {'state': 'loaded', 'summary': summary}
 
 
+# The most bytes `load_published_audit` reads of each file of an audit: a larger one is refused,
+# and with it the audit (`limit_of` gives the limit of a file by its path).
+DESCRIPTOR_LIMIT = 1_000_000
+INDEX_LIMIT = 20_000_000
+FILE_LIMIT = 10_000_000
+WORK_LIMIT = 2_000_000
+EXPANSION_LIMIT = 2_000_000
+PDF_LIMIT = 100_000_000
+
+
+def limit_of(path: str, index: str = "data/index.json") -> int | None:
+    """The most bytes the loader reads of the audit's file at `path` (relative to the audit's
+    directory; `index` is where its descriptor puts the index), or None for a file it does not
+    read (the reader's own files, the map's)."""
+    if path == "audit.json":
+        return DESCRIPTOR_LIMIT
+    if path == index:
+        return INDEX_LIMIT
+    for prefix, limit in (("data/claims/", FILE_LIMIT), ("data/decls/", FILE_LIMIT),
+                          ("data/work/", WORK_LIMIT), ("data/expansions/", EXPANSION_LIMIT)):
+        if path.startswith(prefix):
+            return limit
+    if path.startswith("data/") and path.endswith(".pdf"):
+        return PDF_LIMIT
+    return None
+
+
 def load_published_audit(paper: dict, project: dict, listing: dict, fetch) -> dict:
     """Fetch and validate one snapshot. ``fetch(url, byte_limit)`` returns bytes.
 
@@ -143,7 +171,7 @@ def load_published_audit(paper: dict, project: dict, listing: dict, fetch) -> di
                 raise AuditError("Audit exceeds the download limit")
         return raw
 
-    def read(path, limit=10_000_000):
+    def read(path, limit=FILE_LIMIT):
         value = json.loads(read_bytes(path, limit))
         if not isinstance(value, dict):
             raise AuditError("Audit data must be a JSON object")
@@ -155,7 +183,7 @@ def load_published_audit(paper: dict, project: dict, listing: dict, fetch) -> di
         except ValidationError as e:
             raise AuditError(f"Invalid {name} data at " + "/".join(map(str, e.absolute_path))) from e
 
-    d = read('audit.json', 1_000_000)
+    d = read('audit.json', DESCRIPTOR_LIMIT)
     if d.get('schema') != 'machinechecked/audit@1':
         raise AuditError('Unsupported audit descriptor; rebuild the audit')
     f = d.get('formalisation') or {}
@@ -178,7 +206,7 @@ def load_published_audit(paper: dict, project: dict, listing: dict, fetch) -> di
     # `paper_version.id` gives it) needs an audit that pins that version.
     if listing.get('version') and not (pinned and same_version(listing['version'], pinned['id'])):
         raise AuditError('Audit pins another version of the paper than the listing names')
-    raw_index = read(d['data'], 20_000_000)
+    raw_index = read(d['data'], INDEX_LIMIT)
     idx = deepcopy(raw_index)
     if idx.get('schema') != mf.SCHEMA:
         raise AuditError('Audit uses older reader data; rebuild with the current MachineChecked version')
@@ -217,7 +245,7 @@ def load_published_audit(paper: dict, project: dict, listing: dict, fetch) -> di
         belong to this claim and release; they are readings and change no status."""
         if rec['work'] != 'work/' + row['file']:
             raise AuditError('Audit workspace records are not where the claim names them')
-        w = read('data/' + rec['work'], 2_000_000)
+        w = read('data/' + rec['work'], WORK_LIMIT)
         contract(w, 'published-work')
         if w.get('claim') != rec['id'] or w.get('release') != idx['release']:
             raise AuditError('Audit workspace records disagree with their claim')
@@ -231,6 +259,10 @@ def load_published_audit(paper: dict, project: dict, listing: dict, fetch) -> di
 
     def claim(row):
         rec = read('data/claims/' + row['file'])
+        try:
+            rec = expand(rec)
+        except SharedTermsError as e:
+            raise AuditError(f"Audit claim {row.get('id')}: {e}") from e
         expected_code = rec.get('status_code') if rec.get('status_code') in STATUSES else 'unknown'
         if expected_code != row.get('status_code') or any(rec.get(k) != row.get(k) for k in ('id', 'paper')) or rec.get('release') != idx['release'] or rec.get('schema') != mf.SCHEMA:
             raise AuditError('Audit claim chunk disagrees with its index')
@@ -266,7 +298,7 @@ def load_published_audit(paper: dict, project: dict, listing: dict, fetch) -> di
         def expansion(key):
             if not re.fullmatch(r'[0-9a-f]{24}', key):
                 raise AuditError('Invalid expansion key')
-            rec = read('data/expansions/' + key + '.json', 2_000_000)
+            rec = read('data/expansions/' + key + '.json', EXPANSION_LIMIT)
             if mf.record_key(rec) != key:
                 raise AuditError('Audit expansion hash mismatch')
             return key, rec
@@ -282,7 +314,7 @@ def load_published_audit(paper: dict, project: dict, listing: dict, fetch) -> di
     pdfs = {}
     edition = None
     if ap.get('pdf'):
-        raw = read_bytes('data/' + ap['pdf'], 100_000_000)
+        raw = read_bytes('data/' + ap['pdf'], PDF_LIMIT)
         digest = hashlib.sha256(raw).hexdigest()
         if not raw.startswith(b'%PDF') or digest != ap.get('pdf_sha256'):
             raise AuditError('Audit PDF hash mismatch')
@@ -291,7 +323,7 @@ def load_published_audit(paper: dict, project: dict, listing: dict, fetch) -> di
     audited_paper = {**ap, 'pdf': f'papers/{edition}.pdf' if edition else None,
                      'pdf_url': None, 'edition': edition, 'revision': revision}
     # A changing publication must be retried as a whole on the next build.
-    if read('audit.json', 1_000_000) != d or read(d['data'], 20_000_000) != raw_index:
+    if read('audit.json', DESCRIPTOR_LIMIT) != d or read(d['data'], INDEX_LIMIT) != raw_index:
         raise AuditError('Audit changed during download; retry the build')
     return {'author': d.get('author') or listing.get('author'), 'url': base,
             'commit': f['commit'], 'release': idx['release'], 'version': audit_version(d),

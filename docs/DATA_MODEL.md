@@ -912,6 +912,40 @@ for example "Theorem 3 in Latest manuscript (commit abc1234), statement changed"
 the number to that claim on the other version's page. A claim the map does not name shows
 nothing. A map never changes a status.
 
+### Large claims (`machinechecked/shared-terms@1`)
+
+A statement's expressions are labelled by their paths from the root of its tree (`/1/1/…/0`),
+and its tree, exact text, conclusion, binders and readable form refer to those paths. Under many
+binders the paths are long, and a claim's clauses repeat them, the subterms they label and the
+binders they share. So a claim whose `clauses` take more than 500,000 bytes, written as JSON
+without spaces, is written with a table, `shared`, and the claim's other fields as before. The
+threshold is measured: on a public audit of 113 claims, sharing makes a claim's file at most a
+third smaller below it, and about half or more above it, up to five times smaller for the
+largest (10.6 MB to 2.3 MB).
+
+- `shared.schema` is `machinechecked/shared-terms@1`.
+- `shared.strings` holds the strings of the clauses from 12 characters: those that occur more
+  than once, and every one from 24. They are sorted, and each is written as the string, or as
+  `[p, rest]` when it shares its first `p` characters with the string before it.
+- `shared.terms` holds the subterms, objects from 64 bytes as written, that occur more than once,
+  and every clause.
+- In `clauses` and `shared.terms`, `{"@s": i}` stands for string `i` and `{"@t": i}` for term `i`.
+  Each entry of `clauses` is a term.
+
+Replacing each reference by what it stands for gives back the clauses exactly as they were
+(`shared_terms.expand`; the reader's `expandClaim`). Every reader of claim files does this: the
+review session, the review snapshot, the published-audit loader (before it checks the claim
+against `manifest-claim.schema.json`) and the reader. A claim with a `shared` in another format is
+refused with a message saying it was written by a newer MachineChecked; an older reader finds no
+clause it can read in it. A claim below the threshold is written exactly as without the table.
+A table is written only where it makes the file smaller, and never when the clauses hold an
+object that looks like a reference.
+
+`machinechecked export` refuses an audit in which a file is larger than the published-audit
+loader reads (`published.limit_of`: 10 MB for a claim or a declaration, 20 MB for the index,
+2 MB for a workspace record or an expansion, 1 MB for `audit.json`), naming each such file with
+its size, and writes nothing.
+
 ## Semantic summary (`prooflens/semantic-summary@1`), derived
 
 `data/index.json` has `semantic`, one summary of the semantic work the audit records, and each
