@@ -80,6 +80,8 @@ COMMANDS: list[tuple[str, str, str]] = [
     (FULL, "symbol", "link a symbol of the paper to a Lean object (an assertion under your name; "
                      "display only)"),
     (FULL, "replay", "run Comparator and record the replay for the assessment"),
+    ("Sharing", "image", "save the map of the formalisation as a picture, for a paper, a talk "
+                         "or a README (needs Chrome or Chromium)"),
     ("The Lean build", "cache", "save and restore the Lean build as release assets"),
     ("Development", "validate", "check a JSON file against one of the engine's schemas"),
 ]
@@ -1937,6 +1939,20 @@ def cmd_bundle(a):
         print(f"note: left out {o}")
 
 
+def cmd_map_image(a):
+    from .mapimage import MapImageError, map_image
+    site = Path(a.site).resolve() if a.site else _built_work(a)[0] / "site"
+    if not (site / "data" / "index.json").is_file():
+        _could_not_run(a, "no-build", f"no built site in {site}: run `machinechecked build` first, "
+                       "or give --site")
+    try:
+        res = map_image(site, Path(a.out).resolve(), a.width, a.height, a.scale, a.theme, a.bare)
+    except MapImageError as e:
+        _could_not_run(a, "image", str(e))
+    print(f"wrote {res['out']}: {res['width']} × {res['height']}, the map of release "
+          f"{res['release']}" + (f" ({res['caption']})" if res["caption"] else ""))
+
+
 def cmd_export(a):
     from .export import ExportError, export
     cfg = _load_full(a)
@@ -3626,6 +3642,19 @@ def _add_bundle(sub) -> None:
     n.set_defaults(func=cmd_bundle)
 
 
+def _add_map_image(sub) -> None:
+    m = _command(sub, "image")
+    _config_option(m)
+    m.add_argument("--out", required=True, help="the PNG file")
+    m.add_argument("--site", help="the built site (default: the last build's)")
+    m.add_argument("--width", type=int, default=1600, help="the picture's width in CSS pixels")
+    m.add_argument("--height", type=int, default=900, help="its height in CSS pixels")
+    m.add_argument("--scale", type=float, default=2, help="device pixels per CSS pixel (default 2)")
+    m.add_argument("--theme", choices=["dark", "light"], default="dark")
+    m.add_argument("--bare", action="store_true", help="the map alone, without its caption")
+    m.set_defaults(func=cmd_map_image)
+
+
 def _add_export(sub) -> None:
     e = _command(sub, "export")
     _config_option(e)
@@ -3803,7 +3832,7 @@ def _parser() -> argparse.ArgumentParser:
                            metavar="{" + ",".join(n for g, n, _ in COMMANDS if g == EVERYDAY) + "}")
     for add in (_add_view, _add_build, _add_check, _add_review, _add_link, _add_workspace,
                 _add_compare, _add_inspect, _add_changes, _add_inventory, _add_stored_release,
-                _add_bundle, _add_export, _add_serve, _add_evidence, _add_symbol, _add_replay,
+                _add_bundle, _add_export, _add_map_image, _add_serve, _add_evidence, _add_symbol, _add_replay,
                 _add_cache, _add_validate):
         add(sub)
     h = sub.add_parser("help", description="the everyday commands; with --all, every command")
