@@ -1029,12 +1029,12 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
   // RING_BAND[1] of the map's middle third's; across a gap between libraries, at most RING_GAP of
   // the band's.
   const RING_BAND = [0.4, 0.6], RING_GAP = 0.25;
-  const RING_ENGINE = process.env.ATLAS_OUTSIDE_ENGINE || path.resolve(new URL("../../engine/python", import.meta.url).pathname);
+  const ENGINE = path.resolve(new URL("../../engine/python", import.meta.url).pathname);
   const LIB = (() => {
     const own = path.join(root, `${dir}-libs`), base = path.join(root, "lib-base"), core = path.join(root, "lib-core");
     fs.cpSync(path.join(root, dir), own, { recursive: true });
-    const made = spawnSync(python, [new URL("./fixtures/libraries_site.py", import.meta.url).pathname, own, base, `${origin}/lib-base/data/atlas.json`, core, `${origin}/lib-core/data/atlas.json`],
-      { encoding: "utf8", env: { ...process.env, PYTHONPATH: RING_ENGINE }, maxBuffer: 1 << 26 });
+    const made = spawnSync(python, [new URL("./fixtures/libraries_site.py", import.meta.url).pathname, own, base, `${origin}/lib-base/data/atlas.json`, core, `${origin}/lib-core/data/atlas.json`, path.join(root, "lib-lakes")],
+      { encoding: "utf8", env: { ...process.env, PYTHONPATH: ENGINE }, maxBuffer: 1 << 26 });
     assert.equal(made.status, 0, made.stderr);
     return { ownDir: own, baseDir: base, ...JSON.parse(made.stdout) };
   })();
@@ -1386,7 +1386,7 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
     const site = path.join(root, `${dir}-ring`);
     fs.cpSync(path.join(root, dir), site, { recursive: true });
     const made = spawnSync(python, [new URL("./fixtures/ring_site.py", import.meta.url).pathname, site],
-      { encoding: "utf8", env: { ...process.env, PYTHONPATH: RING_ENGINE }, maxBuffer: 1 << 26 });
+      { encoding: "utf8", env: { ...process.env, PYTHONPATH: ENGINE }, maxBuffer: 1 << 26 });
     assert.equal(made.status, 0, made.stderr);
     const part = JSON.parse(made.stdout);
     // The same part without the middles of the arcs: the reader finds them from the order.
@@ -1582,7 +1582,7 @@ for p, part in parts.items():
     write_json(site / p, part, indent=None)
 write_json(data / "atlas.json", first, indent=None)
 write_json(data / "atlas-text.json", index, indent=None)
-`, base], { encoding: "utf8", env: { ...process.env, PYTHONPATH: RING_ENGINE } });
+`, base], { encoding: "utf8", env: { ...process.env, PYTHONPATH: ENGINE } });
     assert.equal(made.status, 0, made.stderr);
     const asked = [];
     pg.on("request", (r) => asked.push(new URL(r.url()).pathname));
@@ -1619,7 +1619,7 @@ for p, part in parts.items():
     write_json(site / p, {**part, "release": "r-another-build"} if p.endswith("names/1.json") else part, indent=None)
 write_json(data / "atlas.json", first, indent=None)
 write_json(data / "atlas-text.json", index, indent=None)
-`, base], { encoding: "utf8", env: { ...process.env, PYTHONPATH: RING_ENGINE } });
+`, base], { encoding: "utf8", env: { ...process.env, PYTHONPATH: ENGINE } });
     assert.equal(made.status, 0, made.stderr);
     await pg.goto(href);
     await pg.waitForSelector(".map-canvas[data-drawn]");
@@ -1628,6 +1628,61 @@ write_json(data / "atlas-text.json", index, indent=None)
     await err.waitFor();
     assert.match(await err.textContent(), /release r-another-build, not to this map's release r-toybase-0001/);
     assert.equal(await scene(pg, (s) => s.A.n), ownN);
+  });
+
+  await check("a neighbour's declarations carry no status of this audit, and no count of its claims includes them", 1300, async (pg) => {
+    await pg.goto(libHref("?with=ToyBase&color=claim"));
+    await pg.waitForFunction((n) => document.querySelector(".map-canvas")?.__scene?.A.n === n, ownN + baseN, { timeout: 20000 });
+    // This audit's two claims name declarations of its own map; ToyBase's are at most used by them.
+    const kinds = await scene(pg, (s) => Array.from({ length: s.A.n }, (_, i) => s.state.claimKind?.[i] ?? null));
+    assert.ok(kinds.slice(0, ownN).some((k) => k && k !== "support"), "this audit's claims are drawn");
+    assert.ok(kinds.slice(ownN).every((k) => k == null || k === "support"), `a neighbour's declaration has a claim's status: ${kinds.slice(ownN)}`);
+    // Each cluster's count of claims: this audit's clusters only.
+    await panel(pg, "Clusters");
+    const rows = await pg.locator(".clusters li").evaluateAll((ls) => ls.map((l) => l.textContent));
+    assert.ok(rows.some((t) => /· \d+ claims?/.test(t)), "this audit's clusters count its claims");
+    const theirs = rows.filter((t) => LIB.base.clusters.some((c) => t.includes(c)));
+    assert.ok(theirs.length > 0);
+    for (const t of theirs) assert.ok(!/· \d+ claims?/.test(t), `a ToyBase cluster counts this audit's claims: ${t}`);
+    // A declaration of ToyBase that a claim's declaration uses: no status and no claim on its card.
+    const used = await scene(pg, (s, n) => { const i = s.A.find("Own.Bounds.d4"); return s.A.uses(i).filter((j) => j >= n).map((j) => s.A.name[j]); }, ownN);
+    assert.ok(used.length > 0);
+    await pg.keyboard.press("Escape");
+    const box = await findBox(pg);
+    await box.fill(used[0]);
+    await box.press("Enter");
+    await card(pg).waitFor();
+    assert.equal(await card(pg).locator("[data-status], [data-claim]").count(), 0);
+  });
+
+  await check("the ring's strings are shown as text, never as markup", 1300, async (pg) => {
+    const html = '<img src="x" onerror="window.__pwned = 1"><b>bold</b>';
+    const own = path.join(root, `${dir}-libs-ringhtml`);
+    fs.cpSync(LIB.ownDir, own, { recursive: true });
+    const pf = path.join(own, "data/atlas-outside.json"), part = JSON.parse(fs.readFileSync(pf, "utf8"));
+    const L = part.libraries.find((x) => x.name === "Dep"), j = L.from;
+    L.name = html;
+    part.declarations.name[j] = html;
+    fs.writeFileSync(pf, JSON.stringify(part));
+    await pg.goto(`${origin}/${dir}-libs-ringhtml/#/r/${release}/map`);
+    await pg.waitForSelector(".map-canvas[data-drawn]");
+    await panel(pg, "Colours and layers");
+    await pg.getByLabel("Outside the project").check();
+    await pg.waitForFunction(() => document.querySelector(".map-canvas").__scene.state.ring?.on.length > 0);
+    await pg.keyboard.press("Escape");
+    await frames(pg, 2);
+    await pg.waitForFunction(() => !document.querySelector(".map-canvas").__scene.anim);
+    await frames(pg, 2);
+    assert.ok((await pg.locator(".map-labels .l-ring").allTextContents()).includes(html), "the library's name, as text");
+    const at = await scene(pg, (s, k) => s.ringAt(s.state.ring, k), j);
+    const b = await pg.locator(".map-canvas").boundingBox();
+    await pg.mouse.click(b.x + at[0], b.y + at[1]);
+    const c = pg.locator(".ring-card");
+    await c.waitFor();
+    assert.equal(await c.getAttribute("data-ring"), html);
+    assert.ok((await c.textContent()).includes(html));
+    assert.equal(await pg.locator(".map-labels img, .map-labels b, .ring-card img, .ring-card b").count(), 0);
+    assert.equal(await pg.evaluate(() => window.__pwned), undefined);
   });
 
   await check("a neighbour's strings are shown as text, never as markup", 1300, async (pg) => {

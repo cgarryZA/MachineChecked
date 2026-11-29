@@ -1,18 +1,19 @@
 """Write two synthetic libraries' maps, with the engine's own code, for the reader's browser tests
 of maps shown side by side (#849) and of the outer ring (#848).
 
-    python3 libraries_site.py SITE NEIGHBOUR_SITE NEIGHBOUR_ADDRESS CORE_SITE CORE_ADDRESS
+    python3 libraries_site.py SITE NEIGHBOUR_SITE NEIGHBOUR_ADDRESS CORE_SITE CORE_ADDRESS LAKES
 
 `NEIGHBOUR_SITE` gets the map of a library `ToyBase` (`data/atlas.json`, `data/atlas-text.json`
 and an index), as its own site would publish it. `SITE` (a copy of the toy's site) gets the map
 of a project `Own` that builds on it, and the outside part of its map
-(`data/atlas-outside.json`, `atlas.document` then `atlas_outside.document`) naming `ToyBase`
+(`data/atlas-outside.json`) naming `ToyBase`
 as a neighbour published at `NEIGHBOUR_ADDRESS`, with the ring of the libraries that are not
 neighbours (`Dep`, and Lean's core). One of the names `Own` uses of `ToyBase` is not on
 `ToyBase`'s map, as when the two maps are of different revisions. `ToyBase` builds in turn on a
 library `ToyCore` (at `CORE_SITE`, published at `CORE_ADDRESS`): `ToyBase`'s map names its own
-outside part (`outside`), which names `ToyCore` as its neighbour. Prints what the tests need
-as JSON. Nothing of a real project is in it, and nothing is committed.
+outside part (`outside`), which names `ToyCore` as its neighbour. Every map and outside part
+is written by the engine's own writer (`atlas.write_site`), with each neighbour's package and
+pinned commit read from a Lake manifest under `LAKES`. Prints what the tests need as JSON. Nothing of a real project is in it, and nothing is committed.
 """
 
 import json
@@ -41,43 +42,61 @@ def library(root: str, parts: list[str], n: int):
                 [names[j] for j in sorted({k // 2, k // 3}) if j < k]) for k in range(n)]
 
 
-def write_map(site: Path, recs, release: str, project: dict) -> tuple[dict, atlas.Graph]:
-    g = atlas.Graph(recs)
-    statements = {r["name"]: f"{r['name'].rsplit('.', 1)[-1]} : True" for r in recs}
-    doc, text = atlas.document(recs, release=release, project=project,
-                               tool={"name": "machinechecked", "version": "0"},
-                               statements=statements, graph=g)
-    validate(doc, "atlas")
-    write_json(site / "data" / "atlas.json", doc, indent=None)
-    write_json(site / "data" / "atlas-text.json", text, indent=None)
-    return doc, g
+def lake_root(where: Path, package: str, library: str, commit: str) -> Path:
+    """A Lake project's files as far as the engine reads them for a neighbour: a manifest that
+    pins `package` at `commit`, and the package's sources holding `library`'s root module."""
+    (where / ".lake" / "packages" / package).mkdir(parents=True, exist_ok=True)
+    (where / ".lake" / "packages" / package / f"{library}.lean").write_text("", encoding="utf-8")
+    write_json(where / "lake-manifest.json", {"version": "1.1.0", "packages": [
+        {"name": package, "type": "git", "url": f"https://example.org/{package}.git", "rev": commit,
+         "inputRev": "main", "scope": "", "manifestFile": "lake-manifest.json", "inherited": False}]})
+    return where
+
+
+def publish(site: Path, recs, index: dict, config: dict | None = None, outside=None, lake: Path | None = None,
+            claims: dict | None = None) -> dict:
+    """The map of `recs` written into `site` by the engine's own writer (`atlas.write_site`),
+    with the outside part when `config` (an `[atlas]` table) asks for one: `outside` is the
+    probe's records, and the neighbours' packages and pins are read from the Lake project `lake`.
+    `claims` are the claims' chunks, whose declarations the map records."""
+    facts = {"records": recs, "statements": {r["name"]: f"{r['name'].rsplit('.', 1)[-1]} : True" for r in recs}}
+    part = None
+    if config is not None:
+        ring, neighbours, problems = ao.read_config(config)
+        assert not problems, problems
+        part = {"records": outside, "ring": ring, "neighbours": ao.neighbour_sources(lake or site, neighbours)}
+    (site / "data").mkdir(parents=True, exist_ok=True)
+    atlas.write_site(site / "data", index, claims or {}, facts, outside=part)
+    write_json(site / "data" / "index.json", index, indent=None)
+    return json.loads((site / "data" / "atlas.json").read_text(encoding="utf-8"))
+
+
+def site_index(like: dict, release: str, project: dict, evidence: str) -> dict:
+    """The index of a library's own site: the toy's, of another release and project, with no
+    papers and no claims."""
+    return {**{k: like[k] for k in ("schema", "summary", "classes", "findings") if k in like},
+            "release": release, "evidence": evidence * 64, "project": project, "papers": [], "claims": []}
 
 
 def main() -> None:
     site, nsite, address, csite, caddress = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3], Path(sys.argv[4]), sys.argv[5]
+    lakes = Path(sys.argv[6])
+    toy = json.loads((site / "data" / "index.json").read_text(encoding="utf-8"))
     # The neighbour's neighbour, as its own site publishes it.
     core_recs = library("ToyCore", ["Logic", "Nat"], 14)
-    (csite / "data").mkdir(parents=True, exist_ok=True)
     core_project = {"name": "toycore", "commit": "a" * 40, "dirty": False, "repository": "example/toycore"}
-    core_doc, _ = write_map(csite, core_recs, "r-toycore-0001", core_project)
+    core_doc = publish(csite, core_recs, site_index(toy, "r-toycore-0001", core_project, "c"))
     # The neighbour, as its own site publishes it, with what it uses of `ToyCore`.
     base_recs = library("ToyBase", ["Order", "Algebra", "Sets"], 36)
-    (nsite / "data").mkdir(parents=True, exist_ok=True)
     base_project = {"name": "toybase", "commit": "b" * 40, "dirty": False, "repository": "example/toybase"}
-    base_doc, gb = write_map(nsite, base_recs, "r-toybase-0001", base_project)
     core_names = [r["name"] for r in core_recs]
     base_out = [{"name": r["name"], "module": r["module"],
                  "outside": [[core_names[(k * 3) % len(core_names)], "theorem", core_names[(k * 3) % len(core_names)].rsplit(".", 1)[0], k % 2 == 0]] if k % 3 == 0 else []}
                 for k, r in enumerate(base_recs)]
-    base_part = ao.document(base_out, gb.find, gb.n, base_doc, neighbours=[
-        {"library": "ToyCore", "atlas": caddress, "package": "toycore", "url": "https://example.org/toycore.git", "commit": core_project["commit"]}])
-    validate(base_part, "atlas-outside")
-    write_json(nsite / "data" / "atlas-outside.json", base_part, indent=None)
-    base_doc["outside"] = "data/atlas-outside.json"   # as the engine's build writes it
-    write_json(nsite / "data" / "atlas.json", base_doc, indent=None)
-    write_json(nsite / "data" / "index.json", {"schema": "prooflens/manifest@1", "release": "r-toybase-0001",
-                                               "project": base_project, "atlas": "data/atlas.json",
-                                               "papers": [], "claims": []}, indent=None)
+    base_doc = publish(nsite, base_recs, site_index(toy, "r-toybase-0001", base_project, "d"),
+                       {"neighbours": [{"library": "ToyCore", "atlas": caddress}]}, base_out,
+                       lake_root(lakes / "toybase", "toycore", "ToyCore", core_project["commit"]))
+    base_part = json.loads((nsite / "data" / "atlas-outside.json").read_text(encoding="utf-8"))
     # The project, which uses some of `ToyBase` (and one name `ToyBase`'s map does not have),
     # of another library `Dep`, and of Lean's core.
     data = site / "data"
@@ -97,17 +116,14 @@ def main() -> None:
         if k % 9 == 2:
             mention.append(["Nat", "inductive", "Init.Prelude", True])
         outside.append({"name": r["name"], "module": r["module"], "outside": mention})
-    doc, g = write_map(site, own, index["release"],
-                       {"name": proj.get("name"), "commit": proj.get("commit"),
-                        "dirty": proj.get("dirty"), "repository": proj.get("repository")})
-    part = ao.document(outside, g.find, g.n, doc, neighbours=[
-        {"library": "ToyBase", "atlas": address, "package": "toybase", "url": "https://example.org/toybase.git", "commit": base_project["commit"]}], ring=True)
-    validate(part, "atlas-outside")
-    write_json(data / "atlas-outside.json", part, indent=None)
-    # The map names its outside part, as the engine's build writes it.
-    doc["outside"] = "data/atlas-outside.json"
-    write_json(data / "atlas.json", doc, indent=None)
+    doc = publish(site, own, index, {"outside": True, "neighbours": [{"library": "ToyBase", "atlas": address}]}, outside,
+                  lake_root(lakes / "own", "toybase", "ToyBase", base_project["commit"]),
+                  # Two of the toy's claims, each naming a declaration of `Own`; the first uses `ToyBase`.
+                  {"bound": {"id": "T:thm:bound", "links": [{"name": "Own.Bounds.d4"}]},
+                   "even": {"id": "T:thm:even-add", "links": [{"name": "Own.Series.d1"}]}})
+    part = json.loads((data / "atlas-outside.json").read_text(encoding="utf-8"))
     # Its comparison with the release before, in which its last two declarations were not yet.
+    g = atlas.Graph(own)
     earlier = own[:-2]
     g0 = atlas.Graph(earlier)
     d0, _ = atlas.document(earlier, release="r-own-before", project=doc["project"],
@@ -119,10 +135,6 @@ def main() -> None:
                       "declarations": [], "claims": []})
     validate(cmp, "atlas-changes")
     write_json(data / "atlas-changes" / "0.json", cmp, indent=None)
-    index["atlas"] = "data/atlas.json"
-    index["atlas_outside"] = "data/atlas-outside.json"
-    for k in ("atlas_unavailable", "atlas_outside_unavailable"):
-        index.pop(k, None)
     index["atlas_changes"] = [{"from": "r-own-before", "path": "data/atlas-changes/0.json"}]
     write_json(data / "index.json", index, indent=None)
     print(json.dumps({"own": {"names": doc["declarations"]["name"], "release": doc["release"], "changes": cmp},
