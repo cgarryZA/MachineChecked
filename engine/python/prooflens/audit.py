@@ -63,8 +63,9 @@ def toolchain(path: Path) -> str | None:
 
 
 def descriptor(index: dict, lean_root: Path | None, author: str | None = None,
-               paper_url: str | None = None) -> dict:
-    """The descriptor of a reader whose data index is `index`."""
+               paper_url: str | None = None, data: Path | None = None) -> dict:
+    """The descriptor of a reader whose data index is `index`, its site data at `data`: with
+    the map of the formalisation when the index names one (`map_entry`)."""
     papers = []
     for p in index.get("papers", []):
         ax = arxiv_id(paper_url) if len(index.get("papers", [])) == 1 else None
@@ -104,7 +105,25 @@ def descriptor(index: dict, lean_root: Path | None, author: str | None = None,
         "data": "data/index.json",
         "issues": index.get("issues"),
         "site_url": index.get("site_url"),
+        **({"map": entry} if (entry := map_entry(index, data)) else {}),
     }
+
+
+def map_entry(index: dict, data: Path | None) -> dict | None:
+    """The descriptor's entry for the map (`atlas.json`) the site data at `data` carries, with
+    its release, layout and counts; None when the index names no map."""
+    import json
+    if not index.get("atlas") or data is None:
+        return None
+    try:
+        doc = json.loads((data / Path(index["atlas"]).relative_to("data")).read_text(
+            encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return {"data": index["atlas"], "text": doc.get("text"), "release": doc.get("release"),
+            "layout": (doc.get("layout") or {}).get("version"),
+            "declarations": doc["counts"]["declarations"],
+            "dependencies": doc["counts"]["dependencies"]}
 
 
 @functools.lru_cache(maxsize=None)

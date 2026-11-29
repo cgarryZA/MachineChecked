@@ -2487,7 +2487,7 @@ def write_view_site(view: dict, site: Path, web_dist: Path | None,
     key = body.get("paper") or ""
     write_json(site / audit.NAME, audit.descriptor(
         index, root, author=body.get("author"),
-        paper_url=key if key.startswith(("http://", "https://")) else None))
+        paper_url=key if key.startswith(("http://", "https://")) else None, data=site / "data"))
     if view.get("uses"):
         write_json(site / "data" / "uses.json", view["uses"], indent=None)
     write_json(site / "data" / "lean-index.json",
@@ -2603,5 +2603,6 @@ def write_map_site(root: Path, site: Path, web_dist: Path | None, lake: str = "l
              "findings": {"total": {}, "general": []}, "gates": {}, "claims": [],
              "editable": False}
     write_preview(site, index, {}, {}, {}, web_dist, work_dir=work, root=root, atlas=facts)
-    write_json(site / audit.NAME, audit.descriptor(index, root, author=index["author"]))
+    write_json(site / audit.NAME, audit.descriptor(index, root, author=index["author"],
+                                                   data=site / "data"))
     return index
