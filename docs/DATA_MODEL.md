@@ -526,17 +526,21 @@ loads what it draws first and the rest when asked; a smaller one is always a sin
 array means what it means in the single form; only where it is stored changes. `atlas.json`
 then has `form: "split"`, keeps every field above except `edges`, and keeps of `declarations`
 only the columns drawn first: `x`, `y`, `apart_x`, `apart_y`, `cluster`, `kind`, `tree`,
-`depended_on_by`, `steps` and `depth`. It adds:
+`depended_on_by`, `steps`, `depth` and `users` (how many declarations use it directly, the
+difference of the `used_by` offsets), so that points can be sized and a card can give its
+counts before the dependencies are fetched. It adds:
 
 | Field | Content |
 |---|---|
-| `parts` | `chunk` (4,096, declarations per file of names and of text), `columns` (`data/atlas/columns.json`: the other columns of `declarations` but `name` and `private`), `names` (`data/atlas/names/k.json`, each `{release, from, name, private}` for declarations `from` to `from + chunk - 1`), `uses` (`data/atlas/uses.json`: `edges.uses`) and `used_by` (`data/atlas/used-by.json`: `edges.used_by`) |
+| `parts` | `chunk` (4,096, declarations per file of names and of text), `columns` (`data/atlas/columns.json`: the other columns of `declarations` but `name` and `private`, and `direct_uses`, how many declarations it uses directly, the difference of the `uses` offsets), `names` (`data/atlas/names/k.json`, each `{release, from, name, private}` for declarations `from` to `from + chunk - 1`), `uses` (`data/atlas/uses.json`: `edges.uses`) and `used_by` (`data/atlas/used-by.json`: `edges.used_by`) |
 | `edge_budget` | `all_edges_limit` (200,000) and `reason`: above that many dependencies the reader draws the tree links and the selection's dependencies only |
 
 `atlas-text.json` is then `{schema, form: "split", release, chunk, files}`, each file
 `data/atlas/text/k.json` holding `{release, from, statement, statement_cut, doc}` for one chunk,
 so that opening a declaration's card fetches one chunk. Every part carries the map's `release`,
-and a reader refuses a part of another release. A reader reads `form` first; one that reads only
+and a reader refuses a part of another release. The single form has no `users` or
+`direct_uses`: its edges are in the document. An export that carries the map carries every
+part. A reader reads `form` first; one that reads only
 the single form says that the map needs a newer reader. `inspect --all` reads both forms. A
 project of more than 250,000 declarations gets no map; `atlas_unavailable` says so.
 

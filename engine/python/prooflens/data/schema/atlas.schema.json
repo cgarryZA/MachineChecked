@@ -523,6 +523,14 @@
           "items": {
             "type": "number"
           }
+        },
+        "users": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "description": "Split form only: how many declarations use this one directly (the used_by offsets' difference)."
         }
       }
     },
@@ -726,7 +734,21 @@
               "external",
               "folded",
               "sorry"
-            ]
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "users"
+                  ]
+                },
+                {
+                  "required": [
+                    "direct_uses"
+                  ]
+                }
+              ]
+            }
           }
         }
       }
@@ -761,7 +783,8 @@
               "tree",
               "depended_on_by",
               "steps",
-              "depth"
+              "depth",
+              "users"
             ],
             "propertyNames": {
               "enum": [
@@ -774,7 +797,8 @@
                 "tree",
                 "depended_on_by",
                 "steps",
-                "depth"
+                "depth",
+                "users"
               ]
             }
           }

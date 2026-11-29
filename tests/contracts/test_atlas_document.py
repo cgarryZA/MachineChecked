@@ -397,6 +397,13 @@ def test_the_split_form_holds_the_same_arrays_in_parts():
     assert first["edge_budget"]["all_edges_limit"] == atlas.ALL_EDGES_LIMIT
     assert [parts[p]["from"] for p in first["parts"]["names"]] == [0, 50, 100]
     assert set(parts[first["parts"]["columns"]]).isdisjoint(first["declarations"])
+    # The direct counts, exactly the differences of the offsets the parts carry.
+    uo, bo = d["edges"]["uses"]["offsets"], d["edges"]["used_by"]["offsets"]
+    assert first["declarations"]["users"] == [bo[i + 1] - bo[i] for i in range(120)]
+    assert parts[first["parts"]["columns"]]["direct_uses"] == [uo[i + 1] - uo[i]
+                                                              for i in range(120)]
+    assert len(first["declarations"]) == 11
+    assert not {"users", "direct_uses"} & set(d["declarations"])
     assert atlas.joined(first, parts.__getitem__) == d
     assert all(part["release"] == "r-1" for part in parts.values())
     stale = {**parts, first["parts"]["uses"]: {**parts[first["parts"]["uses"]], "release": "r-0"}}

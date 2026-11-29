@@ -952,7 +952,10 @@ EDGE_BUDGET_REASON = ("Above 200,000 dependencies the reader draws the tree link
                       "selection's dependencies only: drawing every dependency at once would "
                       "make the map too slow to move.")
 DRAWN = ("x", "y", "apart_x", "apart_y", "cluster", "kind", "tree", "depended_on_by", "steps",
-         "depth")
+         "depth", "users")
+# Counts the split form adds, from the edges it moves out of the first part: `users` in the
+# first part, `direct_uses` with the other columns. The single form has the edges themselves.
+DERIVED = ("users", "direct_uses")
 PARTS = "data/atlas"
 MAP_LIMIT = 250000
 
@@ -980,6 +983,9 @@ def split(doc: dict, text: dict, chunk: int = CHUNK) -> tuple[dict, dict, dict[s
         parts[path] = {"release": rel, "from": a, "name": d["name"][a:a + chunk],
                        "private": d["private"][a:a + chunk]}
         names.append(path)
+    uo, bo = doc["edges"]["uses"]["offsets"], doc["edges"]["used_by"]["offsets"]
+    d = {**d, "users": [bo[i + 1] - bo[i] for i in range(n)],
+         "direct_uses": [uo[i + 1] - uo[i] for i in range(n)]}
     parts[f"{PARTS}/columns.json"] = {"release": rel, **{
         k: v for k, v in d.items() if k not in DRAWN and k not in ("name", "private")}}
     parts[f"{PARTS}/uses.json"] = {"release": rel, **doc["edges"]["uses"]}
@@ -1022,6 +1028,8 @@ def joined(doc: dict, read) -> dict:
         names = part(path)
         decl["name"] += names["name"]
         decl["private"] += names["private"]
+    for k in DERIVED:
+        decl.pop(k, None)
     out = {k: v for k, v in doc.items() if k not in ("parts", "edge_budget")}
     out.update(form="single", declarations=decl,
                edges={"uses": part(p["uses"]), "used_by": part(p["used_by"])})

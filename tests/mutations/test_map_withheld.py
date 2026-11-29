@@ -67,3 +67,33 @@ def test_the_map_is_published_with_the_lean_and_not_without_it(toy, tmp_path):
     leaks = [(f, s) for f, t in published(closed).items() for s in (NAME, DOC, STATEMENT)
              if s in t]
     assert leaks == []
+
+
+@needs_lean
+@needs_tex
+def test_a_map_in_parts_is_published_whole_and_not_without_the_lean(toy, tmp_path, monkeypatch):
+    """The same with the map stored in parts (the threshold lowered to the toy's size): an
+    export with the Lean carries every part as the build wrote it; without, none of them."""
+    from prooflens import atlas as atlas_mod
+    monkeypatch.setattr(atlas_mod, "SPLIT_FROM", 2)
+    monkeypatch.setattr(atlas_mod, "CHUNK", 8)
+    edit(toy / "lean" / "Toy" / "Defs.lean", "end Toy", SEEDED)
+    index, body, cfg = build(toy)
+    site = cfg.out_dir / "site"
+    first = json.loads((site / "data" / "atlas.json").read_text(encoding="utf-8"))
+    assert first["form"] == "split"
+    parts = sorted(p.relative_to(site).as_posix()
+                   for p in (site / "data" / "atlas").rglob("*.json"))
+    assert len(parts) > 4
+    out = tmp_path / "public"
+    export(cfgmod.load(toy / "machinechecked.toml"), out)
+    assert json.loads((out / "data" / "index.json").read_text())["atlas"] == "data/atlas.json"
+    for p in parts:
+        assert json.loads((out / p).read_text()) == json.loads((site / p).read_text()), p
+    edit(toy / "machinechecked.toml", "lean = true", "lean = false")
+    closed = tmp_path / "closed"
+    export(cfgmod.load(toy / "machinechecked.toml"), closed)
+    assert not (closed / "data" / "atlas").exists()
+    leaks = [(f, s) for f, t in published(closed).items() for s in (NAME, DOC, STATEMENT)
+             if s in t]
+    assert leaks == []
