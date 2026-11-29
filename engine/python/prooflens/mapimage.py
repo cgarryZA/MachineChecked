@@ -81,11 +81,21 @@ READY = r"""
 """
 
 
+# What Chromium says when this machine cannot run its sandbox: the namespaces it needs are
+# forbidden to an unprivileged user (recent Ubuntu, GitHub's runners), or it runs as root.
+NO_SANDBOX = ("No usable sandbox", "Running as root without --no-sandbox")
+UNSANDBOXED = ("machinechecked: the picture was drawn without the browser's sandbox, because this "
+               "machine cannot run it")
+
+
 class _Pipe:
     """The DevTools protocol over Chrome's `--remote-debugging-pipe`: JSON messages, each ended
-    by a NUL byte, written to the browser's descriptor 3 and read from its descriptor 4."""
+    by a NUL byte, written to the browser's descriptor 3 and read from its descriptor 4.
 
-    def __init__(self, exe: str, profile: str):
+    `origin` set, the page's requests are held (`Fetch.requestPaused`): those to that origin go
+    on, any other is refused and kept in `refused`."""
+
+    def __init__(self, exe: str, profile: str, sandbox: bool = True):
         to_r, self.to_w = os.pipe()
         self.from_r, from_w = os.pipe()
 
@@ -97,7 +107,7 @@ class _Pipe:
                 "--no-first-run", "--no-default-browser-check", "--hide-scrollbars", "--mute-audio",
                 "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist",
                 "about:blank"]
-        if hasattr(os, "geteuid") and os.geteuid() == 0:
+        if not sandbox:
             args.insert(1, "--no-sandbox")
         # The descriptors Python opens are closed when the browser starts (PEP 446); the two
         # `dup2` puts at 3 and 4 are kept, so nothing else needs closing.
@@ -108,6 +118,9 @@ class _Pipe:
         os.close(from_w)
         self.buf = b""
         self.n = 0
+        self.origin: str | None = None
+        self.refused: list[str] = []
+        self._sent = 1 << 30
 
     def call(self, method: str, params: dict | None = None, session: str | None = None) -> dict:
         self.n += 1
@@ -126,16 +139,34 @@ class _Pipe:
                 self.buf += chunk
             raw, self.buf = self.buf.split(b"\0", 1)
             reply = json.loads(raw)
-            if reply.get("id") == self.n:
+            if reply.get("method") == "Fetch.requestPaused":
+                self._decide(reply)
+            elif reply.get("id") == self.n:
                 if "error" in reply:
                     raise MapImageError(f"{method}: {reply['error'].get('message')}")
                 return reply.get("result", {})
 
-    def _said(self) -> str:
-        """The last lines the browser wrote, which say why it stopped."""
+    def _decide(self, event: dict):
+        """Lets a held request go on if it is to the served origin, and refuses it otherwise."""
+        p = event.get("params", {})
+        url = p.get("request", {}).get("url", "")
+        ok = self.origin is not None and (url == self.origin or url.startswith(self.origin + "/"))
+        if not ok:
+            self.refused.append(url)
+        self._sent += 1
+        msg = {"id": self._sent, "sessionId": event.get("sessionId"),
+               "method": "Fetch.continueRequest" if ok else "Fetch.failRequest",
+               "params": {"requestId": p.get("requestId")} if ok else
+               {"requestId": p.get("requestId"), "errorReason": "BlockedByClient"}}
+        os.write(self.to_w, json.dumps(msg).encode() + b"\0")
+
+    def _written(self) -> str:
+        """Everything the browser wrote on its standard error."""
         self.log.seek(0)
-        lines = [ln for ln in self.log.read().decode(errors="replace").splitlines() if "dbus" not in ln]
-        return " ".join(lines[-4:]).strip() or "it gave no reason"
+        return self.log.read().decode(errors="replace")
+
+    def _said(self) -> str:
+        return why_it_stopped(self._written())
 
     def close(self):
         try:
@@ -152,6 +183,41 @@ class _Pipe:
                 os.close(fd)
             except OSError:
                 pass
+
+
+def why_it_stopped(written: str) -> str:
+    """Why the browser stopped, in plain words, from what it wrote: its own fatal line when it
+    wrote one (a crash dump follows it, which says nothing to a reader), else its first lines."""
+    if any(m in written for m in NO_SANDBOX):
+        return "this machine cannot run the browser's sandbox"
+    lines = [ln.strip() for ln in written.splitlines() if ln.strip() and "dbus" not in ln]
+    for level in (":FATAL:", ":ERROR:"):
+        for ln in lines:
+            if level in ln and "] " in ln:
+                return ln.split("] ", 1)[1].strip()
+    return " ".join(lines[:2])[:300] or "it gave no reason"
+
+
+def launch(exe: str, profile: str) -> _Pipe:
+    """The browser, started with its sandbox; started once more without it only when it stops
+    because this machine cannot run the sandbox, which is said on standard error."""
+    pipe = _Pipe(exe, profile)
+    try:
+        pipe.call("Browser.getVersion")
+        return pipe
+    except MapImageError:
+        written = pipe._written()
+        pipe.close()
+        if not any(m in written for m in NO_SANDBOX):
+            raise
+    pipe = _Pipe(exe, profile, sandbox=False)
+    try:
+        pipe.call("Browser.getVersion")
+    except MapImageError:
+        pipe.close()
+        raise
+    print(UNSANDBOXED, file=sys.stderr)
+    return pipe
 
 
 def png_with_text(png: bytes, text: dict[str, str]) -> bytes:
@@ -203,9 +269,15 @@ def map_image(site: Path, out: Path, width: int = 1600, height: int = 900, scale
     httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     present = "present=bare" if bare else "present"
-    url = (f"http://127.0.0.1:{httpd.server_address[1]}/#/r/{index['release']}/map?{present}")
+    origin = f"http://127.0.0.1:{httpd.server_address[1]}"
+    url = f"{origin}/#/r/{index['release']}/map?{present}"
     with tempfile.TemporaryDirectory(prefix="mc-map-image-") as profile:
-        pipe = _Pipe(exe, profile)
+        try:
+            pipe = launch(exe, profile)
+        except BaseException:
+            httpd.shutdown()
+            raise
+        pipe.origin = origin
         try:
             target = pipe.call("Target.createTarget", {"url": "about:blank"})["targetId"]
             s = pipe.call("Target.attachToTarget", {"targetId": target, "flatten": True})["sessionId"]
@@ -214,6 +286,8 @@ def map_image(site: Path, out: Path, width: int = 1600, height: int = 900, scale
             pipe.call("Emulation.setEmulatedMedia", {"features": [
                 {"name": "prefers-color-scheme", "value": theme},
                 {"name": "prefers-reduced-motion", "value": "reduce"}]}, s)
+            # The page may reach only the site served here: any other request is refused.
+            pipe.call("Fetch.enable", {"patterns": [{"urlPattern": "*"}]}, s)
             pipe.call("Page.enable", {}, s)
             pipe.call("Page.navigate", {"url": url}, s)
             got = pipe.call("Runtime.evaluate", {
@@ -225,6 +299,9 @@ def map_image(site: Path, out: Path, width: int = 1600, height: int = 900, scale
             if ready.get("controls"):
                 raise MapImageError("a control is visible in the presentation view: "
                                     + "; ".join(ready["controls"]))
+            if pipe.refused:
+                raise MapImageError(f"the site asked for something other than itself, which was "
+                                    f"refused: {pipe.refused[0]}")
             shot = pipe.call("Page.captureScreenshot", {"format": "png"}, s)
         finally:
             pipe.close()
