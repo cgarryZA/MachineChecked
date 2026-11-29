@@ -651,6 +651,10 @@ you find in the comparison.
   2 holds for any sequence: C can be the largest of finitely many numbers. A rate claims one
   constant for every j (or as N → ∞); check what the paper's constant is uniform over, and
   record the finite version as narrower or mismatched.
+- **Part of an equivalence.** When the paper states an equivalence and the Lean states one
+  direction, the coverage is partial: say once what is missing ("the reverse implication remains
+  open"), in the verdict's detail or, when the verdict needs none, in the comparison. The maintainer
+  is shown it beside the partial coverage, in your words.
 
 With `--json`, `lock`, `decide` and `submit` print one document (`machinechecked/review-step@1`)
 saying what was recorded: the unit's `step` now (`compare`, `author`, `submitted`), with

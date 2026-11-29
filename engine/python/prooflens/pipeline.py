@@ -248,7 +248,8 @@ def build(cfg: Config, release: str | None = None, skip_lean: bool = False,
     # build is not one `check` reports again in place of building.
     record_check_inputs(cfg, None if probe_failed(lean) else inputs, rel, eid)
     record = ev.load(cfg.out_dir, eid)
-    index, chunks, store = mf.build(record, rel, display)
+    from .review_missing import for_evidence
+    index, chunks, store = mf.build(record, rel, display, for_evidence(record["body"], cfg.root))
     index.update(issues=cfg.issues, site_url=cfg.site_url, author=cfg.author)
     index["project"].update(source_info(cfg))
     site = cfg.out_dir / "site"
@@ -657,7 +658,9 @@ def rebuild_site(cfg: Config, web_dist: Path | None = None, release: str | None 
         raise StaleEvidence(NO_RELEASE)
     rel = ev.release(cfg.out_dir, release) if release else last
     record = ev.load(cfg.out_dir, rel["evidence"])
-    index, chunks, store = mf.build(record, rel["release"], load_display(cfg))
+    from .review_missing import for_evidence
+    index, chunks, store = mf.build(record, rel["release"], load_display(cfg),
+                                    for_evidence(record["body"], cfg.root))
     index.update(issues=cfg.issues, site_url=cfg.site_url, author=cfg.author)
     index["project"].update(source_info(cfg))
     site = cfg.out_dir / "site"

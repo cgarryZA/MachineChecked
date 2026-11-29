@@ -264,6 +264,28 @@ fs.cpSync(path.join(root, "basis"), path.join(root, "basissuspect"), { recursive
   fs.writeFileSync(f, JSON.stringify(chunk));
 }
 
+// #694: a review of part of a claim, with what its reviewer says is missing, as the engine
+// writes it: on a zero-configuration report, and on a promoted review from its archived record.
+const MISSING = "The reverse implication remains open: <b>only</b> A implies B is proved.";
+fs.cpSync(path.join(root, "basis"), path.join(root, "basismissing"), { recursive: true });
+{
+  const c = SHAPE.claims.find((x) => x.id === "P:thm:layout");
+  const f = path.join(root, "basismissing", "data", "claims", c.file);
+  const chunk = JSON.parse(fs.readFileSync(f, "utf8"));
+  chunk.reviews[0].missing = { text: MISSING, from: "comparison", reviewer: "B. Reviewer", submitted_at: "2026-01-02T10:00:00Z" };
+  fs.writeFileSync(f, JSON.stringify(chunk));
+}
+fs.cpSync(path.join(root, "toy"), path.join(root, "toymissing"), { recursive: true });
+{
+  const c = TOY.claims.find((x) => x.id === "T:prop:pred");
+  const f = path.join(root, "toymissing", "data", "claims", c.file);
+  const chunk = JSON.parse(fs.readFileSync(f, "utf8"));
+  const cl = chunk.clauses.find((x) => x.spec_review?.current?.length);
+  cl.spec_review.current[0] = { ...cl.spec_review.current[0], missing: { text: MISSING, from: "detail", reviewer: "Test Referee",
+    submitted_at: "2026-01-03T10:00:00Z", report: "reports/pred-referee.json" } };
+  fs.writeFileSync(f, JSON.stringify(chunk));
+}
+
 // A model reviewer's declared family (#613). In zero configuration, a report by a model of unknown
 // family; in the toy's full assessment, a review the maintainer accepted over the same-family
 // rule, as the assessment reads it back (`accepted_family` on the record and on the clause's
@@ -2368,6 +2390,26 @@ await check("in the local reader a symbol is linked by choosing it and clicking 
     await pg.locator("details.review > summary").waitFor();
     assert.equal(await pg.locator("details.review .suspect-false").count(), 0);
     assert.equal(await pg.locator("details.review").getAttribute("data-group"), "matches");
+  });
+
+  await check("beside a review of part of the claim, what its reviewer says is missing, in their words and attributed", width, async (pg) => {
+    // Zero configuration: from the report, visible without opening the review.
+    await pg.goto(origin + `/basismissing/#/r/${SHAPE.release}/read/P/${encodeURIComponent("P:thm:layout")}`);
+    const z = pg.locator('.claim-view [data-missing="report"]');
+    await z.waitFor();
+    assert.equal(await z.isVisible(), true);
+    assert.equal((await z.textContent()).trim(), `What is missing, as B. Reviewer says on 2026-01-02: \u201c${MISSING}\u201d`);
+    // A full assessment: from the promoted review's archived record, named.
+    await pg.goto(origin + `/toymissing/#/r/${TOY.release}/read/T/${encodeURIComponent("T:prop:pred")}`);
+    const f = pg.locator('.claim-view [data-missing="reports/pred-referee.json"]');
+    await f.waitFor();
+    assert.equal((await f.textContent()).trim(),
+      `What is missing, as Test Referee says on 2026-01-03: \u201c${MISSING}\u201d (report reports/pred-referee.json)`);
+    assert.equal(await pg.locator(".claim-view .missing b").count(), 0, "the reviewer's words as text");
+    // Without it, nothing is said.
+    await pg.goto(origin + `/toy/#/r/${TOY.release}/read/T/${encodeURIComponent("T:prop:pred")}`);
+    await pg.waitForSelector(".claim-view h1");
+    assert.equal(await pg.locator(".claim-view [data-missing]").count(), 0);
   });
 
   await check("a reviewer's declared model family is shown beside the review", width, async (pg) => {

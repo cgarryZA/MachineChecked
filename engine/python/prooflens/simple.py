@@ -668,6 +668,13 @@ def uncounted_view(r: dict) -> dict:
             "why": "the reviewer changed their judgement after the author's account: not counted"}
 
 
+def report_missing(r: dict) -> dict | None:
+    """What report `r` says is missing beside its coverage of part of the claim, in its
+    reviewer's words (`review_missing.of_report`)."""
+    from .review_missing import of_report
+    return of_report(r)
+
+
 def review_view(r: dict, links: list[dict], claim: dict) -> dict:
     """A report as the reader shows it, and whether it is current: it read the claim's passage
     as the paper now prints it (the digest it pinned is the claim's `source_sha256`) and
@@ -711,6 +718,8 @@ def review_view(r: dict, links: list[dict], claim: dict) -> dict:
             "reviewed": sorted(fps), "release": pins.get("release"),
             "project_commit": pins.get("project_commit"), "current": current,
             "correspondence": report_coverage(r, claim, current),
+            # What it says is missing, beside a coverage of part of the claim (display only).
+            **({"missing": _missing} if (_missing := report_missing(r)) else {}),
             **({"why": why} if why else {})}
 
 
