@@ -1010,6 +1010,18 @@ def run_simple_probe(root: Path, modules: list[str], libs: list[str], requests: 
     return recs
 
 
+def unread_libraries_note(root: Path) -> list[str]:
+    """A note naming the libraries whose `roots` or `globs` the lakefile computes rather than
+    lists: their modules are looked for under the library's own name, so some may be missing."""
+    from .probe import unread_libraries
+    names = unread_libraries(root)
+    if not names:
+        return []
+    return [f"the lakefile computes the roots of {', '.join(names)}: "
+            f"{'its' if len(names) == 1 else 'their'} modules are looked for under "
+            f"{'its' if len(names) == 1 else 'their'} own name, and some may be missing"]
+
+
 def stale_docs_note(found: list[dict]) -> str:
     shown = ", ".join(f"{d['name']} ({d['file']}:{d['line']})" for d in found[:5])
     return (f"{len(found)} name(s) in module docstrings are not declared in the project or its "
@@ -1063,7 +1075,7 @@ def probe_modules(root: Path, modules: list[str], libs: list[str], requests: lis
             r["probe_group"] = label
         recs.extend(out)
 
-    for lib, ms in by_library(sorted(modules), libs):
+    for lib, ms in by_library(sorted(modules), libs, root):
         run(ms, lib)
     return recs, failed
 
@@ -1773,11 +1785,11 @@ class LeanFacts:
         loadable = [m for m in self.scope if m not in failed]
         held = [r for m in loadable for r in self.refs.get(m, [])]
         where = _where(wanted, [index, held], loadable)
-        groups = [g for _, g in by_library(sorted(loadable), self.libs)]
+        groups = [g for _, g in by_library(sorted(loadable), self.libs, self.root)]
         in_scope = set(self.scope)
         others = [m for m in self.built if m not in in_scope and m not in failed
                   and self._get("failed", m)[0] is None]
-        wider = [g for _, g in by_library(sorted(others), self.libs)]
+        wider = [g for _, g in by_library(sorted(others), self.libs, self.root)]
         linkrecs: dict[str, list[dict]] = {}
         decls: dict[str, dict] = {}
         need: dict[str, str] = {}
@@ -1975,7 +1987,7 @@ def build_view(root: Path, paper_path: Path, out_dir: Path, lake: str = "lake",
     built, unbuilt = built_modules(root, libs) if libs else ([], [])
     cfg = view_config(root, paper_path, out_dir, libs)
     paper = cfg.papers[0]
-    notes = []
+    notes = unread_libraries_note(root)
     # What the paper's reading warns of (`pdf_notes`), beside the notes.
     warnings: list[dict] = []
 
