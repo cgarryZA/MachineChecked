@@ -6,7 +6,7 @@
   import { loadAtlas, loadAtlasText, shownClaim } from "../lib/data.js";
   import { recordMapExposure } from "../lib/mapgate.svelte.js";
   import * as mapCode from "../lib/map/atlasmap.js";
-  import { route, href } from "../lib/route.svelte.js";
+  import { route, href, follow } from "../lib/route.svelte.js";
   import MapCard from "./MapCard.svelte";
   import MapTable from "./MapTable.svelte";
   import StatusChip from "./StatusChip.svelte";
@@ -192,7 +192,7 @@
   });
   function setPresent(on, bare = false) {
     const to = link(selected, act, mode, on ? (bare ? "bare" : "caption") : null);
-    if (location.hash !== to) location.hash = to;
+    if (location.hash !== to) { location.hash = to; follow(); }
   }
   // Leaving the presentation puts the focus back on the button that opens it.
   let wasPresent = false;
@@ -233,7 +233,7 @@
     if (i !== selected) act = null;
     selected = i;
     if (i >= 0) { if (phone) pop = null; said = `${A.short[i]}: ${A.kindOf(i)} in cluster ${A.clusterOf(i)?.label ?? ""}`; }
-    if (location.hash !== link(i)) location.hash = link(i);
+    if (location.hash !== link(i)) { location.hash = link(i); follow(); }
     if (i >= 0 && fly && !table) flyTo(i);
     // Chosen from a list, the card takes the focus, so that the keyboard goes on from there.
     if (i >= 0 && focusCard) tick().then(() => document.querySelector(".map-card h2")?.focus());

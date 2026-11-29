@@ -55,10 +55,14 @@ export const route = $state(parse(location.hash));
 
 // Only what changed is written, so that a view of the same claim (whose inspections the query
 // holds) is not drawn again from the start.
-window.addEventListener("hashchange", () => {
+// `follow` reads the address now: a view that changes the address itself calls it at once, so
+// that the route never lags the address (a Back pressed before the change was heard would
+// otherwise find the route already where Back leads, and change nothing).
+export function follow() {
   const next = { paper: null, claim: null, ...parse(location.hash) };
   for (const [k, v] of Object.entries(next)) if (JSON.stringify(route[k]) !== JSON.stringify(v)) route[k] = v;
-});
+}
+window.addEventListener("hashchange", follow);
 
 export function href(release, view, ...args) {
   const tail = args.filter((a) => a != null && a !== "").map(encodeURIComponent).join("/");
