@@ -15,6 +15,7 @@ from pathlib import Path
 from . import evidence as ev
 from . import manifest as mf
 from .config import Config
+from .schemas import validate
 from .util import read_json, sha256_bytes, sha256_file, write_json
 
 MIN_LINE = 30  # a private source line at least this long must not occur in the export
@@ -373,6 +374,47 @@ def built_lean_root(cfg: Config, record: dict) -> Path | None:
         return None
 
 
+NO_LEAN_MAP = "This audit does not publish its Lean, so it has no map."
+ONE_PAPER_MAP = ("The map covers the whole formalisation, so an export of one paper of several "
+                 "does not carry it.")
+
+
+def chunks_ids(chunks: dict) -> list[str]:
+    return [c["id"] for c in chunks.values() if isinstance(c, dict) and c.get("id")]
+
+
+def public_map(cfg: Config, data: Path, release: str, paper: str | None,
+               claims: set[str]) -> dict:
+    """Write the map of the formalisation (`atlas.json`, `atlas-text.json`) into the export's
+    data `data`, and return the index's key for it: `atlas`, or why there is none
+    (`atlas_unavailable`). A map prints every declaration's name, statement and docstring: it is
+    published only when every paper publishes its Lean (a declaration's name is Lean text),
+    and only in an export of the whole audit, or of its one paper. It is the map the build
+    wrote for this release; its claims are those the export publishes."""
+    from .util import read_json
+    if not all(p.publish.lean for p in cfg.papers):
+        return {"atlas_unavailable": NO_LEAN_MAP}
+    if paper is not None and len(cfg.papers) > 1:
+        return {"atlas_unavailable": ONE_PAPER_MAP}
+    site = cfg.out_dir / "site" / "data"
+    try:
+        index = read_json(site / "index.json")
+        doc = read_json(site / "atlas.json") if index.get("atlas") else None
+        text = read_json(site / "atlas-text.json") if doc is not None else None
+    except (OSError, ValueError):
+        doc = text = None
+        index = {}
+    if doc is None or doc.get("release") != release:
+        why = index.get("atlas_unavailable") if index.get("release") == release else None
+        return {"atlas_unavailable": why or (
+            f"The map of release {release} is not in the working directory: run "
+            f"`machinechecked site --release {release}` or build again, then export.")}
+    doc = {**doc, "claims": [c for c in doc.get("claims") or [] if c["id"] in claims]}
+    write_json(data / "atlas.json", doc, indent=None)
+    write_json(data / "atlas-text.json", text, indent=None)
+    return {"atlas": "data/atlas.json"}
+
+
 def export(cfg: Config, out: Path, release: str | None = None,
            web_dist: Path | None = None, paper: str | None = None) -> dict:
     """The approved public fields of a release (by default the latest, `evidence.latest`),
@@ -495,6 +537,9 @@ def export(cfg: Config, out: Path, release: str | None = None,
         pub_search["claims"].append({**c, "statement": c["statement"] if pub.source_text else "",
                                      "lean": c["lean"] if pub.lean else []})
     write_json(data / "search.json", pub_search, indent=None)
+    # The map of the formalisation, as the build wrote it, within the publication settings.
+    pidx.update(public_map(cfg, data, relrec["release"], paper, set(chunks_ids(chunks))))
+    write_json(data / "index.json", pidx, indent=None)
     if found:
         content_mod.write(data, found)
         pidx.update({k: v for k, v in content_mod.apply(pidx, {}, found)[0].items()
@@ -518,9 +563,13 @@ def export(cfg: Config, out: Path, release: str | None = None,
                                                if not getattr(p.publish, k)] for p in shown})
     from . import audit
     arx = [p.source["arxiv"] for p in shown if p.source.get("arxiv")]
-    write_json(out / audit.NAME, audit.descriptor(
-        pidx, cfg.lean_root, author=cfg.author,
-        paper_url=f"https://arxiv.org/abs/{arx[0]}" if len(shown) == 1 and arx else None))
+    desc = audit.descriptor(
+        json.loads((data / "index.json").read_text(encoding="utf-8")), cfg.lean_root,
+        author=cfg.author,
+        paper_url=f"https://arxiv.org/abs/{arx[0]}" if len(shown) == 1 and arx else None,
+        data=data)
+    validate(desc, "audit")
+    write_json(out / audit.NAME, desc)
     texts, hashes = private_inputs(cfg)
     strings = (other_papers_material(cfg, paper, full_index, full_chunks, full_store)
                if paper is not None else [])

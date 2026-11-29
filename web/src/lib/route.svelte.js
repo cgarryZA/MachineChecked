@@ -15,7 +15,8 @@
 //                            highlight (lib/map/atlas.js `highlight`); `&as=table` lists the
 //                            declarations in a table instead of drawing them; `&for=<claim>`
 //                            highlights a claim's declarations and everything they depend on;
-//                            `&present` shows only the map and a caption, `&present=bare` only the map
+//                            `&present` shows only the map and a caption, `&present=bare` only the map;
+//                            `&theme=dark|light` chooses its look
 //   #/review                 the review queue; `?unit=<unit id>` or `?claim=<claim>` opens it at
 //                            that unit, or at the first unit of that claim
 //
@@ -31,6 +32,7 @@ function parse(hash) {
   const params = new URLSearchParams(query);
   const state = { inspection: params.getAll("inspect"), at: params.get("at"), target: params.get("claim"), unit: params.get("unit"), show: params.get("show"), readerSeen: params.get("seen") === "lean",
     decl: params.get("decl"), mod: params.get("mod"), color: params.get("color"), hl: params.get("hl"), as: params.get("as"), forClaim: params.get("for"),
+    look: ["dark", "light"].includes(params.get("theme")) ? params.get("theme") : null,
     present: params.has("present") ? (params.get("present") === "bare" ? "bare" : "caption") : null,
     filters: Object.fromEntries(OVERVIEW_FILTERS.map((k) => [k, params.get(k)])) };
   let parts = path.replace(/^#\/?/, "").split("/").map((s) => { try { return decodeURIComponent(s); } catch { return s; } });
@@ -53,10 +55,14 @@ export const route = $state(parse(location.hash));
 
 // Only what changed is written, so that a view of the same claim (whose inspections the query
 // holds) is not drawn again from the start.
-window.addEventListener("hashchange", () => {
+// `follow` reads the address now: a view that changes the address itself calls it at once, so
+// that the route never lags the address (a Back pressed before the change was heard would
+// otherwise find the route already where Back leads, and change nothing).
+export function follow() {
   const next = { paper: null, claim: null, ...parse(location.hash) };
   for (const [k, v] of Object.entries(next)) if (JSON.stringify(route[k]) !== JSON.stringify(v)) route[k] = v;
-});
+}
+window.addEventListener("hashchange", follow);
 
 export function href(release, view, ...args) {
   const tail = args.filter((a) => a != null && a !== "").map(encodeURIComponent).join("/");

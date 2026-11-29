@@ -8,6 +8,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { exposureOf } from "../src/lib/review.js";
+import { writeAtlas } from "./fixtures/make_atlas.mjs";
 
 export async function mapTests({ check, origin, root, dir, atlas, text, release, python, frames, claims: TOYCLAIMS, browserPath }) {
   const base = `${origin}/${dir}/`;
@@ -30,10 +31,16 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
     await pg.mouse.click(box.x + x, box.y + y);
   };
   const card = (pg) => pg.locator(".map-card");
+  // Opens one of the panels under the map's tools (it stays open if it is).
+  const panel = async (pg, name) => {
+    const b = pg.getByRole("button", { name, exact: true });
+    if ((await b.getAttribute("aria-expanded")) !== "true") await b.click();
+  };
+  const findBox = async (pg) => { await panel(pg, "Find a declaration"); return pg.getByRole("combobox", { name: "Find a declaration on the map" }); };
   // A place on the map with no point under it and no panel over it.
   const emptySpot = async (pg) => {
     const m = await pg.locator(".map-canvas").boundingBox();
-    const panels = await pg.locator(".col .card, .map-card").evaluateAll((es) => es.map((e) => e.getBoundingClientRect().toJSON()));
+    const panels = await pg.locator(".col .title, .col .pop, .col .card, .map-card").evaluateAll((es) => es.map((e) => e.getBoundingClientRect().toJSON()));
     const free = await scene(pg, (s, [w, h]) => { const out = []; for (let y = 20; y < h - 20; y += 23) for (let x = 20; x < w - 20; x += 29) if (s.pick(x, y) < 0) out.push([x, y]); return out; }, [m.width, m.height]);
     const spot = free.find(([x, y]) => !panels.some((b) => m.x + x > b.left - 4 && m.x + x < b.right + 4 && m.y + y > b.top - 4 && m.y + y < b.bottom + 4));
     return [m.x + spot[0], m.y + spot[1]];
@@ -59,12 +66,12 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
     await pg.waitForFunction(() => document.querySelector(".map-card .statement"));
     assert.ok(asked.some((u) => u.endsWith("/data/atlas-text.json")), "the Lean text once a card opens");
     assert.deepEqual(asked.filter((u) => !u.startsWith(base)), [], "nothing outside the site");
-    assert.match(await pg.locator(".counts").textContent(), new RegExp(`${atlas.counts.declarations} declarations · ${atlas.counts.dependencies} uses`));
+    assert.match(await pg.locator(".counts").textContent(), new RegExp(`${atlas.counts.declarations} declarations · ${atlas.counts.dependencies} dependencies`));
   });
 
   await check("map search lists the most used first and flies to the declaration chosen", 1300, async (pg) => {
     await open(pg);
-    const box = pg.getByRole("combobox", { name: "Find a declaration on the map" });
+    const box = await findBox(pg);
     await box.fill("thm_");
     const names = await pg.locator(".hits .nm").allTextContents();
     const want = N.map((n, i) => i).filter((i) => short(N[i]).startsWith("thm_"))
@@ -105,8 +112,8 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
       `https://github.com/example/toy/blob/${atlas.project.commit}/Toy/Acceptance.lean#L${line}`);
     // A docstring with markup in it is shown as its text.
     const marked = N.findIndex((_, k) => (text.doc[k] || "").includes("<img"));
-    await clickPoint(pg, N[marked]);
-    await pg.waitForFunction((n) => document.querySelector(".map-card")?.dataset.decl === n, N[marked]);
+    await open(pg, `?decl=${encodeURIComponent(N[marked])}`);
+    await pg.waitForFunction((n) => document.querySelector(".map-card")?.dataset.decl === n && document.querySelector(".map-card .doc"), N[marked]);
     // Its marks are drawn, and the rest is its text: the tags are shown, not read.
     assert.equal(await card(pg).locator(".doc").textContent(), text.doc[marked].replace(/\*\*|\*|`/g, ""));
     assert.equal(await card(pg).locator(".doc img, .doc b").count(), 0);
@@ -157,20 +164,23 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
     // The longest chain beneath the star, from the options.
     await card(pg).locator("[data-act=chain]").click();
     await card(pg).getByRole("button", { name: "Close the card" }).click();
+    await panel(pg, "Colours and layers");
     await pg.getByLabel("Longest chain").check();
     assert.deepEqual(await scene(pg, (s) => s.state.highlight.nodes.slice()), atlas.chain);
     // The highlights name main results relative to which a declaration is unused.
+    await panel(pg, "Clusters");
     const unused = await pg.locator("[data-unused]").textContent();
     assert.equal(unused, `${atlas.counts.unused} declarations used by none of the 1 main result (the proofs of accepted claims)`);
     assert.doesNotMatch(await pg.locator(".map-view").textContent(), /\bdead\b/i);
     // Beside the clusters: what an edge is and is not, with the guide; every count of use by the
     // main results names them.
     const note = pg.locator(".legend [data-map-note]");
-    assert.equal((await note.textContent()).replace(/\s+/g, " ").trim(), "An edge means Lean's term for one declaration mentions the other. It does not show that a declaration states what the paper states: that takes a reviewer. What the map shows ↗");
+    assert.equal((await note.textContent()).replace(/\s+/g, " ").trim(), "A dependency means Lean's term for one declaration mentions the other. It does not show that a declaration states what the paper states: that takes a reviewer. What the map shows ↗");
     assert.match(await note.getByRole("link").getAttribute("href"), /docs\/GETTING_STARTED\.md#see-the-formalisation-as-a-map$/);
     const mains = "the 1 main result (the proofs of accepted claims)";
     assert.match(await pg.locator("[data-cluster-note]").textContent(), new RegExp(`how many of them ${mains.replace(/[()]/g, "\\$&")} uses`));
     for (const row of await pg.locator(".clusters em").allTextContents()) assert.ok(row.includes(` used by ${mains}`), row);
+    await panel(pg, "Colours and layers");
     await pg.getByRole("button", { name: "Steps", exact: true }).click();
     assert.ok((await pg.locator("[data-ramp=steps]").textContent()).includes(`used by none of ${mains}`));
   });
@@ -180,6 +190,7 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
     const colours = () => scene(pg, (s) => Array.from(s.colors));
     const byCluster = await colours();
     const unreached = N.findIndex((_, k) => atlas.declarations.steps[k] == null);
+    await panel(pg, "Colours and layers");
     for (const [label, mode] of [["Steps", "steps"], ["Depth", "depth"], ["Cluster", "cluster"]]) {
       await pg.getByRole("button", { name: label, exact: true }).click();
       assert.equal(await pg.getByRole("button", { name: label, exact: true }).getAttribute("aria-pressed"), "true");
@@ -204,7 +215,11 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
       return s.A.name.filter((_, i) => { if (s.A.cluster[i] !== k) return false; const [x, y] = s.toScreen(i); return x > b.l && x < b.r && y > b.t && y < b.b; });
     }));
     assert.deepEqual(hidden, []);
+    // Labels are type over the map, each a text node.
+    assert.ok(await pg.locator(".map-labels .l-cluster").count() > 0);
+    assert.equal(await pg.locator(".map-labels span *").count(), 0);
     // Choosing a cluster brings it forward.
+    await panel(pg, "Clusters");
     await pg.locator(".clusters button").first().click();
     assert.equal(await scene(pg, (s) => s.state.focus), 0);
   });
@@ -214,6 +229,7 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
     await card(pg).waitFor();
     assert.equal(await card(pg).locator("h2").textContent(), "thm_bound");
     assert.equal(await card(pg).locator("[data-act=uses]").getAttribute("aria-pressed"), "true");
+    await panel(pg, "Colours and layers");
     assert.equal(await pg.getByRole("button", { name: "Depth", exact: true }).getAttribute("aria-pressed"), "true");
     // Following a name in the list is a step of the history; Back returns.
     const first = card(pg).locator("[data-list=uses] a").first();
@@ -228,14 +244,57 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
     assert.equal(await card(pg).count(), 0);
   });
 
-  await check("on a phone the map's options fold into a bar and the card is a bottom sheet", 390, async (pg) => {
+  await check("while the map is open the reader's header takes its look, and leaving gives the theme back", 1300, async (pg) => {
+    const ink = () => pg.locator(".shell-top").evaluate((e) => getComputedStyle(e).color);
+    const ground = () => pg.locator(".top").evaluate((e) => getComputedStyle(e).backgroundColor);
+    await pg.goto(`${base}#/r/${release}/read/T/${encodeURIComponent("T:thm:bound")}`);
+    await pg.waitForSelector(".claim-view h1");
+    const own = [await ink(), await ground()];
+    await pg.getByRole("link", { name: "Map", exact: true }).click();
+    await pg.waitForFunction(() => document.querySelector(".map-canvas")?.__scene);
+    assert.deepEqual([await ink(), await ground()], ["rgb(233, 238, 247)", "rgb(17, 27, 47)"], "the night sky's");
+    await pg.getByRole("button", { name: "Draw the map light, on paper" }).click();
+    assert.deepEqual([await ink(), await ground()], ["rgb(20, 26, 39)", "rgb(255, 255, 255)"], "the paper's");
+    await pg.getByRole("button", { name: "Draw the map dark, as a night sky" }).click();
+    await pg.goBack();
+    await pg.waitForSelector(".claim-view h1");
+    assert.deepEqual([await ink(), await ground()], own);
+  });
+
+  await check("a label on the map is whole, and none lies under the title and its tools", 1300, async (pg) => {
     await open(pg);
-    assert.equal(await pg.locator(".left .fold").first().isVisible(), false, "options folded");
-    const more = pg.getByRole("button", { name: "Show the map's options" });
-    await more.click();
-    assert.equal(await more.getAttribute("aria-expanded"), "true");
+    await pg.locator(".map-canvas").focus();
+    for (let k = 0; k < 5; k++) await pg.keyboard.press("+");
+    let seen = 0;
+    for (const key of ["ArrowRight", "ArrowDown", "ArrowRight", "ArrowDown", "ArrowRight", "ArrowDown"]) {
+      await pg.keyboard.press(key);
+      await frames(pg, 30);
+      const got = await pg.evaluate(() => {
+        const box = (e) => e.getBoundingClientRect();
+        const m = box(document.querySelector(".map-view")), t = box(document.querySelector(".col .title"));
+        return [...document.querySelectorAll(".map-labels span")].filter((e) => e.textContent).map((e) => {
+          const b = box(e);
+          return { text: e.textContent, whole: b.left >= m.left && b.right <= m.right && b.top >= m.top && b.bottom <= m.bottom,
+                   under: b.left < t.right && b.right > t.left && b.top < t.bottom && b.bottom > t.top };
+        });
+      });
+      seen += got.length;
+      for (const l of got) assert.ok(l.whole && !l.under, `${key}: ${JSON.stringify(l)}`);
+    }
+    assert.ok(seen > 0, "labels were shown");
+  });
+
+  await check("on a phone the map's tools open their panels on request and the card is a bottom sheet", 390, async (pg) => {
+    await open(pg);
+    assert.equal(await pg.locator(".col .pop").count(), 0, "no panel until asked for");
+    const colours = pg.getByRole("button", { name: "Colours and layers", exact: true });
+    await colours.click();
+    assert.equal(await colours.getAttribute("aria-expanded"), "true");
     assert.ok(await pg.getByRole("button", { name: "Depth", exact: true }).isVisible());
-    await more.click();
+    const p = await pg.locator(".col .pop").boundingBox();
+    assert.ok(p.x >= 0 && p.x + p.width <= 390, "the panel fits the screen");
+    await pg.keyboard.press("Escape");
+    await pg.locator(".col .pop").waitFor({ state: "detached" });
     await open(pg, "?decl=Toy.Acceptance.thm_bound");
     await card(pg).waitFor();
     await pg.waitForTimeout(900);
@@ -312,12 +371,14 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
     await card(pg).waitFor();
     assert.match(await card(pg).locator("[data-used-by]").textContent(), /^Used by .*Theorem 2\.5/);
     assert.equal(await card(pg).locator("[data-status]").count(), 0, "no status on a supporting declaration");
+    await panel(pg, "Colours and layers");
     const legend = await pg.locator("[data-ramp=claim]").textContent();
     assert.match(legend, /used by the declarations of a claim/);
     assert.equal(await pg.locator("[data-ramp=claim] [data-status]").count(), new Set(atlas.claims.map((c) => TOYCLAIMS.find((t) => t.id === c.id).status_code)).size);
     // Each cluster says how many claims have declarations in it.
     const k = atlas.clusters.list.findIndex((c) => c.label === "PaperSpec");
     const inPaperSpec = atlas.claims.filter((c) => c.declarations.some(([i]) => atlas.declarations.cluster[i] === k)).length;
+    await panel(pg, "Clusters");
     assert.match(await pg.locator(".clusters li", { hasText: "PaperSpec" }).textContent(), new RegExp(`· ${inPaperSpec} claims`));
   });
 
@@ -344,6 +405,7 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
     fs.writeFileSync(path.join(bare, "data/atlas.json"), JSON.stringify({ ...atlas, claims: [] }));
     await pg.goto(`${origin}/${dir}-noclaims/#/r/${release}/map?color=claim`);
     await pg.waitForFunction(() => document.querySelector(".map-canvas")?.__scene);
+    await panel(pg, "Colours and layers");
     assert.equal(await pg.getByRole("button", { name: "Claim", exact: true }).count(), 0);
     assert.equal(await pg.getByRole("button", { name: "Cluster", exact: true }).getAttribute("aria-pressed"), "true");
   });
@@ -459,6 +521,52 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
     assert.equal(await pg.locator("[data-caption]").count(), 0);
     assert.deepEqual(await visibleControls(pg), []);
   });
+
+  // The drawing against the prototype's (#817): the same synthetic document of 5,000
+  // declarations, drawn alone in each look at a laptop's width and a phone's, measured as the
+  // reference was (fixtures/map-reference.json says how it was made).
+  const REF = JSON.parse(fs.readFileSync(new URL("./fixtures/map-reference.json", import.meta.url), "utf8"));
+  const skyDir = `${dir}-sky`;
+  fs.cpSync(path.join(root, dir), path.join(root, skyDir), { recursive: true });
+  writeAtlas(path.join(root, skyDir), { declarations: REF.declarations, seed: REF.seed });
+  for (const look of ["dark", "light"]) for (const size of Object.keys(REF.sizes)) {
+    const [w, h] = REF.sizes[size];
+    await check(`the map's drawing matches the prototype's, ${look}, at ${w} px`, w, async (pg) => {
+      await pg.goto(`${origin}/${skyDir}/#/r/${release}/map?present=bare&theme=${look}`);
+      await pg.waitForSelector(".map-canvas[data-drawn]");
+      await pg.addStyleTag({ content: ".map-labels{display:none!important}" });
+      await pg.waitForTimeout(800);
+      const png = await pg.screenshot();
+      const got = await pg.evaluate(async (b64) => {
+        const img = new Image(); img.src = "data:image/png;base64," + b64; await img.decode();
+        const c = document.createElement("canvas"); c.width = img.width; c.height = img.height;
+        const x = c.getContext("2d"); x.drawImage(img, 0, 0);
+        const d = x.getImageData(0, 0, c.width, c.height).data, W = c.width, H = c.height;
+        const lum = (k) => 0.2126 * d[k] + 0.7152 * d[k + 1] + 0.0722 * d[k + 2];
+        const regions = [];
+        for (let ry = 0; ry < 3; ry++) for (let rx = 0; rx < 3; rx++) {
+          const ls = [];
+          for (let y = Math.floor(ry * H / 3); y < Math.floor((ry + 1) * H / 3); y += 2) for (let xx = Math.floor(rx * W / 3); xx < Math.floor((rx + 1) * W / 3); xx += 2) ls.push(lum(4 * (y * W + xx)));
+          ls.sort((a, b) => a - b);
+          regions.push({ mean: ls.reduce((s, v) => s + v, 0) / ls.length, peak: ls[Math.floor(0.995 * (ls.length - 1))] });
+        }
+        let sat = 0, all = 0;
+        for (let k = 0; k < d.length; k += 8) { all++; if (d[k] >= 250 || d[k + 1] >= 250 || d[k + 2] >= 250) sat++; }
+        return { ground: [d[0], d[1], d[2]], regions, saturated: sat / all };
+      }, png.toString("base64"));
+      const ref = REF.stats[`${look}-${size}`];
+      ref.ground.forEach((v, k) => assert.ok(Math.abs(got.ground[k] - v) <= 2, `ground ${got.ground} against ${ref.ground}`));
+      // Mean brightness within 2 levels or 5%, the brightest within 8%, in each ninth of the page.
+      ref.regions.forEach((r, k) => {
+        const g = got.regions[k];
+        assert.ok(Math.abs(g.mean - r.mean) <= Math.max(2, 0.05 * Math.abs(r.mean - ref.regions[2].mean)), `region ${k} mean ${g.mean.toFixed(2)} against ${r.mean}`);
+        assert.ok(Math.abs(g.peak - r.peak) <= Math.max(6, 0.08 * r.peak), `region ${k} peak ${g.peak.toFixed(1)} against ${r.peak}`);
+      });
+      assert.ok(Math.abs(got.saturated - ref.saturated) <= Math.max(0.0015, 0.3 * ref.saturated), `saturated share ${got.saturated} against ${ref.saturated}`);
+      // At a phone's width the middle is not burnt out.
+      if (w < 500) assert.ok(got.regions[4].peak < 250 || look === "light", `middle peak ${got.regions[4].peak}`);
+    }, h);
+  }
 
   // A browser without WebGL: every canvas refuses a WebGL context.
   const withoutWebGL = (pg) => pg.addInitScript(() => {
@@ -599,7 +707,7 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
   await check("with reduced motion the map jumps to a declaration instead of flying", 1300, async (pg) => {
     await pg.emulateMedia({ reducedMotion: "reduce" });
     await open(pg);
-    const box = pg.getByRole("combobox", { name: "Find a declaration on the map" });
+    const box = await findBox(pg);
     await box.fill("triangle");
     await box.press("Enter");
     await card(pg).waitFor();
@@ -695,5 +803,66 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
     assert.equal(await pg.getByRole("link", { name: "Map", exact: true }).count(), 0);
     await pg.goto(`${origin}/${dir}-none/#/r/${release}/map`);
     await pg.getByText(index.atlas_unavailable).waitFor();
+  });
+}
+
+// The Map view on the engine's own document: the site data `machinechecked build` writes for the
+// toy example (fixtures/toymap, made by fixtures/make_toymap.py).
+export async function toyMapTests({ check, origin, root, reader }) {
+  const dir = "toymap";
+  fs.cpSync(reader, path.join(root, dir), { recursive: true });
+  fs.cpSync(new URL("./fixtures/toymap/data", import.meta.url), path.join(root, dir, "data"), { recursive: true });
+  const index = JSON.parse(fs.readFileSync(path.join(root, dir, "data/index.json"), "utf8"));
+  const atlas = JSON.parse(fs.readFileSync(path.join(root, dir, index.atlas), "utf8"));
+  const text = JSON.parse(fs.readFileSync(path.join(root, dir, atlas.text), "utf8"));
+  const base = `${origin}/${dir}/#/r/${index.release}`;
+  const N = atlas.declarations.name;
+  const short = (n) => n.slice(n.lastIndexOf(".") + 1);
+  const card = (pg) => pg.locator(".map-card");
+  const panel = async (pg, name) => {
+    const b = pg.getByRole("button", { name, exact: true });
+    if ((await b.getAttribute("aria-expanded")) !== "true") await b.click();
+  };
+  const findBox = async (pg) => { await panel(pg, "Find a declaration"); return pg.getByRole("combobox", { name: "Find a declaration on the map" }); };
+
+  await check("the toy example's own map opens with what build wrote, and its search and card read it", 1300, async (pg) => {
+    const outside = [];
+    pg.on("request", (r) => { if (!r.url().startsWith(`${origin}/${dir}/`)) outside.push(r.url()); });
+    await pg.goto(`${base}/map`);
+    await pg.waitForSelector(".map-canvas[data-drawn]");
+    assert.match((await pg.locator(".counts").textContent()).replace(/\s+/g, " "),
+      new RegExp(`${atlas.counts.declarations.toLocaleString("en-US")} declarations · ${atlas.counts.dependencies.toLocaleString("en-US")} dependencies`));
+    await panel(pg, "Clusters");
+    assert.deepEqual(await pg.locator(".clusters li button > span").allTextContents(), atlas.clusters.list.map((c) => c.label));
+    if (atlas.main_results.star != null) assert.equal(await pg.locator(".map-labels .l-star").textContent(), short(N[atlas.main_results.star]));
+    const box = await findBox(pg);
+    await box.fill("thm_bound");
+    await pg.locator(".hits li").first().waitFor();
+    const want = N.findIndex((n) => n === "Toy.Acceptance.thm_bound");
+    const k = (await pg.locator(".hits small").allTextContents()).findIndex((t) => t.startsWith("Toy.Acceptance "));
+    for (let j = 0; j < k; j++) await box.press("ArrowDown");
+    await box.press("Enter");
+    await pg.waitForFunction((n) => document.querySelector(".map-card")?.dataset.decl === n && document.querySelector(".map-card .statement"), N[want]);
+    assert.equal(await card(pg).locator(".statement").textContent(), text.statement[want]);
+    assert.deepEqual(outside, []);
+  });
+
+  await check("on the toy example's own map, a status is exactly the one the claim's page shows", 1300, async (pg) => {
+    for (const c of atlas.claims) {
+      const i = c.declarations[0][0];
+      await pg.goto(`${base}/map?decl=${encodeURIComponent(N[i])}`);
+      const chip = card(pg).locator(`li[data-claim="${c.id}"] [data-status]`);
+      await chip.waitFor();
+      const onMap = { code: await chip.getAttribute("data-status"), words: (await chip.textContent()).trim() };
+      assert.equal(onMap.code, index.claims.find((x) => x.id === c.id).status_code, c.id);
+      await pg.goto(`${base}/claim/${encodeURIComponent(c.id)}`);
+      const head = pg.locator(".passport .chipbtn [data-status]").first();
+      await head.waitFor();
+      assert.equal(onMap.code, await head.getAttribute("data-status"), c.id);
+      await head.click();
+      const page = pg.locator(".passport .details .chip[data-status]").first();
+      await page.waitFor();
+      assert.deepEqual(onMap, { code: await page.getAttribute("data-status"), words: (await page.textContent()).trim() }, c.id);
+    }
   });
 }

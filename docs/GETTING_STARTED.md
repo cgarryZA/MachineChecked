@@ -13,7 +13,7 @@ You need a Lean project with a `lakefile`, Python 3.11 or later, and a working L
 lake build
 ```
 
-MachineChecked reads the built declarations and reports which modules need building. A library may keep its sources in a folder of its own (`srcDir` in `lakefile.toml` or `lakefile.lean`, written as a string or as strings joined with `/`); MachineChecked reads each module's source there.
+MachineChecked reads the built declarations and reports which modules need building. A library may keep its sources in a folder of its own (`srcDir` in `lakefile.toml` or `lakefile.lean`, written as a string or as strings joined with `/`); MachineChecked reads each module's source there. A library's modules are those its `roots` and `globs` name, as Lake defines them (a library `ToyExamples` with `roots = ["Demo"]` holds `Demo` and `Demo.*`), or those under its own name when it gives neither; when a `lakefile.lean` computes them, the build says so in a note.
 
 For a LaTeX paper, install TeX Live with `latexmk`. Some papers also need `xelatex` or `lualatex`. For a PDF, install Poppler (`pdftohtml`, `pdfinfo`). The web reader is included.
 
@@ -571,15 +571,26 @@ With submitted findings in a workspace, each unit also has a line counted in fin
 
 ## See the formalisation as a map
 
-When the build has mapped the Lean project, the header offers **Map**: every declaration of the
-project is a point, placed in a burst with the others of its module, and its link to the
-declaration it hangs from is drawn faintly. Drag to move, scroll or pinch to zoom; names appear
-once you zoom in.
+When the build has mapped the Lean project, the header offers **Map**: a night sky in which every
+declaration of the project is a point of light, placed in a burst with the others of its module,
+and every use a thread; the threads that hang each burst together are the brighter ones. Light
+adds up where the map is dense, and its brightness follows the zoom, so that a small screen is not
+washed out. **Light** draws the same map on paper; the choice is kept in this browser, and
+`&theme=dark` or `&theme=light` in the address chooses it. Drag to move, scroll or pinch to zoom;
+names appear once you zoom in.
 
-- **Find a declaration** searches names, the most used first, and flies to the one chosen.
-- **Colour by** cluster, by **steps** from the nearest main result, or by **depth** (the
-  longest chain of uses beneath a declaration). The main results are starred; **Grey what the
-  main results do not use**, **Every use** and **Longest chain** are on request.
+The map fills the window under its title and counts. A row of tools beside the title opens one
+panel at a time, and <kbd>Esc</kbd> closes it:
+
+- **Find a declaration** (or <kbd>/</kbd>) searches names, the most used first, and flies to the
+  one chosen.
+- **Colours and layers**: colour by cluster, by **steps** from the nearest main result, or by
+  **depth** (the longest chain of uses beneath a declaration). The main results are gold stars;
+  **Every use** is on by default, and **Grey what the main results do not use** and **Longest
+  chain** are on request.
+- **Clusters** lists the clusters and their sizes, and what is unused by the main results it
+  names; choose a cluster to bring it forward.
+- The last two tools are **Present** and the choice between the night sky and paper.
 - Choose a point to open its card: its docstring and statement, its kind, length, module and
   source at the commit the map was computed from, and what it uses (marking the uses in its
   statement) and what uses it. Each list, the shortest chain from a main result, everything it
@@ -703,7 +714,7 @@ In a Lake project with no paper, `view` and `build` show the map alone. `machine
 --all` prints the same measures from the last build, for scripts and agents
 ([AGENTS.md](AGENTS.md#the-map-what-rests-on-what)).
 
-An edge means that Lean's term for one declaration mentions the other. It does not show that a
+A dependency means that Lean's term for one declaration mentions the other. It does not show that a
 declaration states what the paper states: that takes a reviewer. The map changes no status.
 
 ## Share or publish

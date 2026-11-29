@@ -929,8 +929,9 @@ as its author gives it), `papers` (title; `id` and `version` when the paper is a
 example `arxiv:2601.01234` and `v2`, with `version` null when the audit pins an unpublished
 manuscript; `url`; `revision`; `paper_version`, below), `formalisation` (`repository` as
 `owner/repo` when the project's remote is on GitHub, `commit`, `toolchain`), `release`, `data` (the
-path of the manifest index, inside the directory), `issues` and `site_url`. It records what its
-author states; it is not evidence of anything by itself. A reader loading an audit from another
+path of the manifest index, inside the directory), `issues`, `site_url` and, when the reader
+carries the map of the formalisation, `map` (`data`, `text`, `release`, `layout`,
+`declarations`, `dependencies`; `audit.schema.json`). It records what its author states; it is not evidence of anything by itself. A reader loading an audit from another
 address takes every string in it and in its data as text, reads only files inside the audit's
 directory, and never offers to edit it.
 
