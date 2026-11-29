@@ -1192,6 +1192,62 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
     for (const n of used) assert.ok(said.includes(n), said);
   });
 
+  // The outer ring (#848): the outside declarations of the libraries not shown as maps.
+  await check("the outer ring is a layer, off until asked for, whose file is fetched only then", 1300, async (pg) => {
+    const asked = [];
+    pg.on("request", (r) => asked.push(new URL(r.url()).pathname));
+    await pg.goto(libHref());
+    await pg.waitForSelector(".map-canvas[data-drawn]");
+    await panel(pg, "Colours and layers");
+    const layer = pg.getByLabel("Outside the project");
+    assert.equal(await layer.isChecked(), false, "off by default");
+    await pg.waitForLoadState("networkidle");
+    assert.ok(!asked.some((u) => u.endsWith("/atlas-outside.json")), "nothing before the layer is on");
+    await layer.check();
+    await pg.waitForFunction(() => document.querySelector(".map-canvas").__scene.state.ring?.on.length > 0);
+    assert.equal(asked.filter((u) => u.endsWith("/atlas-outside.json")).length, 1);
+    const part = LIB.outside, d = part.declarations;
+    const ringNames = await scene(pg, (s) => s.state.ring.on.map((j) => j));
+    assert.deepEqual(new Set(ringNames.map((j) => d.name[j])), new Set(d.name.filter((n, j) => d.x[j] != null)));
+    assert.equal(ringNames.length, part.counts.ring);
+    // A chosen declaration's links to the ring, and only its.
+    const user = [...Array(ownN).keys()].find((i) => { for (let e = part.uses.offsets[i]; e < part.uses.offsets[i + 1]; e++) if (d.x[part.uses.targets[e]] != null) return true; return false; });
+    const want = []; for (let e = part.uses.offsets[user]; e < part.uses.offsets[user + 1]; e++) if (d.x[part.uses.targets[e]] != null) want.push(part.uses.targets[e]);
+    await pg.goto(libHref(`?decl=${encodeURIComponent(LIB.own.names[user])}`));
+    await card(pg).waitFor();
+    await panel(pg, "Colours and layers");
+    await pg.getByLabel("Outside the project").check();
+    await pg.waitForFunction(() => document.querySelector(".map-canvas").__scene.state.ring?.on.length > 0);
+    assert.deepEqual(await scene(pg, (s) => s.state.ring.links.map(([, j]) => j).sort()), want.slice().sort());
+  });
+
+  await check("a point of the ring opens a card that says it is outside the project, with what uses it", 1300, async (pg) => {
+    await pg.goto(libHref());
+    await pg.waitForSelector(".map-canvas[data-drawn]");
+    await panel(pg, "Colours and layers");
+    await pg.getByLabel("Outside the project").check();
+    await pg.waitForFunction(() => document.querySelector(".map-canvas").__scene.state.ring?.on.length > 0);
+    await pg.keyboard.press("Escape");
+    // The whole map is shown again, the ring with it.
+    await frames(pg, 2);
+    await pg.waitForFunction(() => !document.querySelector(".map-canvas").__scene.anim);
+    const part = LIB.outside, d = part.declarations;
+    const j = d.name.findIndex((n) => n.startsWith("Dep."));
+    const at = await scene(pg, (s, k) => s.ringAt(s.state.ring, k), j);
+    const size = await pg.locator(".map-canvas").boundingBox();
+    assert.ok(at[0] > 0 && at[1] > 0 && at[0] < size.width && at[1] < size.height, `the ring is in view: ${at}`);
+    const box = await pg.locator(".map-canvas").boundingBox();
+    await pg.mouse.click(box.x + at[0], box.y + at[1]);
+    const c = pg.locator(".ring-card");
+    await c.waitFor();
+    assert.equal(await c.getAttribute("data-ring"), d.name[j]);
+    assert.match(await c.locator("[data-ring-says]").textContent(), /of the library Dep: outside the project, and not part of this audit\./);
+    const users = []; for (let e = part.used_by.offsets[j]; e < part.used_by.offsets[j + 1]; e++) users.push(LIB.own.names[part.used_by.targets[e]]);
+    assert.deepEqual(new Set(await c.locator("[data-ring-users] a").evaluateAll((as) => as.map((a) => a.title))), new Set(users));
+    // Its links go to what uses it.
+    assert.equal(await scene(pg, (s) => s.state.ring.links.length), users.length);
+  });
+
   for (const [name, change, said] of [
     ["missing", null, "could not be shown: " ],
     ["schema", (d) => ({ ...d, declarations: { ...d.declarations, x: d.declarations.x.slice(1) } }), "does not match the atlas document's schema: its column x is not as an atlas document has it"],

@@ -255,6 +255,45 @@
     remember();
   }
   const libraryOf = (i) => (A?.libraries && A.lib ? A.libraries[A.lib[i]] : null);
+
+  // ---- the outer ring (#848) --------------------------------------------------------------
+  // A layer, off by default: the declarations outside the project its declarations use, of the
+  // libraries not shown as maps, where the outside part places them. The part is fetched when the
+  // layer is first switched on.
+  let ringOn = $state(false), ringChosen = $state(-1);
+  $effect(() => { if (ringOn && baseA) untrack(() => loadOutside()); });
+  // The ring drawn or put away, the whole map is shown again, unless the reader has moved it.
+  let ringShown = false;
+  $effect(() => {
+    const has = !!ring;
+    if (has === ringShown) return;
+    ringShown = has;
+    untrack(() => tick().then(() => { if (scene && !scene.moved) scene.fit(); }));
+  });
+  const outsideLibraryOf = (j) => outside?.libraries.find((L) => j >= L.from && j < L.from + L.size) || null;
+  const ring = $derived.by(() => {
+    if (!ringOn || !outside) return null;
+    const d = outside.declarations, shownNames = new Set(libs.filter((r) => r.on).map((r) => r.library));
+    const on = [];
+    for (const L of outside.libraries) {
+      if (shownNames.has(L.name)) continue;
+      for (let j = L.from; j < L.from + L.size; j++) if (d.x[j] != null) on.push(j);
+    }
+    const isOn = new Set(on), links = [], u = outside.uses, b = outside.used_by;
+    if (selected >= 0 && selected < baseA.n && !(A.lib && A.lib[selected] !== 0)) {
+      for (let e = u.offsets[selected]; e < u.offsets[selected + 1]; e++) if (isOn.has(u.targets[e])) links.push([selected, u.targets[e]]);
+    }
+    if (ringChosen >= 0) for (let e = b.offsets[ringChosen]; e < b.offsets[ringChosen + 1]; e++) links.push([b.targets[e], ringChosen]);
+    return { x: d.x, y: d.y, apart_x: d.apart_x, apart_y: d.apart_y, on, chosen: ringChosen, links };
+  });
+  // A ring point's card: what is known of it, and the project's declarations that use it.
+  const ringCard = $derived.by(() => {
+    if (ringChosen < 0 || !outside) return null;
+    const d = outside.declarations, b = outside.used_by, j = ringChosen;
+    const users = [];
+    for (let e = b.offsets[j]; e < b.offsets[j + 1]; e++) users.push({ i: b.targets[e], statement: !!b.statement[e] });
+    return { name: d.name[j], kind: outside.kinds[d.kind[j]], module: outside.modules[d.module[j]], library: outsideLibraryOf(j)?.name ?? "", users };
+  });
   // The names a map uses of another that the other's map does not have, with both maps' commits:
   // the maps may be of different revisions.
   const notFound = $derived(A?.libraries ? A.libraries.flatMap((L) => L.notFound.map((nf) => {
@@ -284,7 +323,8 @@
     let s;
     try {
       s = code.createScene(host, A, {
-        onSelect: (i) => select(i, false),
+        onSelect: (i) => { ringChosen = -1; select(i, false); },
+        onRing: (j) => { ringChosen = j; select(-1, false); },
         onHover: (i, x, y) => { hover = i >= 0 ? { i, x, y } : null; },
         onKey: mapKey,
         onLost: () => { noGL = "The browser stopped drawing the map, so its declarations are listed instead."; },
@@ -317,7 +357,7 @@
   $effect(() => { claimFor = route.forClaim; });
   const focusClaim = $derived(join && claimFor ? join.highlight(claimFor) : null);
   const highlight = $derived(gotEdges >= 0 && A && selected >= 0 && act ? A.highlight(act, selected) : focusClaim ? focusClaim : A && chain ? A.longestChain() : null);
-  $effect(() => { scene?.set({ mode, labels, edges, grey, focus, selected, highlight, claimKind: join?.kind, changes: cmp }); });
+  $effect(() => { scene?.set({ mode, labels, edges, grey, focus, selected, highlight, claimKind: join?.kind, changes: cmp, ring }); });
   // Opened for a claim, the map fits what it shows.
   let flownFor = null;
   $effect(() => {
@@ -707,6 +747,7 @@
           <div class="checks">
             <label><input type="checkbox" bind:checked={labels} /> Labels</label>
             <label><input type="checkbox" bind:checked={edges} disabled={!budget.all} /> Every use</label>
+            {#if hasOutside}<label><input type="checkbox" bind:checked={ringOn} /> Outside the project</label>{/if}
             {#if !budget.all}<p class="small muted" data-edge-budget>{budget.reason}</p>{/if}
             <label><input type="checkbox" bind:checked={chain} disabled={!A.chain.length} onchange={() => { if (chain) tick().then(() => scene?.fitTo(A.chain)); }} /> Longest chain</label>
             <label><input type="checkbox" bind:checked={grey} disabled={!hasMain} /> Grey what the main results do not use</label>
@@ -831,6 +872,19 @@
       {#if selected >= 0}
         <MapCard {A} {index} text={cardText} {textError} library={selected >= 0 && A.lib && A.lib[selected] > 0 ? libraryOf(selected) : null} i={selected} {act} {setAct} {hrefOf} {swatch} {basis} {join} {claimHref} {edgesGot} change={changeOf} {claimLink} sinceRelease={cmp?.from}
           {table} go={(j) => select(j, true, true)} close={() => select(-1, false)} />
+      {:else if ringCard}
+        <section class="card map-card ring-card" aria-label={`Declaration ${ringCard.name}`} data-ring={ringCard.name}>
+          <div class="cf-top"><h2>{ringCard.name.slice(ringCard.name.lastIndexOf(".") + 1)}</h2>
+            <button class="close" type="button" aria-label="Close" onclick={() => (ringChosen = -1)}>×</button></div>
+          <div class="ns">{ringCard.name}</div>
+          <p class="small" data-ring-says>{ringCard.kind} in {ringCard.module}, of the library {ringCard.library}: outside the project, and not part of this audit.</p>
+          <p class="small">Used by {plural(ringCard.users.length, "declaration")} of the project:</p>
+          <ul class="list" data-ring-users>
+            {#each ringCard.users as u (u.i)}
+              <li><a href={hrefOf(u.i)} onclick={(e) => { e.preventDefault(); ringChosen = -1; select(u.i, true, true); }} title={A.name[u.i]}>{A.short[u.i]}</a>{#if u.statement}<small>in its statement</small>{/if}</li>
+            {/each}
+          </ul>
+        </section>
       {:else if claimFor}
         <section class="card claim-focus" aria-label="Claim shown on the map" data-claim={claimFor}>
           {#if focusClaim}
@@ -886,6 +940,7 @@
     --st-unspecified: #8d8a82; --st-out-of-scope: #c9c5bb; --tier-violation: #b33a3a; --tier-warning: #8a5b14; --tier-obligation: #2f5f9e;
     color-scheme: light;
   }
+  .ring-card .ns { font: 11.5px var(--mono); color: var(--faint); overflow-wrap: anywhere; margin-top: 2px; }
   .part-error { position: absolute; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 4; max-width: min(640px, calc(100% - 32px));
     margin: 0; padding: 8px 12px; border-radius: 6px; background: var(--map-glass); border: 1px solid var(--st-malformed); color: var(--text); }
   .map-canvas {

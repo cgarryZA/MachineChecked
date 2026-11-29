@@ -360,7 +360,13 @@ class Scene {
 
   // The view that shows the whole map inside the padding the owner's panels leave.
   fitted() {
-    const b = this.A.at[this.apart ? 1 : 0].bounds, p = this.pad;
+    const own = this.A.at[this.apart ? 1 : 0].bounds, p = this.pad;
+    // With the outer ring drawn, the whole map is the ring too.
+    const R = this.state.ring, b = { ...own };
+    if (R) for (const j of R.on) {
+      const x = this.apart ? R.apart_x[j] : R.x[j], y = this.apart ? R.apart_y[j] : R.y[j];
+      b.x0 = Math.min(b.x0, x); b.x1 = Math.max(b.x1, x); b.y0 = Math.min(b.y0, y); b.y1 = Math.max(b.y1, y);
+    }
     const fw = Math.max(120, this.w - p.l - p.r), fh = Math.max(120, this.h - p.t - p.b);
     const scale = Math.min(fw / Math.max(1e-3, b.x1 - b.x0), fh / Math.max(1e-3, b.y1 - b.y0));
     const cx = (b.x0 + b.x1) / 2 - (p.l - p.r) / 2 / scale, cy = (b.y0 + b.y1) / 2 - (p.t - p.b) / 2 / scale;
@@ -589,7 +595,8 @@ class Scene {
       this.overlay.style.cursor = "";
       if (was && pts.size === 0 && down && down.moved < 6 && e.type === "pointerup") {
         const [x, y] = local(e);
-        this.cb.onSelect?.(this.pick(x, y));
+        const i = this.pick(x, y), j = i < 0 && this.state.ring ? this.pickRing(x, y) : -1;
+        if (j >= 0) this.cb.onRing?.(j); else this.cb.onSelect?.(i);
       }
       if (pts.size === 0) down = null;
     };
@@ -662,6 +669,7 @@ class Scene {
     // A comparison with an earlier release: what depends on a change quietly, then each
     // declaration added, changed or moved, and each removed one where the earlier map had it.
     if (s.changes) this.drawChanges(s.changes);
+    if (s.ring) this.drawRing(s.ring);
     // The main results: small gold stars, the first larger, with a faint glow in the dark.
     for (const m of this.A.main) {
       const big = m === this.A.star;
@@ -691,6 +699,41 @@ class Scene {
       const x = (wx - v.cx) * v.scale + this.w / 2, y = (wy - v.cy) * v.scale + this.h / 2;
       if (on(x, y)) drawMark(ctx, "removed", x, y, col.removed);
     }
+  }
+
+  // The outer ring (#848): the declarations outside the project its declarations use, of the
+  // libraries not shown as maps, dimmer than the project's own; the links of the declaration
+  // chosen only. `ring`: {x, y, apart_x, apart_y, on (the ones drawn), chosen (a ring point or
+  // -1), links ([project declaration, ring point] pairs)}.
+  ringAt(R, j) {
+    const t = this.mixT, v = this.view;
+    const wx = R.x[j] + (R.apart_x[j] - R.x[j]) * t, wy = R.y[j] + (R.apart_y[j] - R.y[j]) * t;
+    return [(wx - v.cx) * v.scale + this.w / 2, (wy - v.cy) * v.scale + this.h / 2];
+  }
+  drawRing(R) {
+    const ctx = this.ctx, ink = this.T.text, on = (x, y) => x > -10 && y > -10 && x < this.w + 10 && y < this.h + 10;
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = css(ink, 0.35);
+    for (const [i, j] of R.links) {
+      const [x0, y0] = this.toScreen(i), [x1, y1] = this.ringAt(R, j);
+      ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+    }
+    ctx.fillStyle = css(ink, 0.32);
+    for (const j of R.on) {
+      const [x, y] = this.ringAt(R, j);
+      if (!on(x, y)) continue;
+      ctx.beginPath(); ctx.arc(x, y, 1.6, 0, 2 * Math.PI); ctx.fill();
+    }
+    if (R.chosen >= 0) {
+      const [x, y] = this.ringAt(R, R.chosen);
+      ctx.beginPath(); ctx.arc(x, y, 6, 0, 2 * Math.PI); ctx.lineWidth = 1; ctx.strokeStyle = css(ink, 0.86); ctx.stroke();
+    }
+  }
+  pickRing(px, py) {
+    const R = this.state.ring;
+    let best = -1, bestD = 7;
+    for (const j of R.on) { const [x, y] = this.ringAt(R, j), d = Math.hypot(x - px, y - py); if (d < bestD) { bestD = d; best = j; } }
+    return best;
   }
 
   drawChain(nodes, gain) {

@@ -72,7 +72,7 @@ def main() -> None:
         {"library": "ToyCore", "atlas": caddress, "package": "toycore", "url": "https://example.org/toycore.git", "commit": core_project["commit"]}])
     validate(base_part, "atlas-outside")
     write_json(nsite / "data" / "atlas-outside.json", base_part, indent=None)
-    base_doc["outside"] = "data/atlas-outside.json"
+    base_doc["outside"] = "data/atlas-outside.json"   # as the engine's build writes it
     write_json(nsite / "data" / "atlas.json", base_doc, indent=None)
     write_json(nsite / "data" / "index.json", {"schema": "prooflens/manifest@1", "release": "r-toybase-0001",
                                                "project": base_project, "atlas": "data/atlas.json",
@@ -103,6 +103,9 @@ def main() -> None:
         {"library": "ToyBase", "atlas": address, "package": "toybase", "url": "https://example.org/toybase.git", "commit": base_project["commit"]}], ring=True)
     validate(part, "atlas-outside")
     write_json(data / "atlas-outside.json", part, indent=None)
+    # The map names its outside part, as the engine's build writes it.
+    doc["outside"] = "data/atlas-outside.json"
+    write_json(data / "atlas.json", doc, indent=None)
     index["atlas"] = "data/atlas.json"
     index["atlas_outside"] = "data/atlas-outside.json"
     for k in ("atlas_unavailable", "atlas_outside_unavailable", "atlas_changes"):
