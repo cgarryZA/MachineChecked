@@ -601,6 +601,17 @@ panel at a time, and <kbd>Esc</kbd> closes it:
   Latin characters only: any other character in a name is written as "?". The PDF names the
   release and the project's commit in its document information. It is not offered where the
   map is shown inside another page.
+- **Save the map as an image** writes the same page as a PNG: the PDF and the image are drawn
+  from one description of it, so they show the same marks, the same labels in the same places
+  and the same caption. The image is three pixels to a point of the PDF, or fewer so that it
+  stays under nine million pixels, which a phone can make: a map of 5,000 declarations is about
+  2,600 by 3,000 pixels and 10 to 13 MB, made in 3 to 8 seconds in a headless browser drawing
+  in software. In the dark look light adds up in it as on the screen, and its type is in the
+  reader's own faces, so any character the reader shows is written. A mark fainter than a file
+  can hold (one part in eighty in an image, in 250 in a PDF) is drawn at that faintest or left
+  out, by a fixed rule, so that as many are drawn as give the same light. The image names the
+  release and the project's commit in its text chunks, as `machinechecked image` does. It is
+  not offered where the map is shown inside another page.
 - The last two tools are **Present** and the choice between the night sky and paper.
 - Choose a point to open its card: its docstring and statement, its kind, length, module and
   source at the commit the map was computed from, and what it uses (marking the uses in its

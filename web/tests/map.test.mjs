@@ -335,13 +335,95 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
     });
   }
 
-  await check("the PDF is not offered where the map is shown inside another page", 1300, async (pg) => {
+  await check("the PDF and the image are not offered where the map is shown inside another page", 1300, async (pg) => {
     await pg.setContent(`<iframe src="${mapHref()}" style="width:1200px;height:800px"></iframe>`);
     const f = pg.frames().find((x) => x !== pg.mainFrame());
     await f.waitForFunction(() => document.querySelector(".map-canvas")?.__scene);
-    assert.equal(await f.locator(".pdf-btn").count(), 0);
+    assert.equal(await f.locator(".pdf-btn, .png-btn").count(), 0);
     await open(pg);
     assert.equal(await pg.locator(".pdf-btn").count(), 1);
+    assert.equal(await pg.locator(".png-btn").count(), 1);
+  });
+
+  // The image the page paints (lib/map/mappng.js), from the same description as the PDF.
+  const pngText = (b) => {
+    const out = {};
+    for (let at = 8; at < b.length;) {
+      const n = b.readUInt32BE(at), kind = b.toString("latin1", at + 4, at + 8);
+      if (kind === "tEXt") { const [k, v] = b.toString("latin1", at + 8, at + 8 + n).split("\0"); out[k] = v; }
+      at += 12 + n;
+    }
+    return out;
+  };
+  const caption = `${atlas.project.name.replace(/\s+/g, "")}`;
+  for (const look of ["dark", "light"]) for (const view of ["together", "apart"]) {
+    await check(`the map saves itself as an image with its caption, ${look}, ${view}`, 1300, async (pg) => {
+      await open(pg, `?theme=${look}${view === "apart" ? "&view=apart" : ""}`);
+      const [dl] = await Promise.all([pg.waitForEvent("download"), pg.getByRole("button", { name: "Save the map as an image" }).click()]);
+      const slug = atlas.project.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+      assert.equal(dl.suggestedFilename(), `${slug}-atlas${view === "apart" ? "-apart" : ""}${look === "light" ? "-light" : ""}.png`);
+      const bytes = fs.readFileSync(await dl.path());
+      assert.equal(bytes.toString("latin1", 1, 4), "PNG");
+      const [w, h] = [bytes.readUInt32BE(16), bytes.readUInt32BE(20)];
+      const made = await pg.evaluate(() => { const p = document.querySelector(".map-canvas").__picture; return { kind: p.kind, W: p.picture.W, H: p.picture.H, width: p.width, height: p.height, texts: p.picture.texts.map((t) => t.s) }; });
+      assert.equal(made.kind, "png");
+      // Three pixels to a point, or as many as keep it under nine million pixels.
+      const f = Math.min(3, Math.sqrt(9e6 / (made.W * made.H)));
+      assert.deepEqual([w, h], [Math.round(made.W * f), Math.round(made.H * f)]);
+      assert.ok(w * h <= 9e6 + 2 * (w + h), `${w} × ${h}`);
+      // The caption: in the description, and in the image's text with the release and commit.
+      assert.ok(made.texts.includes(atlas.project.name));
+      const counts = `${atlas.counts.declarations.toLocaleString("en-US")} DECLARATIONS · ${atlas.counts.dependencies.toLocaleString("en-US")} DEPENDENCIES`;
+      assert.ok(made.texts.some((t) => t.startsWith(counts)), made.texts.join(" | "));
+      const text = pngText(bytes);
+      assert.equal(text["machinechecked:release"], release);
+      assert.equal(text["machinechecked:commit"], atlas.project.commit);
+      assert.ok(text.Description.startsWith(`${atlas.counts.declarations} declarations · ${atlas.counts.dependencies} dependencies`), text.Description);
+      // Not blank: the opened image has its ground and many other colours, light on dark or
+      // dark on light as the look is.
+      const seen = await pg.evaluate(async (b64) => {
+        const img = new Image(); img.src = "data:image/png;base64," + b64; await img.decode();
+        const c = document.createElement("canvas"); c.width = img.width; c.height = img.height;
+        const x = c.getContext("2d"); x.drawImage(img, 0, 0);
+        const d = x.getImageData(0, 0, c.width, c.height).data, colours = new Set();
+        let lo = 255, hi = 0;
+        for (let k = 0; k < d.length; k += 16) { const l = 0.2126 * d[k] + 0.7152 * d[k + 1] + 0.0722 * d[k + 2]; lo = Math.min(lo, l); hi = Math.max(hi, l); colours.add((d[k] << 16) | (d[k + 1] << 8) | d[k + 2]); }
+        const corner = 0.2126 * d[0] + 0.7152 * d[1] + 0.0722 * d[2];
+        return { w: img.width, h: img.height, colours: colours.size, lo, hi, corner };
+      }, bytes.toString("base64"));
+      assert.deepEqual([seen.w, seen.h], [w, h]);
+      assert.ok(seen.colours > 200, `colours: ${seen.colours}`);
+      assert.ok(seen.hi - seen.lo > 120, `contrast: ${seen.lo}–${seen.hi}`);
+      assert.ok(look === "dark" ? seen.corner < 40 : seen.corner > 200, `ground: ${seen.corner}`);
+    });
+  }
+
+  await check("the PDF and the image are written from one description: the same counts, the same labels in the same places", 1300, async (pg) => {
+    await open(pg, "?decl=Toy.Acceptance.thm_bound&hl=uses");
+    await card(pg).waitFor();
+    const save = async (name) => {
+      const [dl] = await Promise.all([pg.waitForEvent("download"), pg.getByRole("button", { name }).click()]);
+      return { bytes: fs.readFileSync(await dl.path()), made: await pg.evaluate(() => document.querySelector(".map-canvas").__picture.picture) };
+    };
+    const pdf = await save("Save the map as a PDF"), png = await save("Save the map as an image");
+    const place = (P) => ({ W: P.W, H: P.H, texts: P.texts.map((t) => [t.s, Math.round(t.x * 100), Math.round(t.y * 100), t.face, t.size]) });
+    assert.deepEqual(place(png.made), place(pdf.made), "one description");
+    // The PDF says what the description says, where it says it.
+    const doc = await pdfjs.getDocument({ data: new Uint8Array(pdf.bytes), isEvalSupported: false, verbosity: 0 }).promise;
+    const items = (await (await doc.getPage(1)).getTextContent()).items.filter((t) => t.str.trim());
+    const H = pdf.made.H, at = new Map();
+    for (const t of items) { const k = `${Math.round(t.transform[4])}|${Math.round(H - t.transform[5])}`; at.set(k, (at.get(k) || "") + t.str); }
+    for (const t of pdf.made.texts) {
+      const k = `${Math.round(t.x)}|${Math.round(t.y + 0.34 * t.size)}`;
+      assert.ok(at.has(k), `${t.s} at ${k}`);
+      // (A label is written twice: its edge of the ground's colour, then itself.)
+      const one = t.s.replace(/\s+/g, "").replace(/[^\x20-\xff]/g, "");
+      assert.equal(at.get(k).replace(/\s+/g, "").replace(/\?/g, ""), t.edge ? one + one : one, t.s);
+    }
+    // And the image names the same counts.
+    const said = pngText(png.bytes).Description;
+    assert.ok(pdf.made.texts.some((t) => t.s === said.toUpperCase()), said);
+    await doc.destroy();
   });
 
   await check("?view=apart opens the map apart, and a chosen declaration stays in the middle as it moves", 1300, async (pg) => {
