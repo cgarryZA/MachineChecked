@@ -434,7 +434,8 @@ def _view_full(a):
         from_reader(cfg, req, _web_dist(a.web))
 
     serve(res["site"], a.port, None, not a.no_browser, on_symbol=on_symbol,
-          api=_with_uses(api(cfg.out_dir, res["site"] / "data", cfg.lean_root), cfg.lean_root,
+          api=_with_uses(api(cfg.out_dir, res["site"] / "data", cfg.lean_root, cfg.root),
+                         cfg.lean_root,
                          res["site"] / "data"))
 
 
@@ -679,6 +680,9 @@ class _Workspaces:
         self.a = a
         self.work, self.root = _built_work(a)
         self.snap = _last_build(self.work)
+        # The project whose shared work (`shared_work.py`) is read and written: the full
+        # assessment's configuration directory, else the Lean project.
+        self.project = _load_full(a).root if _assurance_config(a) else self.root
 
     def reviewer(self):
         from . import review_cli as rc
@@ -723,7 +727,7 @@ def _workspace_show(a, w: _Workspaces) -> None:
         claim = w.snap.resolve_claim(a.claim)
     ws = wsp.read(p)
     v = wsp.view(ws, w.snap, claim, w.root, check_facts=a.action == "show",
-                 workspaces=wsp.list_all(w.work))
+                 workspaces=wsp.list_all(w.work), project=w.project)
     if a.action == "show" and ws.get("version_maps"):
         # The findings each version map it keeps reopens, for the maps to this build.
         from .reopen import for_site
@@ -831,10 +835,94 @@ def _workspace_main(a, w: _Workspaces) -> None:
     print("`machinechecked compare --query impact NAME` traces from these")
 
 
+def _publication(a, w: _Workspaces):
+    """The publication settings of each claim's paper, as an export applies them: the
+    configuration's in a full assessment; everything in zero configuration, whose audit
+    publishes its source, Lean and reviews."""
+    from .config import Publish
+    if _assurance_config(a):
+        cfg = _load_full(a)
+        pubs = {p.id: p.publish for p in cfg.papers}
+        return lambda cid: pubs.get(((w.snap.chunk(cid) if w.snap and cid else None) or {})
+                                    .get("paper"), Publish())
+    everything = Publish(pdf=True, source_text=True, lean=True, reviews=True)
+    return lambda cid: everything
+
+
+def _workspace_share(a, w: _Workspaces) -> None:
+    """`workspace share`: write the submitted findings chosen (by claim or by id) and what they
+    rest on into a file of `machinechecked-work/`, to be committed; it says whose name and
+    which records it writes."""
+    from . import shared_work as sw
+    from . import workspace as wsp
+    p = w.path()
+    ws = wsp.read(p)
+    claims = [w.snap.resolve_claim(c) for c in a.claim] if a.claim and w.snap else a.claim
+    doc = sw.share(ws, _publication(a, w), claims, a.finding,
+                   (w.snap.index or {}).get("release") if w.snap else None)
+    out = Path(a.out) if a.out else sw.directory(w.project) / f"{ws['id']}.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(doc, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+    c = doc["contributor"]
+    kinds: dict[str, int] = {}
+    for r in doc["records"].values():
+        kinds[r["kind"]] = kinds.get(r["kind"], 0) + 1
+    print(f"wrote {out}: shared work of {c.get('name') or c.get('id')} ({c.get('id')}), "
+          f"workspace {ws['id']}")
+    print("  " + ", ".join(f"{n} {k}(s)" for k, n in sorted(kinds.items()))
+          + f" on {', '.join(doc['claims'])}:")
+    for rid, r in doc["records"].items():
+        if r["kind"] == "finding":
+            print(f"    finding {rid} on {r['claim']}"
+                  + (" (withheld: " + ", ".join(r["withheld"]) + ")" if r.get("withheld") else ""))
+    print("  It is meant to be committed: anyone with the repository sees your name and these "
+          "records. Nothing else of your workspace is in it.")
+
+
+def _workspace_shared(a, w: _Workspaces) -> None:
+    """`workspace shared [FILE]`: the project's shared work, or one file of it, read-only."""
+    from . import shared_work as sw
+    if not a.file:
+        rows = sw.found(w.project)
+        if a.json:
+            return _print_json({"schema": "prooflens/shared-work-list@1", "shared": rows})
+        for r in rows:
+            if r.get("error"):
+                print(f"{r['file']}: {r['error']}")
+                continue
+            c = r["contributor"]
+            print(f"{r['file']}: {c.get('name') or c.get('id')} ({c.get('id')}), "
+                  f"{r['findings']} finding(s) on {', '.join(r['claims'])}")
+        if not rows:
+            print(f"no shared work in {sw.DIR}/")
+        return
+    doc = sw.read(Path(a.file))
+    if a.json:
+        return _print_json({**doc, "digest": sw.digest(doc)})
+    print("\n".join(sw.lines(doc)))
+
+
+def _workspace_continue(a, w: _Workspaces) -> None:
+    """`workspace continue FILE`: bring shared work into your own informed workspace."""
+    from . import shared_work as sw
+    res = sw.continue_(Path(a.file), sw.read(Path(a.file)), w.path(), a.reviewer)
+    if a.json:
+        return _print_json(res)
+    c = res["contributor"]
+    print(f"workspace {res['workspace']}: {len(res['added'])} record(s) of "
+          f"{c.get('name') or c.get('id')} added, {len(res['unchanged'])} already here"
+          + (f", {len(res['conflicts'])} kept as conflicts (yours unchanged): "
+             + ", ".join(res["conflicts"]) if res["conflicts"] else ""))
+    if res["added"] or res["conflicts"]:
+        print("  your workspace records that you have seen these claims' prior "
+              "interpretations; each record keeps its author")
+
+
 WORKSPACE_ACTIONS = {"list": _workspace_list, "open": _workspace_show, "show": _workspace_show,
                      "update": _workspace_update, "suggest": _workspace_suggest,
                      "main": _workspace_main, "export": _workspace_export,
-                     "import": _workspace_import}
+                     "import": _workspace_import, "share": _workspace_share,
+                     "shared": _workspace_shared, "continue": _workspace_continue}
 
 
 def cmd_workspace(a):
@@ -1494,6 +1582,9 @@ def _check_full_selected(a, cfg, res, added, reused) -> tuple[dict, list[dict], 
     out, claims, failed = _check_full_json(a, cfg, res, added)
     out["reused"] = reused
     out["reading_choices"] = _reading_choices(cfg.out_dir, cfg.root)
+    # The work collaborators shared on purpose (`shared_work.py`).
+    from .shared_work import found as shared_found
+    out["shared"] = shared_found(cfg.root)
     out["same_family_accepted"] = _family_accepted(cfg, res["evidence"])
     extra: dict = {}
     picked = _picked(a, res["index"]["claims"], res["release"])
@@ -1627,13 +1718,20 @@ def _check_simple_json(a, root: Path, view: dict) -> tuple[dict, list[dict], boo
               for d in body.get("module_docs", [])]
            + _reference_warnings(num),
            "numbering": num,
-           "reading_choices": _reading_choices(_work_of(root), root)}
+           "reading_choices": _reading_choices(_work_of(root), root),
+           "shared": _shared_work(root)}
     return out, claims, any(l["class"] != "proved" for c in claims for l in c["links"])
 
 
 def _work_of(root: Path) -> Path:
     from .config import work_dir_name
     return root / work_dir_name(root)
+
+
+def _shared_work(root: Path | None) -> list[dict]:
+    """The work collaborators shared on purpose in the project (`shared_work.found`)."""
+    from .shared_work import found
+    return found(root)
 
 
 def _reading_choices(work: Path, root: Path | None) -> list[dict]:
@@ -3551,12 +3649,28 @@ def _add_workspace(sub) -> None:
                                    "requirement (printed as operations, or saved with --apply)",
                         "export": "write a workspace as one file",
                         "import": "bring in an exported workspace",
+                        "share": "share chosen submitted findings with the project's "
+                                 "collaborators: a file of machinechecked-work/ to commit",
+                        "shared": "the project's shared work, or one file of it (read-only)",
+                        "continue": "bring shared work into your own informed workspace",
                         "main": "save the paper's main results, which `compare --query impact` "
                                 "traces from (without NAME: show them)"}.items():
         sp = wss.add_parser(name, help=help_)
         if name in ("update", "import"):
             sp.add_argument("file", help="a JSON file, or - for standard input")
-        if name in ("open", "show", "update", "export", "suggest", "main"):
+        if name in ("shared", "continue"):
+            sp.add_argument("file", nargs="?" if name == "shared" else None,
+                            help="a file of machinechecked-work/")
+        if name == "share":
+            sp.add_argument("--claim", action="append",
+                            help="share the submitted findings on this claim (repeatable)")
+            sp.add_argument("--finding", action="append",
+                            help="share this submitted finding (repeatable)")
+            sp.add_argument("--out", help="the file (default: machinechecked-work/<workspace "
+                                          "id>.json)")
+        if name in ("shared", "continue"):
+            sp.add_argument("--json", action="store_true")
+        if name in ("open", "show", "update", "export", "suggest", "main", "share", "continue"):
             sp.add_argument("--id", help="the workspace (default: yours)")
         if name == "main":
             sp.add_argument("names", nargs="*", metavar="NAME",

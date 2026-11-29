@@ -1120,7 +1120,10 @@ Another agent, in its own copy of the project, runs `machinechecked workspace im
 ../t25-work.json --as llm:OTHER` and `machinechecked workspace show --id ws-… --json`: `resume`
 names the claim and the open question, and each record's `currency` is `current` while the
 paper and the Lean are those it was recorded against. It continues with `workspace update --id
-ws-…`, under its own name. There, `machinechecked review next --order informed --json` gives
+ws-…`, under its own name. To share only chosen findings with collaborators through the
+repository, `workspace share --claim CLAIM` writes them into `machinechecked-work/` to commit,
+and a collaborator's `workspace continue FILE` takes them into an informed workspace
+([REVIEWING.md](REVIEWING.md#saved-investigations)). There, `machinechecked review next --order informed --json` gives
 `link:thm:bound` first, for its open question, and says it is the saved main result
 ([Reviewing from the terminal](#reviewing-from-the-terminal)), and records that this reviewer
 has seen the workspace's interpretations. `../site/data/work/` holds the submitted findings, the composition
