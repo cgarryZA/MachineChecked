@@ -228,8 +228,8 @@ it), how many declarations it rests on (`depends_on`) and how many rest on it
   `--chain` lists it from the first main result.
 
 It exits 0, 1 when the name is not a declaration of the map (`status`), and 2 when the build
-wrote no map (with the reason, as `check --json`). An edge means that Lean's term for one
-declaration mentions the other; it does not show that a declaration states what the paper
+wrote no map (with the reason, as `check --json`). A dependency means that Lean's term for
+one declaration mentions the other; it does not show that a declaration states what the paper
 states. The answer changes no status.
 
 ### A claim beside its Lean

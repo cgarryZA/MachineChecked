@@ -672,7 +672,7 @@ on recent Ubuntu), it runs without it and the command says so.
 
 `view` and `build` write the map (`data/atlas.json`) with the rest of the site: every declaration
 of the project's built modules is a point, and every use of one declaration in another's
-statement or proof is an edge. The constants Lean generates (`_proof_1`, equation lemmas, a
+statement or proof is a dependency. The constants Lean generates (`_proof_1`, equation lemmas, a
 structure's constructor and fields) count as the declaration they belong to. For each
 declaration the map gives what it uses and what uses it, its depth (the longest chain of uses
 beneath it), how many declarations it rests on and how many rest on it, and its steps from the
@@ -740,8 +740,9 @@ sooner. A graphics card draws far faster.
 
 A map of more than 20,000 declarations is stored in parts: the reader loads the positions and
 the numbers it colours by first, a chunk of names or of statements when a card needs it, and
-the dependencies when a highlight is first asked for; above 200,000 dependencies it draws the
-tree links and the selection's dependencies, not all of them at once. Above 250,000
+each half of the dependencies when a list on a card or a highlight first needs it; above
+200,000 dependencies it draws the tree links and the selection's dependencies, not all of them
+at once. Above 250,000
 declarations `view` and `build` write no map, and the index says why (`atlas_unavailable`):
 the exact counts of what each declaration rests on and of what rests on it take time that
 grows with the square of the project's size (n²), while every other step of the map grows in
@@ -751,8 +752,21 @@ In a Lake project with no paper, `view` and `build` show the map alone. `machine
 --all` prints the same measures from the last build, for scripts and agents
 ([AGENTS.md](AGENTS.md#the-map-what-rests-on-what)).
 
-A dependency means that Lean's term for one declaration mentions the other. It does not show that a
-declaration states what the paper states: that takes a reviewer. The map changes no status.
+**What the map says.** A dependency means Lean's term for one declaration mentions the other,
+in its statement or its proof. It does not show that a declaration states what the paper
+states: that takes a reviewer. Where a declaration sits says nothing of whether it is correct.
+
+- "Used by no main result" is relative to the main results the map names, not a judgement of
+  the library.
+- Everything that depends on a declaration is what a change to it could affect, not what would
+  break.
+- Depth counts declarations in a chain of uses, not difficulty.
+- The map is a display: it changes no status, and no status is computed from it. Building with
+  the map, with clusters named by hand or with no map gives the same statuses, which a test
+  checks.
+- An export carries the map whole, with only the claims it publishes. With `lean = false` for
+  any paper it carries no map at all, and its index says why; an export of one paper of several
+  carries none either ([PUBLICATION_POLICY.md](PUBLICATION_POLICY.md)).
 
 ## Share or publish
 
