@@ -134,6 +134,31 @@ a time to the second cannot tell, so it does not count as seen before the other'
 report names them too (`reading.locked_with`, and the report's text says "locked …, with …"), and
 Undo keeps them. The review page still takes one unit at a time.
 
+**A unit that reveals others.** Step 2 of a statement shows the Lean of the definitions it uses,
+so it shows those definitions' Lean too. `review read UNIT --json` lists them as
+`review.reveals`: the definition units still open for you whose reading you have not locked (one
+already reviewed, reported by you or locked by you is not listed). The queue puts a revealed
+definition before the statements that reveal it where it can. If you will review a revealed
+definition, lock its reading before you run `show` on the statement: a reading locked after
+seeing a definition's Lean is not blind, its report says so, and promotion refuses it unless the
+maintainer accepts it. Locking is enough; you need not finish the definition's review first.
+
+For two statements that both reveal `def:Toy.IsNice`:
+
+```sh
+machinechecked review read def:Toy.IsNice              # its own passages
+machinechecked review lock def:Toy.IsNice nice.md      # now step 2 of either statement keeps it blind
+machinechecked review read spec:Toy.thm_a
+machinechecked review lock spec:Toy.thm_a reading-a.md
+machinechecked review show spec:Toy.thm_a              # no warning: def:Toy.IsNice is locked
+```
+
+`--with` is not the way to do it: it locks one reading for several definitions read from
+exactly the same passages, and refuses a statement. A definition read from passages of its
+own takes its own `read` and `lock`. If you will not review the definition (it is assigned to
+someone else, say), the warning at `show` is a note, not a problem: your review of the statement
+is unaffected, and only a later review of the definition by you would not be blind.
+
 **Results as data.** `lock`, `decide` and `submit` of one unit take `--json` too, and print one
 document: `{"schema": "machinechecked/review-step@1", "action", "ok": true, "unit", "message",
 "step", ..., "workspace": {"id", "mode"}}`. `step` is the unit's step now (`compare` after a lock,
@@ -210,6 +235,23 @@ unless the maintainer passes `--allow-revealed`.
 **A unit you have reported.** `show` of a unit you have reported shows the Lean you reviewed,
 with the time of the report; `lock` refuses a new reading of it (a reading made after seeing the
 Lean would not be blind). A unit whose Lean changed since your report is a new review.
+
+**Units that are not open for you.** `review status` lists, after the units left to review,
+the queue's units that are not open for you and why: **reviewed** (an accepted review marker
+counts for its current Lean; who made it and at which hash are named, never its text) or
+**reported** by you (when, with your verdict). With `--json` they are `not_open`, each
+`{unit, reason, markers}` or `{unit, reason, report}`. A unit you were asked to review that is
+in neither list is not in this build's queue. It then lists the reading choices that submitted
+reports rest on ([A reading you cannot settle](#saved-investigations)): each choice as it stands
+(open, or the reading chosen) and the units resting on it, saying "a new decision is invited"
+for each whose reading was chosen or changed since its report linked it (`readings` with
+`--json`).
+
+**A unit with no account of the author's.** At step 3, `review author --json` begins with
+`unit_account`: the unit's own author review markers (`author_review`), the readings ledger's
+rows that name its declarations (`ledger`) and the author's account of each clause it states
+(`account`), with `recorded` false and a `message` when there is none of these. The records of
+the claims that use the unit come after, under `related`.
 
 **Resuming after an interruption.** `review status` lists each draft at its step with the times
 of the steps it has taken: the reading locked, the Lean shown, the verdict recorded, the
@@ -648,6 +690,34 @@ The choice is a prior interpretation. The read and compare steps of independent 
 show it; `review author` shows the choices the working directory's workspaces record on the
 unit's claims, or that the unit's claims cite, with the counterexamples recorded on the
 requirements that cite them (`interpretations.reading_choices` in `--json`).
+
+**A reading you cannot settle.** When you cannot tell which reading the paper means, leave the
+choice open: record its readings with neither `chosen` nor `reason`. It is shown as open
+wherever choices are shown, with what cites it. Choosing a reading later makes each finding
+that cites it due for review again; nothing is rewritten.
+
+A review whose verdict depends on such a reading writes the alternatives where they belong, in
+the comparison or the verdict's detail ("faithful if Assumption 2 still applies, otherwise
+narrower"), and links the reading at the last step, once `review author` has shown the
+choices:
+
+```sh
+machinechecked review submit UNIT none.md --reading "Definition 2.1:bounded"
+```
+
+`--reading CLAIM:CHOICE` (repeatable; `readings` in a manifest) names one of the choices step 3
+showed for the unit; the review page offers the same with a box under each choice at its third
+step. The report records each link with the choice as it was then (`reading_choices`: the
+workspace, claim, choice and its digest), and the choice's dependents list the report
+(`workspace show`, `check --json`'s `reading_choices`). `review promote` refuses a report linked
+to a choice still open ("settle the reading first", with the reviewer's comparison). Once a
+reading is chosen, its plan shows the reading beside the report, says when the choice was open
+or has changed since the reviewer linked it, and the maintainer promotes or not as with any
+report. Choosing a reading never changes a verdict and promotes nothing. The claim view shows
+"This review rests on the reading … as REVIEWER says" beside the review, and "A new decision is
+invited" when the reading has been chosen or changed since. A proof step's review may link a
+reading in the same way, so that one unstated assumption under several steps is found through
+one choice.
 
 **Main results.** `workspace main NAME...` saves which claims (each standing for its linked Lean)
 and declarations are the paper's main results (in an update file: `{"op": "main-results", "main":
@@ -1216,6 +1286,36 @@ E[M_t | F_s] = 0 for the next grid time t, while M_s = 1. Record in the comparis
 condition between grid times is lost and where it is used: assumed only at grid times, it makes
 the statement stronger; concluded only at grid times, weaker. The grid condition is the paper's
 own only when the paper's object is the discrete one.
+
+### A rate stated over a finite index set
+
+A paper proves a rate, |e_j| ≤ C / N_j² for a constant C independent of j, and uses it in its
+experiments for j = 1, …, 5. A Lean statement on that printed range, schematically
+
+```lean
+def Toy.PaperSpec.rate : Prop := ∃ C, ∀ j ∈ Finset.Icc 1 5, |e j| ≤ C / (N j) ^ 2
+```
+
+holds for every sequence with N j ≠ 0: take C the largest of the five numbers |e j| · (N j)². It
+looks faithful and states nothing. An existential constant over a finite index set is always
+there; what a rate claims is that one constant serves however far the index goes. Ask what the
+paper's constant is uniform over. When it is uniform over all j (or as N → ∞), a faithful
+statement quantifies over every j (or every N), with C chosen before them: record the finite
+version as *Narrower*, or *Mismatched* when the finite range makes it vacuous, and say so in the
+detail. Only a paper that claims nothing beyond the finite range has the finite statement as its
+own, and then it is a statement about five numbers, not a rate.
+
+### Part of an equivalence
+
+The paper states *Proposition 4. A is closed if and only if A contains its limit points*, and
+the unit's Lean states only that a closed set contains its limit points. If that direction is
+stated as the paper prints it, the verdict is *Faithful* with `--coverage partial`; if the Lean
+states it with a condition the paper does not print, *Narrower*, also partial. Say once what is
+missing, in your own words: "the reverse implication remains open". Write it in the verdict's
+detail, or, when the verdict needs none, in the comparison. The maintainer is shown it beside
+the partial coverage, as you wrote it and attributed to your report: in the reader's claim view,
+in `check --json` (`missing`) and in `review promote`'s plan. A later declaration that states
+the reverse direction is reviewed as its own unit; nothing records which direction it covers.
 
 ## Structures
 

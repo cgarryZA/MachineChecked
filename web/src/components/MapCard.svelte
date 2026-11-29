@@ -7,7 +7,7 @@
   import StatusChip from "./StatusChip.svelte";
   import { ROLES } from "../lib/map/claims.js";
   import { paragraphs } from "../lib/map/doc.js";
-  let { A, index, text, textError, i, act, setAct, hrefOf, swatch, basis, go, close, table = false, join = null, claimHref, edgesGot = 0, change = null, claimLink = () => null, sinceRelease = null } = $props();
+  let { A, index, text, textError, i, act, setAct, hrefOf, swatch, basis, go, close, table = false, join = null, claimHref, edgesGot = 0, change = null, claimLink = () => null, sinceRelease = null, library = null } = $props();
 
   const fmt = (n) => Number(n).toLocaleString("en-US");
   const plural = (n, one, many = one + "s") => `${fmt(n)} ${n === 1 ? one : many}`;
@@ -25,8 +25,10 @@
   const steps = $derived(A.steps[i]);
   const lines = $derived(A.lines(i));
   const cluster = $derived(A.clusterOf(i));
-  const dependsOn = $derived(A.column("depends_on", i));
-  const dependedOnBy = $derived(A.column("depended_on_by", i));
+  // With other libraries' maps beside this one, everything it depends on and everything that
+  // depends on it are counted across the maps shown.
+  const dependsOn = $derived(A.libraries ? A.reach(i, false).list.length : A.column("depends_on", i));
+  const dependedOnBy = $derived(A.libraries ? A.reach(i, true).list.length : A.column("depended_on_by", i));
   const isMain = $derived(A.mainSet.has(i));
   const hl = $derived(act && edges ? A.highlight(act, i) : null);
   // The claims that name it, each with its status as the claim's page shows it; for another
@@ -34,10 +36,22 @@
   const named = $derived(join ? join.of(i) : []);
   const usedByClaims = $derived(join && !named.length ? join.usedBy(i) : []);
   const words = (roles) => roles.map((r) => ROLES[r] || r).join(", ");
+  // A neighbour's declaration: whose map it is from, and which revision of it.
+  const libraryLine = $derived.by(() => {
+    if (!library) return "";
+    const made = library.project?.commit ? String(library.project.commit) : null, pinned = library.pinned || null, by = library.pinnedBy || "this project";
+    const same = made && pinned && (made.startsWith(pinned) || pinned.startsWith(made));
+    const repo = library.project?.repository ? `, ${library.project.repository}` : "";
+    const which = made && pinned && !same ? `, made from another commit of it (${made.slice(0, 7)}) than the one ${by} was built against (${pinned.slice(0, 7)})`
+      : same ? ` at commit ${made.slice(0, 7)}, the one ${by} was built against`
+      : made ? ` at commit ${made.slice(0, 7)}; the revision of it ${by} was built against is not recorded` : "";
+    return `In the map of ${library.name}${repo}${which}: outside this audit's project, it carries none of this audit's claims or statuses.`;
+  });
   // The source at the commit the map was computed from; none outside Git, without a repository,
   // or for a private repository in a published audit.
   const project = $derived({ ...index, project: { ...(index.project || {}), commit: A.doc.project?.commit || null } });
-  const source = $derived(AUDIT && index.project?.repository_private ? null : moduleSourceUrl(project, A.moduleOf(i), A.column("line", i)));
+  // A declaration of a neighbouring library's map links to no source here: its own site does.
+  const source = $derived(library || (AUDIT && index.project?.repository_private) ? null : moduleSourceUrl(project, A.moduleOf(i), A.column("line", i)));
   // Docstring text: paragraphs, with `code`, **strong** and *emphasis* drawn as such, as text.
   const docParagraphs = $derived(paragraphs(t?.doc));
   const actions = $derived([
@@ -103,6 +117,9 @@
     </section>
   {:else if usedByClaims.length}
     <p class="usedby" data-used-by>Used by {#each usedByClaims as c, k (c.id)}{k ? ", " : ""}<a href={claimHref(c)}>{c.record.number || c.id}</a>{/each}<span class="faint">: their Lean rests on it.</span></p>
+  {/if}
+  {#if library}
+    <p class="small" data-outside-library>{libraryLine}</p>
   {/if}
   {#if change}
     <p class="change small" data-change={change.kind}>Since release {sinceRelease}: {change.words}.{#if change.claims?.length}{" "}The change reopens the evidence of{" "}{#each change.claims as id, k (id)}{k ? ", " : ""}{#if claimLink(id)}<a href={claimLink(id)}>{id}</a>{:else}{id}{/if}{/each}.{/if}</p>

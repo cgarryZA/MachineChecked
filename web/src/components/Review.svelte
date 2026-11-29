@@ -242,13 +242,27 @@
   const draft = $derived(current ? work.drafts[current.id] || null : null);
   // A verdict recorded in a terminal: the author's review is shown once the engine has recorded
   // that it is (`review author`), as the command line does.
+  // The engine answers with the reading choices on the unit's claims (#673), which step 3 shows
+  // and the report may link: asked again when the page comes back to a unit at step 3.
   const shownFor = new Set();
+  let choicesOf = $state({});
   $effect(() => {
-    if (!served || !current || draft?.stage !== "author" || draft.author_shown_at || shownFor.has(current.id)) return;
+    if (!served || !current || draft?.stage !== "author" || shownFor.has(current.id)) return;
     shownFor.add(current.id);
     const id = current.id;
-    untrack(() => act("author", { unit: id }));
+    untrack(async () => {
+      const st = await act("author", { unit: id });
+      if (st && Array.isArray(st.reading_choices)) choicesOf = { ...choicesOf, [id]: st.reading_choices };
+    });
   });
+  const choices = $derived(current ? choicesOf[current.id] || [] : []);
+  const choiceKey = (c) => `${c.claim}:${c.choice}`;
+  function toggleReading(c, on) {
+    const now = new Set(draft.readings || []);
+    if (on) now.add(choiceKey(c)); else now.delete(choiceKey(c));
+    draft.readings = [...now];
+    persist();
+  }
   // On a static copy, a verdict recorded elsewhere and imported in a workspace file: the card
   // shows the author's review with it, and records that it is shown now.
   $effect(() => {
@@ -381,7 +395,8 @@
     if (served) {
       settle();
       // An explicit `{}` when no judgement changed: the engine does not fall back on what was saved.
-      const st = await act("submit", { unit: unitId, disagreements: draft.disagreements || "none", changed: $state.snapshot(draft.changed) || {} });
+      const st = await act("submit", { unit: unitId, disagreements: draft.disagreements || "none", changed: $state.snapshot(draft.changed) || {},
+                                       reading_choices: [...(draft.readings || [])] });
       if (!st) return;
       work.skipped = work.skipped.filter((id) => id !== unitId);
       lastIssue = st.report.issue_draft;
@@ -761,6 +776,16 @@
                   <p class="faint small">A proposal completes no review: your verdict is the review. A different conclusion goes in your response below.</p>
                 </div>
               {/if}
+              {#each choices as c (choiceKey(c))}
+                <!-- A reading choice an auditor recorded (#597), shown after the verdict (#673). -->
+                <div class="reading-choice" data-choice={choiceKey(c)} data-open={!c.chosen}>
+                  <p class="lbl">A reading choice recorded in workspace {c.workspace}{c.reviewer ? " by " + c.reviewer : ""}: {c.choice} of {c.claim}{c.text ? " (" + c.text + ")" : ""}</p>
+                  <p class="small">{c.chosen ? `Chosen: ${c.chosen}, ${(c.readings || []).find((x) => x.id === c.chosen)?.text || ""}. Reason: ${c.reason || ""}` : "Open: no reading is chosen yet."}</p>
+                  <ul class="small">{#each c.readings || [] as x (x.id)}<li>{x.id}: {x.text}</li>{/each}</ul>
+                  <label class="small"><input type="checkbox" checked={(draft.readings || []).includes(choiceKey(c))} onchange={(e) => toggleReading(c, e.currentTarget.checked)} /> My verdict rests on how this reading is settled</label>
+                </div>
+              {/each}
+              {#if choices.length}<p class="faint small">A report linked to a reading still open is not promoted until the reading is chosen; choosing it changes no verdict.</p>{/if}
               {#each current.refuted_by || [] as r}
                 <!-- What the verdict just recorded means for the claim (#685). -->
                 <p class="refuted-line" data-checked={r.checked}>{r.line}</p>

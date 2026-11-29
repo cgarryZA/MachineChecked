@@ -22,6 +22,7 @@ import "./connections.test.mjs";
 import "./impact.test.mjs";
 import "./mainresults.test.mjs";
 import "./names.test.mjs";
+import "./shared.test.mjs";
 import "./workfile.test.mjs";
 import "./mappalette.test.mjs";
 import "./mapdoc.test.mjs";
@@ -261,6 +262,50 @@ fs.cpSync(path.join(root, "basis"), path.join(root, "basissuspect"), { recursive
   const chunk = JSON.parse(fs.readFileSync(f, "utf8"));
   chunk.reviews[0].verdict = { group: "suspect", value: "broader", detail: "Take j := k.",
                                suspect_false: "At j = 2 the broader layout fails." };
+  fs.writeFileSync(f, JSON.stringify(chunk));
+}
+
+// #694: a review of part of a claim, with what its reviewer says is missing, as the engine
+// writes it: on a zero-configuration report, and on a promoted review from its archived record.
+const MISSING = "The reverse implication remains open: <b>only</b> A implies B is proved.";
+fs.cpSync(path.join(root, "basis"), path.join(root, "basismissing"), { recursive: true });
+{
+  const c = SHAPE.claims.find((x) => x.id === "P:thm:layout");
+  const f = path.join(root, "basismissing", "data", "claims", c.file);
+  const chunk = JSON.parse(fs.readFileSync(f, "utf8"));
+  chunk.reviews[0].missing = { text: MISSING, from: "comparison", reviewer: "B. Reviewer", submitted_at: "2026-01-02T10:00:00Z" };
+  fs.writeFileSync(f, JSON.stringify(chunk));
+}
+fs.cpSync(path.join(root, "toy"), path.join(root, "toymissing"), { recursive: true });
+{
+  const c = TOY.claims.find((x) => x.id === "T:prop:pred");
+  const f = path.join(root, "toymissing", "data", "claims", c.file);
+  const chunk = JSON.parse(fs.readFileSync(f, "utf8"));
+  const cl = chunk.clauses.find((x) => x.spec_review?.current?.length);
+  cl.spec_review.current[0] = { ...cl.spec_review.current[0], missing: { text: MISSING, from: "detail", reviewer: "Test Referee",
+    submitted_at: "2026-01-03T10:00:00Z", report: "reports/pred-referee.json" } };
+  fs.writeFileSync(f, JSON.stringify(chunk));
+}
+
+// #673: reviews that rest on a reading choice, as the engine writes them: a zero-configuration
+// report whose reading has been chosen since, and a promoted review whose reading changed since.
+fs.cpSync(path.join(root, "basis"), path.join(root, "basisrests"), { recursive: true });
+{
+  const c = SHAPE.claims.find((x) => x.id === "P:thm:layout");
+  const f = path.join(root, "basisrests", "data", "claims", c.file);
+  const chunk = JSON.parse(fs.readFileSync(f, "utf8"));
+  chunk.reviews[0].rests_on = [{ claim: "P:def:shape", choice: "<b>bounded</b>", reviewer: "B. Reviewer", open: false,
+    chosen: "uniform", chosen_text: "bounded uniformly", since: "settled" }];
+  fs.writeFileSync(f, JSON.stringify(chunk));
+}
+fs.cpSync(path.join(root, "toy"), path.join(root, "toyrests"), { recursive: true });
+{
+  const c = TOY.claims.find((x) => x.id === "T:prop:pred");
+  const f = path.join(root, "toyrests", "data", "claims", c.file);
+  const chunk = JSON.parse(fs.readFileSync(f, "utf8"));
+  const cl = chunk.clauses.find((x) => x.spec_review?.current?.length);
+  cl.spec_review.current[0] = { ...cl.spec_review.current[0], rests_on: [{ claim: "T:def:even", choice: "even", reviewer: "Test Referee",
+    open: false, chosen: "mod", chosen_text: "n mod 2 = 0", since: "changed" }] };
   fs.writeFileSync(f, JSON.stringify(chunk));
 }
 
@@ -652,9 +697,23 @@ const UNSUPPORTED = "MachineChecked 0.1.21, which builds this site, does not rea
     digest: SUMMARY.digest, state: "loaded", release: loaded.release, commit: loaded.commit,
     author: SUMMARY.audit.author, paper_key: SUMMARY_PAPER, revision, paper_version,
     selected: SUMMARY.selected, sets: SUMMARY.sets, paper: counts };
+  // Its map, as the site records it (scripts/atlasmap.py), with its outside part naming two
+  // libraries it builds on, one at a release of its map the site knows; the further audit's map
+  // was read but its outside part failed its check; a third audit's map could not be read.
+  const toybase = { library: "ToyBase", atlas: "https://toybase.example/data/atlas.json", package: "<b>toybase</b>", url: "https://example.org/toybase.git",
+    commit: "b".repeat(40), declarations: 3, release: "r-toybase-0001" };
+  const toycore = { library: "ToyCore", atlas: "https://toycore.example/data/atlas.json", package: "toycore", url: null, commit: null, declarations: 1 };
+  alpha.audits[0].map = { state: "loaded", descriptor: alpha.audits[0].url + "audit.json", url: alpha.audits[0].url + "data/atlas.json",
+    release: loaded.release, commit: loaded.commit, repository: alpha.repository, layout: "together", form: "single", declarations: 30, dependencies: 42,
+    outside: { state: "loaded", release: loaded.release, scope: "neighbours", neighbours: [toybase, toycore] } };
   alpha.audits.push({ url: "https://audit.example/other/", author: "C. Author",
     semantic: { url: "https://audit.example/other/data/index.json", schema: SUMMARY.schema,
-                digest: "0".repeat(64), state: "unsupported", detail: UNSUPPORTED } });
+                digest: "0".repeat(64), state: "unsupported", detail: UNSUPPORTED },
+    map: { state: "loaded", descriptor: "https://audit.example/other/audit.json", url: "https://audit.example/other/data/atlas.json",
+           release: "r-other", commit: "d".repeat(40), declarations: 5, dependencies: 4,
+           outside: { state: "incompatible", detail: "The outside part names another release than its map <i>r-x</i>." } } });
+  alpha.audits.push({ url: "https://audit.example/third/", author: "D. Author",
+    map: { state: "unavailable", descriptor: "https://audit.example/third/audit.json", detail: "The map could not be read (<i>404</i>)." } });
   fs.writeFileSync(file, JSON.stringify(idx));
 }
 
@@ -1546,6 +1605,44 @@ for (const width of [1300, 390]) {
   });
 }
 
+// #861: each listed audit's map, as the site's plain page shows it: its counts linked to the Map
+// view and the libraries it builds on linked with them shown; a map the site could not show says
+// why; nothing of a map is fetched by the dialog.
+await check("each listed audit shows its map: the counts, the Map view, and what it builds on", 1300, async (pg) => {
+  const asked = [];
+  pg.on("request", (r) => asked.push(r.url()));
+  await pg.goto(origin + "/summaries/");
+  await showPanel(pg);
+  const alpha = pg.locator(`.info .card[data-repository="${CA}"]`), beta = pg.locator(`.info .card[data-repository="${CB}"]`);
+  const map = alpha.locator('[data-map="https://audit.example/"]');
+  await map.waitFor();
+  const view = "/read/?audit=" + encodeURIComponent("https://audit.example/") + "#/r/r-synthetic/map";
+  assert.equal(await map.locator("[data-map-view]").textContent(), "Map: 30 declarations, 42 dependencies");
+  assert.equal(await map.locator("[data-map-view]").getAttribute("href"), view);
+  // What it builds on: ToyBase at the release of its map the site knows, ToyCore by name only.
+  const w = map.locator("[data-map-with] a");
+  assert.equal(await w.textContent(), "With what it builds on: ToyBase, ToyCore");
+  assert.equal(await w.getAttribute("href"), view + "?" + new URLSearchParams({ with: "ToyBase@r-toybase-0001,ToyCore" }));
+  assert.equal((await map.locator('[data-neighbour="ToyBase"]').textContent()).trim(),
+    "ToyBase: this project was built against commit bbbbbbbbbbbb of https://example.org/toybase.git; it uses 3 declarations of it; its map at release r-toybase-0001.");
+  assert.equal((await map.locator('[data-neighbour="ToyCore"]').textContent()).trim(),
+    "ToyCore: the revision this project was built against is not recorded; it uses 1 declaration of it.");
+  // A map whose outside part failed its check: its counts and link, and why, as text, with no link.
+  const other = alpha.locator('[data-map="https://audit.example/other/"]');
+  assert.equal(await other.locator("[data-map-view]").textContent(), "Map: 5 declarations, 4 dependencies");
+  assert.equal((await other.locator('[data-outside-state="incompatible"]').textContent()).trim(),
+    "What it builds on is not shown (incompatible): The outside part names another release than its map <i>r-x</i>.");
+  assert.equal(await other.locator("[data-map-with], [data-neighbour]").count(), 0);
+  // A map the site could not show: its reason, as text, and no counts or link.
+  assert.equal((await alpha.locator('.map-state[data-map-state="unavailable"]').textContent()).trim(), "Map unavailable: The map could not be read (<i>404</i>).");
+  assert.equal(await alpha.locator('[data-map="https://audit.example/third/"]').count(), 0);
+  assert.equal(await pg.locator(".info b, .info i").count(), 0, "every string as text");
+  // An audit without a map shows nothing of one.
+  assert.equal(await beta.locator("[data-map], .map-state").count(), 0);
+  // Nothing of a map was fetched.
+  assert.ok(!asked.some((u) => /atlas/.test(u)), asked.filter((u) => /atlas/.test(u)).join(" "));
+});
+
 // The claim's inspections on the toy audit: a definition opens beside the row it was opened from,
 // with the claim left where it was; Back closes it and returns to the reference.
 const toyClaim = async (pg, id) => {
@@ -2316,6 +2413,45 @@ await check("in the local reader a symbol is linked by choosing it and clicking 
     await pg.locator("details.review > summary").waitFor();
     assert.equal(await pg.locator("details.review .suspect-false").count(), 0);
     assert.equal(await pg.locator("details.review").getAttribute("data-group"), "matches");
+  });
+
+  await check("beside a review of part of the claim, what its reviewer says is missing, in their words and attributed", width, async (pg) => {
+    // Zero configuration: from the report, visible without opening the review.
+    await pg.goto(origin + `/basismissing/#/r/${SHAPE.release}/read/P/${encodeURIComponent("P:thm:layout")}`);
+    const z = pg.locator('.claim-view [data-missing="report"]');
+    await z.waitFor();
+    assert.equal(await z.isVisible(), true);
+    assert.equal((await z.textContent()).trim(), `What is missing, as B. Reviewer says on 2026-01-02: \u201c${MISSING}\u201d`);
+    // A full assessment: from the promoted review's archived record, named.
+    await pg.goto(origin + `/toymissing/#/r/${TOY.release}/read/T/${encodeURIComponent("T:prop:pred")}`);
+    const f = pg.locator('.claim-view [data-missing="reports/pred-referee.json"]');
+    await f.waitFor();
+    assert.equal((await f.textContent()).trim(),
+      `What is missing, as Test Referee says on 2026-01-03: \u201c${MISSING}\u201d (report reports/pred-referee.json)`);
+    assert.equal(await pg.locator(".claim-view .missing b").count(), 0, "the reviewer's words as text");
+    // Without it, nothing is said.
+    await pg.goto(origin + `/toy/#/r/${TOY.release}/read/T/${encodeURIComponent("T:prop:pred")}`);
+    await pg.waitForSelector(".claim-view h1");
+    assert.equal(await pg.locator(".claim-view [data-missing]").count(), 0);
+  });
+
+  await check("beside a review that rests on a reading, the reading as it stands and whether a new decision is invited", width, async (pg) => {
+    await pg.goto(origin + `/basisrests/#/r/${SHAPE.release}/read/P/${encodeURIComponent("P:thm:layout")}`);
+    const z = pg.locator(".claim-view .rests-on-reading");
+    await z.waitFor();
+    assert.equal(await z.isVisible(), true);
+    assert.equal(await z.getAttribute("data-since"), "settled");
+    assert.equal((await z.textContent()).trim(),
+      "This review rests on the reading \u2018<b>bounded</b>\u2019 of P:def:shape, as B. Reviewer says. It was open then; chosen since: uniform, bounded uniformly. A new decision is invited.");
+    assert.equal(await pg.locator(".claim-view .rests-on-reading b").count(), 0, "as text");
+    await pg.goto(origin + `/toyrests/#/r/${TOY.release}/read/T/${encodeURIComponent("T:prop:pred")}`);
+    const f = pg.locator('.claim-view .rests-on-reading[data-rests-on="T:def:even:even"]');
+    await f.waitFor();
+    assert.equal((await f.textContent()).trim(),
+      "This review rests on the reading \u2018even\u2019 of T:def:even, as Test Referee says. It has changed since: now mod, n mod 2 = 0. A new decision is invited.");
+    await pg.goto(origin + `/toy/#/r/${TOY.release}/read/T/${encodeURIComponent("T:prop:pred")}`);
+    await pg.waitForSelector(".claim-view h1");
+    assert.equal(await pg.locator(".claim-view .rests-on-reading").count(), 0);
   });
 
   await check("a reviewer's declared model family is shown beside the review", width, async (pg) => {
@@ -4951,6 +5087,36 @@ r = s.submit("${second.id}", "none")`);
       assert.equal(r2.comparison.text, "Compared in the reader.");
       assert.equal(r2.reading.text, "A reading of the second unit, locked in the terminal.");
       assert.ok(r2.reading.locked_at <= r2.comparison.decided_at && r2.comparison.decided_at <= r2.author_review.shown_at);
+    });
+    // #673: the choice is offered at the review page's author step, never before, and the report
+    // links the one the verdict rests on. (Last here: its reviewer's workspace is one more.)
+    await check("the review page offers the reading choices at its author step, and the report links them", 1300, async (pg) => {
+      const unit = "spec:Toy.PaperSpec.thm_even_add", who = "human:Choice-reviewer";
+      queueFor(path.join(root, "toyws", "data"));
+      reviewSteps(who, String.raw`
+s.begin("${unit}")
+s.lock("${unit}", "Even numbers add to an even number.")
+s.save()`);
+      await pg.goto(`http://127.0.0.1:${port}/#/r/${TOY.release}/review?unit=${encodeURIComponent(unit)}`);
+      await pg.evaluate((k) => localStorage.setItem(k, JSON.stringify({ reviewer: { kind: "human", name: "Choice reviewer" } })), REVIEW_KEY);
+      await pg.reload();
+      await pg.getByRole("textbox", { name: "Comparison", exact: true }).waitFor();
+      // At step 2 nothing of the choice is on the page.
+      assert.equal(await pg.locator(".reading-choice").count(), 0);
+      assert.doesNotMatch(await pg.locator("main").textContent(), /The paper writes n = 2k/);
+      await pg.getByRole("textbox", { name: "Comparison", exact: true }).fill("Faithful if even means n = 2k; under n mod 2 = 0 the same.");
+      await pg.getByRole("button", { name: "Matches the paper", exact: true }).click();
+      await pg.getByRole("radio", { name: "Faithful", exact: true }).check();
+      await pg.getByRole("button", { name: "Record verdict and show the author's review" }).click();
+      const c = pg.locator('.reading-choice[data-choice="T:def:even:even"]');
+      await c.waitFor();
+      assert.match((await c.textContent()).replace(/\s+/g, " "), /Chosen: two, n = 2k for some k\. Reason: The paper writes n = 2k\./);
+      await c.getByRole("checkbox", { name: "My verdict rests on how this reading is settled" }).check();
+      await pg.getByRole("button", { name: "Save report", exact: true }).click();
+      assert.ok(await until(() => reviewState(who).reports.length === 1, 8000), "the report is saved");
+      const r = reviewState(who).reports[0];
+      assert.deepEqual(r.reading_choices.map((x) => [x.claim, x.choice]), [["T:def:even", "even"]]);
+      assert.match(r.reading_choices[0].sha256, /^choice-v1:/);
     });
   } finally { py.kill(); }
 }

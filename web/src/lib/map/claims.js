@@ -49,6 +49,8 @@ export class ClaimJoin {
       const v = q[k];
       for (let e = A.usesOff[v]; e < A.usesOff[v + 1]; e++) {
         const w = A.usesTo[e];
+        // (A declaration of another library's map shown beside this one is never marked.)
+        if (A.lib && A.lib[w] !== 0) continue;
         if (!seen[w]) { seen[w] = 1; q.push(w); if (this.kind[w] == null) this.kind[w] = "support"; }
       }
     }
@@ -61,7 +63,7 @@ export class ClaimJoin {
   // The claims whose declarations rest on declaration `i` (it is among what they use), in the
   // index's order.
   usedBy(i) {
-    const A = this.A, seen = new Uint8Array(A.n), q = A.hasUsedBy ? [i] : [], found = new Set();
+    const A = this.A, seen = new Uint8Array(A.n), q = A.hasUsedBy && !(A.lib && A.lib[i] !== 0) ? [i] : [], found = new Set();
     seen[i] = 1;
     for (let k = 0; k < q.length; k++) {
       const v = q[k];

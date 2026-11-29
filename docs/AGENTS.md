@@ -104,7 +104,9 @@ a build made `release`, and the check reported that release's stored assessment 
 assessing again. The exit status is the whole check's, whichever claims are selected.
 `reading_choices` lists the reading choices the working directory's workspaces record for
 definitions the paper leaves open, each with its `workspace`, its `readings`, `chosen` and
-`reason`, the requirements and findings that cite it (`dependents`), and its `equivalence` with
+`reason` (both null when the choice is open), the requirements, findings and review reports
+that rest on it (`dependents`; a report with its `unit`, `reviewer` and the digest it linked,
+from `review submit --reading CLAIM:CHOICE`), and its `equivalence` with
 Lean's answer now (`state`: `pending` or `discharged`, the declaration's exact `statement`, and
 the `reason` it is pending) ([REVIEWING.md](REVIEWING.md#saved-investigations)).
 
@@ -314,7 +316,15 @@ prints one JSON document (`machinechecked/compare@1`) for one claim, read from t
 `--stage read` holds the paper only and `--stage compare` adds the Lean without any recorded
 interpretation or outcome; the review protocol's `--json` output uses the same stages, and
 `review author --json` adds `interpretations.account`, the author's account of each clause a
-locked statement states, as step 3 prints it. Passages and linked
+locked statement states, as step 3 prints it; it begins with `unit_account` (the unit's own
+author review markers, ledger rows and clause accounts, with `recorded` and a plain `message`
+when there are none) and puts the records of the claims that use the unit under `related`.
+`review status --json` lists, after `open`, the units `not_open` for this reviewer, each with
+its `reason` (`reviewed`, with the markers' `by`, `kind` and `hash`; `reported`, with the
+report's `submitted_at` and `verdict`), and the reading choices submitted reports rest on
+(`readings`: each choice with its `state`, `open`, `chosen` or `missing`, and the `units` that
+rest on it, each with `since`, `settled` or `changed` when `new_decision` is invited).
+Passages and linked
 statements are never shortened; `--limit N` pages the definitions, and `--after ID` (the
 `retrieval.definitions.next` it returns) continues them.
 
@@ -595,6 +605,13 @@ asks it. With `broader` on a statement, `--suspect-false FILE` says why you susp
 statement false (the reason or a counterexample): the report records it as
 `verdict.suspect_false` and groups the verdict as `suspect`, apart from the matches.
 
+`review read --json` of a statement lists in `review.reveals` the definition units whose Lean
+its step 2 will show and whose reading you have not locked. To keep a revealed definition's
+review blind, run `review read DEF` and `review lock DEF reading.md` before `review show` of
+the statement; locking is enough. `--with` does not do this: it locks one reading for
+definitions read from exactly the same passages, and refuses a statement
+([A unit that reveals others](REVIEWING.md#one-claim-at-a-time)).
+
 For a definition unit, each passage of `review read --json` has a `role`: `defines` (the
 definition's own claim, mapped to it in the inventory) or `uses`, the defining passages first.
 
@@ -635,6 +652,14 @@ you find in the comparison.
   requires between them: a martingale condition tested only at grid points says nothing of the
   conditional expectation at an intermediate time. Check whether the paper's object is the
   continuous one.
+- **A rate stated over a finite index set.** A bound ∃ C, ∀ j in a finite set, |e j| ≤ C / N j ^
+  2 holds for any sequence: C can be the largest of finitely many numbers. A rate claims one
+  constant for every j (or as N → ∞); check what the paper's constant is uniform over, and
+  record the finite version as narrower or mismatched.
+- **Part of an equivalence.** When the paper states an equivalence and the Lean states one
+  direction, the coverage is partial: say once what is missing ("the reverse implication remains
+  open"), in the verdict's detail or, when the verdict needs none, in the comparison. The maintainer
+  is shown it beside the partial coverage, in your words.
 
 With `--json`, `lock`, `decide` and `submit` print one document (`machinechecked/review-step@1`)
 saying what was recorded: the unit's `step` now (`compare`, `author`, `submitted`), with

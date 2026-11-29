@@ -16,6 +16,7 @@ from . import evidence as ev
 from . import manifest as mf
 from .config import Config
 from .schemas import validate
+from .shared_terms import share
 from .util import read_json, sha256_bytes, sha256_file, write_json
 
 MIN_LINE = 30  # a private source line at least this long must not occur in the export
@@ -137,7 +138,8 @@ def other_papers_material(cfg: Config, pid: str, index: dict, chunks: dict,
         for cl in c.get("clauses", []):
             for r in ((cl.get("spec_review") or {}).get("current", []) +
                       (cl.get("spec_review") or {}).get("stale", [])):
-                for ln in (r.get("text") or "").splitlines():
+                said = (r.get("missing") or {}).get("text") or ""
+                for ln in ((r.get("text") or "") + "\n" + said).splitlines():
                     if len(ln.strip()) >= MIN_LINE:
                         out.append((ln.strip(), f"a review line of paper {c['paper']}", False))
     return out
@@ -252,8 +254,10 @@ def _reviews(r: dict | None, with_text: bool) -> dict | None:
     if r is None:
         return None
     # `accepted_family`: a model reviewer the maintainer accepted over the same-family rule.
+    # `missing`: what a reviewer of part of the claim says is missing, in their words, published
+    # as the review's text is.
     keys = ["target", "name", "hash", "by", "kind", "provenance", "accepted_family"] + \
-        (["text"] if with_text else [])
+        (["text", "missing"] if with_text else [])
     return {"state": r["state"], "current": [_pick(x, keys) for x in r.get("current", [])],
             "stale": [_pick(x, keys) for x in r.get("stale", [])]}
 
@@ -377,6 +381,23 @@ def built_lean_root(cfg: Config, record: dict) -> Path | None:
 NO_LEAN_MAP = "This audit does not publish its Lean, so it has no map."
 ONE_PAPER_MAP = ("The map covers the whole formalisation, so an export of one paper of several "
                  "does not carry it.")
+
+
+def too_large(out: Path, index: str) -> list[str]:
+    """The files of the exported audit at `out` that a site's loader would refuse for their
+    size (`published.limit_of`; `index` is the index's path), each with its size and the
+    limit."""
+    from .cli import _mb
+    from .published import limit_of
+    found = []
+    for p in sorted([out / "audit.json", *(out / "data").rglob("*")]):
+        if not p.is_file():
+            continue
+        rel = p.relative_to(out).as_posix()
+        size, limit = p.stat().st_size, limit_of(rel, index)
+        if limit is not None and size > limit:
+            found.append(f"{rel}: {_mb(size)} ({size} bytes), over the limit of {_mb(limit)}")
+    return found
 
 
 def chunks_ids(chunks: dict) -> list[str]:
@@ -544,7 +565,7 @@ def export(cfg: Config, out: Path, release: str | None = None,
         pc = public_claim(chunk, pubs[chunk["paper"]])
         if (ref_chunks.get(name) or {}).get("references"):
             pc["references"] = ref_chunks[name]["references"]
-        write_json(data / "claims" / name, mf.split_expansions(pc, expansions, pins),
+        write_json(data / "claims" / name, share(mf.split_expansions(pc, expansions, pins)),
                    indent=None)
     # Declarations are shared between papers: their Lean text and review texts are exported only
     # when every paper allows it. A redacted record is a different record, so it gets its own key.
@@ -623,6 +644,11 @@ def export(cfg: Config, out: Path, release: str | None = None,
         data=data)
     validate(desc, "audit")
     write_json(out / audit.NAME, desc)
+    large = too_large(out, desc.get("data") or "data/index.json")
+    if large:
+        shutil.rmtree(out)
+        raise ExportError("export refused: a site reading this audit refuses a file larger than "
+                          "it reads, and these are:\n  " + "\n  ".join(large))
     texts, hashes = private_inputs(cfg)
     strings = (other_papers_material(cfg, paper, full_index, full_chunks, full_store)
                if paper is not None else [])

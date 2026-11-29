@@ -903,6 +903,52 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
     await card(pg).waitFor({ state: "detached" });
   });
 
+  await check("Esc closes an open panel whatever control in it has the focus, then the card; typing in the search box is text", 1300, async (pg) => {
+    await open(pg);
+    const tool = (name) => pg.getByRole("button", { name, exact: true });
+    const focusedTool = () => pg.evaluate(() => document.activeElement?.getAttribute("aria-controls"));
+    // A checkbox ticked with the space bar.
+    await panel(pg, "Colours and layers");
+    const labels = pg.getByLabel("Labels", { exact: true });
+    await labels.focus();
+    const was = await labels.isChecked();
+    await pg.keyboard.press(" ");
+    assert.equal(await labels.isChecked(), !was);
+    // A letter on it is not a command.
+    await pg.keyboard.press("p");
+    assert.equal(await pg.locator("[data-caption]").count(), 0, "P on a checkbox does not present the map");
+    await pg.keyboard.press("Escape");
+    await pg.locator("#pop-colours").waitFor({ state: "detached" });
+    assert.equal(await focusedTool(), "pop-colours", "back on the tool that opened it");
+    // A choice of colouring, a button of the group.
+    await tool("Colours and layers").click();
+    await pg.locator("#pop-colours button", { hasText: "Depth" }).focus();
+    await pg.keyboard.press("Enter");
+    await pg.keyboard.press("Escape");
+    await pg.locator("#pop-colours").waitFor({ state: "detached" });
+    assert.equal(await focusedTool(), "pop-colours");
+    // The search box: letters are text, Esc clears it as before and leaves its panel open.
+    const box = await findBox(pg);
+    await box.fill("");
+    await box.type("pe");
+    assert.equal(await box.inputValue(), "pe");
+    assert.equal(await pg.locator("[data-caption]").count(), 0, "letters in the search box are text");
+    await pg.keyboard.press("Escape");
+    assert.equal(await box.inputValue(), "");
+    assert.equal(await pg.locator("#pop-find").count(), 1);
+    // A card, then a panel over it: Esc closes the panel, then the card.
+    await box.fill("triangle");
+    await box.press("Enter");
+    await card(pg).waitFor();
+    await panel(pg, "Colours and layers");
+    await pg.getByLabel("Labels", { exact: true }).focus();
+    await pg.keyboard.press("Escape");
+    await pg.locator("#pop-colours").waitFor({ state: "detached" });
+    assert.equal(await card(pg).count(), 1, "the panel first");
+    await pg.keyboard.press("Escape");
+    await card(pg).waitFor({ state: "detached" });
+  });
+
   await check("with reduced motion the map jumps to a declaration, and between its arrangements, instead of moving", 1300, async (pg) => {
     await pg.emulateMedia({ reducedMotion: "reduce" });
     await open(pg);
@@ -1020,6 +1066,711 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
     assert.equal(await pg.getByRole("link", { name: "Map", exact: true }).count(), 0);
     await pg.goto(`${origin}/${dir}-none/#/r/${release}/map`);
     await pg.getByText(index.atlas_unavailable).waitFor();
+  });
+
+  // ---- other libraries' maps beside this one (#849) ---------------------------------------
+  // Two synthetic libraries, written by the engine's own code (fixtures/libraries_site.py): a
+  // project `Own` and a library `ToyBase` it builds on, published at its own address.
+  // The ring's band at overview: its mean difference from the ground between RING_BAND[0] and
+  // RING_BAND[1] of the map's middle third's; across a gap between libraries, at most RING_GAP of
+  // the band's.
+  const RING_BAND = [0.4, 0.6], RING_GAP = 0.25;
+  const ENGINE = path.resolve(new URL("../../engine/python", import.meta.url).pathname);
+  const LIB = (() => {
+    const own = path.join(root, `${dir}-libs`), base = path.join(root, "lib-base"), core = path.join(root, "lib-core");
+    fs.cpSync(path.join(root, dir), own, { recursive: true });
+    const made = spawnSync(python, [new URL("./fixtures/libraries_site.py", import.meta.url).pathname, own, base, `${origin}/lib-base/data/atlas.json`, core, `${origin}/lib-core/data/atlas.json`, path.join(root, "lib-lakes")],
+      { encoding: "utf8", env: { ...process.env, PYTHONPATH: ENGINE }, maxBuffer: 1 << 26 });
+    assert.equal(made.status, 0, made.stderr);
+    return { ownDir: own, baseDir: base, ...JSON.parse(made.stdout) };
+  })();
+  // A variant: copies of both sites, the neighbour's map changed by `change` (or `null` to leave
+  // it out), and the project's part naming it at its new address.
+  const libVariant = (name, change) => {
+    const own = path.join(root, `${dir}-libs-${name}`), base = path.join(root, `lib-base-${name}`);
+    fs.cpSync(LIB.ownDir, own, { recursive: true });
+    fs.cpSync(LIB.baseDir, base, { recursive: true });
+    const f = path.join(base, "data/atlas.json");
+    if (change === null) fs.rmSync(f);
+    else if (change) fs.writeFileSync(f, JSON.stringify(change(JSON.parse(fs.readFileSync(f, "utf8")))));
+    const pf = path.join(own, "data/atlas-outside.json"), part = JSON.parse(fs.readFileSync(pf, "utf8"));
+    part.neighbours[0].atlas = `${origin}/lib-base-${name}/data/atlas.json`;
+    fs.writeFileSync(pf, JSON.stringify(part));
+    return `${origin}/${dir}-libs-${name}/#/r/${release}/map`;
+  };
+  const libHref = (q = "") => `${origin}/${dir}-libs/#/r/${release}/map${q}`;
+  const showLibrary = async (pg, name) => {
+    await panel(pg, "Libraries");
+    await pg.locator(`#pop-libraries li[data-library="${name}"] button`).click();
+  };
+  const ownN = LIB.own.names.length, baseN = LIB.base.names.length;
+
+  await check("the libraries control lists this map and its neighbours, and nothing of them is fetched before it opens", 1300, async (pg) => {
+    const asked = [];
+    pg.on("request", (r) => asked.push(new URL(r.url()).pathname));
+    await pg.goto(libHref());
+    await pg.waitForSelector(".map-canvas[data-drawn]");
+    await pg.waitForLoadState("networkidle");
+    assert.ok(!asked.some((u) => u.endsWith("/atlas-outside.json") || u.startsWith("/lib-base/")), "nothing before the control opens");
+    await panel(pg, "Libraries");
+    await pg.locator('#pop-libraries li[data-library="ToyBase"]').waitFor();
+    assert.ok(asked.some((u) => u.endsWith("/data/atlas-outside.json")));
+    assert.ok(!asked.some((u) => u.startsWith("/lib-base/")), "no neighbour's map before it is asked for");
+    const rows = await pg.locator("#pop-libraries li[data-library]").evaluateAll((ls) => ls.map((l) => [l.dataset.library, l.querySelector("button").getAttribute("aria-pressed"), l.querySelector("button").disabled]));
+    assert.deepEqual(rows, [["Own", "true", true], ["ToyBase", "false", false]]);
+  });
+
+  await check("a neighbour's map is drawn beside this one, clear of it, and hiding it gives this map back as it was", 1300, async (pg) => {
+    await pg.goto(libHref());
+    await pg.waitForSelector(".map-canvas[data-drawn]");
+    const before = await scene(pg, (s) => ({ n: s.A.n, x: Array.from(s.A.x), y: Array.from(s.A.y), ax: Array.from(s.A.at[1].x), size: Array.from(s.size) }));
+    assert.equal(before.n, ownN);
+    await showLibrary(pg, "ToyBase");
+    await pg.waitForFunction((n) => document.querySelector(".map-canvas").__scene?.A.n === n, ownN + baseN);
+    const both = await scene(pg, (s) => ({ x: Array.from(s.A.x), y: Array.from(s.A.y), ax: Array.from(s.A.at[1].x), lib: Array.from(s.A.lib), size: Array.from(s.size),
+      names: s.A.name.slice(), libraries: s.A.libraries.map((L) => [L.name, L.title, L.from, L.to]) }));
+    // This map stays where it was, and looks the same: its points are the same size.
+    assert.deepEqual(both.x.slice(0, ownN), before.x);
+    assert.deepEqual(both.ax.slice(0, ownN), before.ax);
+    assert.deepEqual(both.size.slice(0, ownN), before.size);
+    assert.deepEqual(both.libraries, [["Own", atlas.project.name, 0, ownN], ["ToyBase", LIB.base.project.name, ownN, ownN + baseN]]);
+    assert.deepEqual(new Set(both.names.slice(ownN)), new Set(LIB.base.names));
+    // The neighbour's map is clear of this one: every point of it outside this map's circle.
+    const cx = (Math.min(...before.x) + Math.max(...before.x)) / 2, cy = (Math.min(...before.y.slice(0, ownN)) + Math.max(...before.y.slice(0, ownN))) / 2;
+    const r = Math.max(...before.x.map((x, i) => Math.hypot(x - cx, before.y[i] - cy)));
+    for (let i = ownN; i < ownN + baseN; i++) assert.ok(Math.hypot(both.x[i] - cx, both.y[i] - cy) > r, "outside this map's circle");
+    // Each map has its title.
+    await frames(pg, 3);
+    assert.deepEqual(new Set(await pg.locator(".map-labels .l-title").allTextContents()), new Set([atlas.project.name, LIB.base.project.name]));
+    // A neighbour's card names its own library, repository and commit, and none of this audit's claims.
+    const box = await findBox(pg);
+    await box.fill(LIB.base.names[3]);
+    await box.press("Enter");
+    await card(pg).waitFor();
+    const said = await card(pg).locator("[data-outside-library]").textContent();
+    assert.ok(said.includes("ToyBase") && said.includes(LIB.base.project.repository) && said.includes(LIB.base.project.commit.slice(0, 7)), said);
+    assert.match(said, /carries none of this audit's claims or statuses/);
+    assert.equal(await card(pg).locator("[data-status], [data-used-by]").count(), 0);
+    await card(pg).locator("pre.statement").waitFor();
+    // Hidden again: this map as it was.
+    await showLibrary(pg, "ToyBase");
+    await pg.waitForFunction((n) => document.querySelector(".map-canvas").__scene?.A.n === n, ownN);
+    const after = await scene(pg, (s) => ({ n: s.A.n, x: Array.from(s.A.x), y: Array.from(s.A.y), ax: Array.from(s.A.at[1].x), size: Array.from(s.size) }));
+    assert.deepEqual(after, before);
+    assert.equal(await pg.locator(".map-labels .l-title").count(), 0);
+  });
+
+  await check("a thread joins every use from one library to the other, and the counts go across", 1300, async (pg) => {
+    await pg.goto(libHref());
+    await pg.waitForSelector(".map-canvas[data-drawn]");
+    await showLibrary(pg, "ToyBase");
+    await pg.waitForFunction((n) => document.querySelector(".map-canvas").__scene?.A.n === n, ownN + baseN);
+    await frames(pg, 3);
+    // Every use of ToyBase the part names, found on ToyBase's map, is a thread from the user to
+    // the declaration of that name; the one name its map does not have is not.
+    const part = LIB.outside, names = part.declarations.name, want = new Set(), lost = new Set();
+    let lostUses = 0;
+    for (let i = 0; i < ownN; i++) for (let e = part.uses.offsets[i]; e < part.uses.offsets[i + 1]; e++) {
+      const nm = names[part.uses.targets[e]];
+      if (!nm.startsWith("ToyBase.")) continue;
+      if (LIB.base.names.includes(nm)) want.add(`${LIB.own.names[i]}>${nm}`); else { lost.add(nm); lostUses++; }
+    }
+    // The name not found has two users here: the uses are counted as well as the names.
+    assert.ok(lostUses > lost.size, `${lostUses} uses of ${lost.size} names`);
+    const got = await scene(pg, (s) => { const out = []; for (let k = 0; k < s.bridgePairs.length; k += 2) out.push(`${s.A.name[s.bridgePairs[k]]}>${s.A.name[s.bridgePairs[k + 1]]}`); return out; });
+    assert.ok(want.size > 0);
+    assert.deepEqual(new Set(got), want);
+    // Far fainter than a thread within a map.
+    const faint = await scene(pg, (s) => s.bridgeFade.every((f) => f <= 1));
+    assert.ok(faint);
+    // The name not found is counted, with both maps' commits.
+    await panel(pg, "Libraries");
+    const nf = await pg.locator('[data-not-found="ToyBase"]').textContent();
+    // (The project was built against the commit the map was made from: the name is not found all the same.)
+    assert.ok(nf.startsWith(`The map of ToyBase was made from the commit ${atlas.project.name} was built against (${LIB.base.project.commit.slice(0, 7)}), but ${lost.size} name${lost.size === 1 ? "" : "s"} that ${atlas.project.name} uses ${lostUses} time${lostUses === 1 ? "" : "s"} ${lost.size === 1 ? "was" : "were"} not found on it`), nf);
+    for (const nm of lost) assert.ok(nf.includes(nm), nf);
+    // Steps from this audit's main results reach into ToyBase: what they use there is lit, the
+    // rest is greyed when unused declarations are.
+    const st = await scene(pg, (s) => ({ steps: Array.from({ length: s.A.n }, (_, i) => s.A.steps[i]), main: s.A.main }));
+    const reached = st.steps.slice(ownN).filter((x) => x != null).length;
+    assert.ok(reached > 0 && reached < baseN, `${reached} of ${baseN} reached`);
+    // What a declaration uses, counted across: an Own declaration that uses ToyBase.
+    const user = [...want][0].split(">")[0];
+    const box = await findBox(pg);
+    await box.fill(user);
+    await box.press("Enter");
+    await card(pg).waitFor();
+    const usesAcross = await scene(pg, (s, n) => { const i = s.A.find(n); return [s.A.uses(i).length, s.A.uses(i).some((j) => s.A.lib[j] === 1)]; }, user);
+    assert.ok(usesAcross[1], "it uses a declaration of ToyBase");
+    assert.equal((await card(pg).locator("[data-act=uses] em").textContent()).split(" ")[0], String(usesAcross[0]));
+  });
+
+  await check("a neighbour may name neighbours of its own, and the libraries shown are kept in the address", 1300, async (pg) => {
+    await pg.goto(libHref());
+    await pg.waitForSelector(".map-canvas[data-drawn]");
+    await showLibrary(pg, "ToyBase");
+    // ToyBase's map names its own part, which names ToyCore: offered once ToyBase is shown.
+    await pg.locator('#pop-libraries li[data-library="ToyCore"]').waitFor();
+    assert.match(await pg.locator('#pop-libraries li[data-library="ToyCore"]').textContent(), /built on by ToyBase/);
+    await showLibrary(pg, "ToyCore");
+    const coreN = LIB.core.names.length;
+    await pg.waitForFunction((n) => document.querySelector(".map-canvas").__scene?.A.n === n, ownN + baseN + coreN);
+    // ToyBase's uses of ToyCore are threads too.
+    const across = await scene(pg, (s) => { let k2 = 0; for (let k = 0; k < s.bridgePairs.length; k += 2) if (s.A.lib[s.bridgePairs[k]] === 1 && s.A.lib[s.bridgePairs[k + 1]] === 2) k2++; return k2; });
+    assert.ok(across > 0, "threads from ToyBase to ToyCore");
+    // Three maps, each clear of the others.
+    const libsAt = await scene(pg, (s) => s.A.libraries.map((L) => [L.name, L.from, L.to]));
+    assert.deepEqual(libsAt.map((x) => x[0]), ["Own", "ToyBase", "ToyCore"]);
+    // The address names each library with the release of the map shown.
+    const withOf = () => pg.evaluate(() => new URLSearchParams(location.hash.split("?")[1] || "").get("with"));
+    assert.equal(await withOf(), `ToyBase@${LIB.base.release},ToyCore@${LIB.core.release}`);
+    // A permanent link opens them again, saying nothing of their releases while they are the same.
+    const link = await pg.evaluate(() => location.href);
+    await pg.goto("about:blank");
+    await pg.goto(link);
+    await pg.waitForFunction((n) => document.querySelector(".map-canvas")?.__scene?.A.n === n, ownN + baseN + coreN, { timeout: 20000 });
+    assert.equal(await pg.locator("[data-library-release]").count(), 0);
+  });
+
+  await check("a link made with another release of a library's map shows the map published now, and says so", 1300, async (pg) => {
+    await pg.goto(libHref(`?with=${encodeURIComponent("ToyBase@r-toybase-0000")}`));
+    await pg.waitForFunction((n) => document.querySelector(".map-canvas")?.__scene?.A.n === n, ownN + baseN, { timeout: 20000 });
+    await pg.locator('[data-library-release="ToyBase"]').waitFor();
+    assert.equal(await pg.locator('[data-library-release="ToyBase"]').textContent(),
+      `The map of ToyBase is now of release ${LIB.base.release}, not r-toybase-0000 as this link was made with.`);
+    // The address now names the release shown.
+    assert.equal(await pg.evaluate(() => new URLSearchParams(location.hash.split("?")[1] || "").get("with")), `ToyBase@${LIB.base.release}`);
+    // A library named without a release, as in an older link, is shown as it is, with nothing said.
+    await pg.goto("about:blank");
+    await pg.goto(libHref("?with=ToyBase"));
+    await pg.waitForFunction((n) => document.querySelector(".map-canvas")?.__scene?.A.n === n, ownN + baseN, { timeout: 20000 });
+    assert.equal(await pg.locator("[data-library-release]").count(), 0);
+  });
+
+  await check("a neighbour of another revision: the names its map does not have are counted, with both commits", 1300, async (pg) => {
+    // ToyBase at another commit, where two declarations Own uses were renamed.
+    const used = [...new Set(LIB.outside.declarations.name.filter((n) => LIB.base.names.includes(n)))].slice(0, 2);
+    const href = libVariant("revision", (d) => ({ ...d, project: { ...d.project, commit: "c".repeat(40) },
+      declarations: { ...d.declarations, name: d.declarations.name.map((n) => (used.includes(n) ? n + "_renamed" : n)) } }));
+    await pg.goto(href);
+    await pg.waitForSelector(".map-canvas[data-drawn]");
+    await showLibrary(pg, "ToyBase");
+    const nf = pg.locator('[data-not-found="ToyBase"]');
+    await nf.waitFor();
+    const said = await nf.textContent();
+    // In the words #845 uses for a map of another revision.
+    const part = LIB.outside, gone = new Set([...used, "ToyBase.Order.not_on_its_map"]);
+    let times = 0;
+    for (let i = 0; i < ownN; i++) for (let e = part.uses.offsets[i]; e < part.uses.offsets[i + 1]; e++) if (gone.has(part.declarations.name[part.uses.targets[e]])) times++;
+    assert.ok(said.startsWith(`The map of ToyBase was made from another commit of it (ccccccc) than the one ${atlas.project.name} was built against (bbbbbbb): 3 names that ${atlas.project.name} uses ${times} times were not found on it`), said);
+    for (const n of used) assert.ok(said.includes(n), said);
+  });
+
+  // The outer ring (#848): the outside declarations of the libraries not shown as maps.
+  await check("the outer ring is a layer, off until asked for, whose file is fetched only then", 1300, async (pg) => {
+    const asked = [];
+    pg.on("request", (r) => asked.push(new URL(r.url()).pathname));
+    await pg.goto(libHref());
+    await pg.waitForSelector(".map-canvas[data-drawn]");
+    await panel(pg, "Colours and layers");
+    const layer = pg.getByLabel("Outside the project");
+    assert.equal(await layer.isChecked(), false, "off by default");
+    await pg.waitForLoadState("networkidle");
+    assert.ok(!asked.some((u) => u.endsWith("/atlas-outside.json")), "nothing before the layer is on");
+    await layer.check();
+    await pg.waitForFunction(() => document.querySelector(".map-canvas").__scene.state.ring?.on.length > 0);
+    assert.equal(asked.filter((u) => u.endsWith("/atlas-outside.json")).length, 1);
+    const part = LIB.outside, d = part.declarations;
+    const ringNames = await scene(pg, (s) => s.state.ring.on.map((j) => j));
+    assert.deepEqual(new Set(ringNames.map((j) => d.name[j])), new Set(d.name.filter((n, j) => d.x[j] != null)));
+    assert.equal(ringNames.length, part.counts.ring);
+    // A chosen declaration's links to the ring, and only its.
+    const user = [...Array(ownN).keys()].find((i) => { for (let e = part.uses.offsets[i]; e < part.uses.offsets[i + 1]; e++) if (d.x[part.uses.targets[e]] != null) return true; return false; });
+    const want = []; for (let e = part.uses.offsets[user]; e < part.uses.offsets[user + 1]; e++) if (d.x[part.uses.targets[e]] != null) want.push(part.uses.targets[e]);
+    await pg.goto(libHref(`?decl=${encodeURIComponent(LIB.own.names[user])}`));
+    await card(pg).waitFor();
+    await panel(pg, "Colours and layers");
+    await pg.getByLabel("Outside the project").check();
+    await pg.waitForFunction(() => document.querySelector(".map-canvas").__scene.state.ring?.on.length > 0);
+    assert.deepEqual(await scene(pg, (s) => s.state.ring.links.map(([, j]) => j).sort()), want.slice().sort());
+  });
+
+  await check("a point of the ring opens a card that says it is outside the project, with what uses it", 1300, async (pg) => {
+    await pg.goto(libHref());
+    await pg.waitForSelector(".map-canvas[data-drawn]");
+    await panel(pg, "Colours and layers");
+    await pg.getByLabel("Outside the project").check();
+    await pg.waitForFunction(() => document.querySelector(".map-canvas").__scene.state.ring?.on.length > 0);
+    await pg.keyboard.press("Escape");
+    // The whole map is shown again, the ring with it.
+    await frames(pg, 2);
+    await pg.waitForFunction(() => !document.querySelector(".map-canvas").__scene.anim);
+    const part = LIB.outside, d = part.declarations;
+    const j = d.name.findIndex((n) => n.startsWith("Dep."));
+    const at = await scene(pg, (s, k) => s.ringAt(s.state.ring, k), j);
+    const size = await pg.locator(".map-canvas").boundingBox();
+    assert.ok(at[0] > 0 && at[1] > 0 && at[0] < size.width && at[1] < size.height, `the ring is in view: ${at}`);
+    const box = await pg.locator(".map-canvas").boundingBox();
+    await pg.mouse.click(box.x + at[0], box.y + at[1]);
+    const c = pg.locator(".ring-card");
+    await c.waitFor();
+    assert.equal(await c.getAttribute("data-ring"), d.name[j]);
+    assert.match(await c.locator("[data-ring-says]").textContent(), /of the library Dep: outside the project, and not part of this audit\./);
+    const users = []; for (let e = part.used_by.offsets[j]; e < part.used_by.offsets[j + 1]; e++) users.push(LIB.own.names[part.used_by.targets[e]]);
+    assert.deepEqual(new Set(await c.locator("[data-ring-users] a").evaluateAll((as) => as.map((a) => a.title))), new Set(users));
+    // Its links go to what uses it.
+    assert.equal(await scene(pg, (s) => s.state.ring.links.length), users.length);
+  });
+
+  await check("the PDF and the image show the maps that are shown, each with its title, and the threads across", 1300, async (pg) => {
+    await pg.goto(libHref("?with=ToyBase"));
+    await pg.waitForFunction((n) => document.querySelector(".map-canvas")?.__scene?.A.n === n, ownN + baseN, { timeout: 20000 });
+    const saveAs = async (name) => {
+      const [dl] = await Promise.all([pg.waitForEvent("download"), pg.getByRole("button", { name }).click()]);
+      return { bytes: fs.readFileSync(await dl.path()), P: await pg.evaluate(() => document.querySelector(".map-canvas").__picture.picture) };
+    };
+    const pdf = await saveAs("Save the map as a PDF"), png = await saveAs("Save the map as an image");
+    for (const { P } of [pdf, png]) {
+      const texts = P.texts.map((t) => t.s);
+      assert.ok(texts.includes(atlas.project.name) && texts.includes(LIB.base.project.name), texts.join(" | "));
+      // Every point of both maps is drawn (the points layer), and the threads across.
+      const discs = P.layers.filter((L) => L.shape === "disc").map((L) => L.groups.reduce((s, g) => s + g.items.length, 0));
+      assert.ok(discs.includes(ownN + baseN), `points: ${discs}`);
+    }
+    const doc = await pdfjs.getDocument({ data: new Uint8Array(pdf.bytes), isEvalSupported: false, verbosity: 0 }).promise;
+    const words = (await (await doc.getPage(1)).getTextContent()).items.map((t) => t.str).join("");
+    assert.ok(words.includes(LIB.base.project.name), words.slice(0, 200));
+    await doc.destroy();
+  });
+
+  // Under this audit's title its own counts; every other map named with its own, never a total.
+  const ownDoc = JSON.parse(fs.readFileSync(path.join(LIB.ownDir, "data/atlas.json"), "utf8"));
+  const baseDoc = JSON.parse(fs.readFileSync(path.join(LIB.baseDir, "data/atlas.json"), "utf8"));
+  const besideSaid = `Beside it: ToyBase (${fmtN(baseDoc.counts.declarations)} declarations, ${fmtN(baseDoc.counts.dependencies)} dependencies, commit ${LIB.base.project.commit.slice(0, 7)})`;
+  await check("with a neighbour shown, the header, the panel, the caption and the files keep each map's own counts", 1300, async (pg) => {
+    await pg.goto(libHref("?with=ToyBase"));
+    await pg.waitForFunction((n) => document.querySelector(".map-canvas")?.__scene?.A.n === n, ownN + baseN, { timeout: 20000 });
+    const own = `${fmtN(ownDoc.counts.declarations)} declarations · ${fmtN(ownDoc.counts.dependencies)} dependencies`;
+    assert.equal((await pg.locator("header.title .counts").textContent()).trim(), own);
+    await panel(pg, "Libraries");
+    const made = await pg.locator("#pop-libraries [data-library-made]").allTextContents();
+    assert.equal(made[0], `This audit's map: ${fmtN(ownDoc.counts.declarations)} declarations, ${fmtN(ownDoc.counts.dependencies)} dependencies.`);
+    assert.equal(made[1], `Its own map, of ${LIB.base.project.repository} at commit ${LIB.base.project.commit.slice(0, 7)}, release ${LIB.base.release}: ${fmtN(baseDoc.counts.declarations)} declarations, ${fmtN(baseDoc.counts.dependencies)} dependencies. It carries none of this audit's claims or statuses.`);
+    // The threads between the pair, labelled, as many as are drawn.
+    const drawn = await scene(pg, (s) => s.bridgePairs.length / 2);
+    const plural = (n, w) => `${fmtN(n)} ${w}${n === 1 ? "" : "s"}`;
+    assert.equal(await pg.locator('#pop-libraries [data-threads="ToyBase"]').textContent(),
+      `${plural(drawn, "thread")} from ${ownDoc.project.name} to ToyBase: ${drawn === 1 ? "a use" : "uses"} of ToyBase's declarations.`);
+    // The card's sentence has its spaces.
+    const box = await findBox(pg);
+    await box.fill(LIB.base.names[3]);
+    await box.press("Enter");
+    await card(pg).waitFor();
+    assert.equal(await card(pg).locator("[data-outside-library]").textContent(),
+      `In the map of ToyBase, ${LIB.base.project.repository} at commit ${LIB.base.project.commit.slice(0, 7)}, the one ${ownDoc.project.name} was built against: outside this audit's project, it carries none of this audit's claims or statuses.`);
+    // The presentation caption: this audit's counts, then the other map with its own.
+    await pg.goto(libHref("?with=ToyBase&present"));
+    await pg.waitForFunction((n) => document.querySelector(".map-canvas")?.__scene?.A.n === n, ownN + baseN, { timeout: 20000 });
+    const spans = await pg.locator("[data-caption] > span").allTextContents();
+    assert.ok(spans.some((t) => t.startsWith(own)), spans.join(" | "));
+    assert.equal(await pg.locator("[data-caption-beside]").textContent(), besideSaid);
+    // The files: this audit's release and commit, the neighbour named with its commit.
+    await pg.goto(libHref("?with=ToyBase"));
+    await pg.waitForFunction((n) => document.querySelector(".map-canvas")?.__scene?.A.n === n, ownN + baseN, { timeout: 20000 });
+    const save = async (name) => { const [dl] = await Promise.all([pg.waitForEvent("download"), pg.getByRole("button", { name }).click()]); return fs.readFileSync(await dl.path()); };
+    const png = pngText(await save("Save the map as an image"));
+    assert.equal(png["machinechecked:release"], release);
+    assert.equal(png["machinechecked:commit"], ownDoc.project.commit);
+    assert.equal(png["machinechecked:neighbours"], `ToyBase ${LIB.base.project.commit}`);
+    assert.equal(png.Description, `${own}${ownDoc.project.repository ? ` · ${ownDoc.project.repository}` : ""}. ${besideSaid}`);
+    const doc = await pdfjs.getDocument({ data: new Uint8Array(await save("Save the map as a PDF")), isEvalSupported: false, verbosity: 0 }).promise;
+    const { info } = await doc.getMetadata();
+    assert.equal(info.Custom?.MachineCheckedRelease, release);
+    assert.equal(info.Custom?.MachineCheckedCommit, ownDoc.project.commit);
+    assert.equal(info.Custom?.MachineCheckedNeighbours, `ToyBase ${LIB.base.project.commit}`);
+    const words = (await (await doc.getPage(1)).getTextContent()).items.map((t) => t.str).join("").replace(/\s+/g, "");
+    assert.ok(words.includes(besideSaid.replace(/\s+/g, "")), words);
+    await doc.destroy();
+  });
+
+  // Every map shown is fitted in the room the title, the tools and an open panel leave, and no
+  // map's title covers them.
+  for (const width of [1440, 390]) {
+    await check(`with neighbours shown, every map is in the free room and its title clear of the interface, ${width} wide`, width, async (pg) => {
+      await pg.goto(libHref("?with=ToyBase,ToyCore"));
+      await pg.waitForFunction((n) => document.querySelector(".map-canvas")?.__scene?.A.n === n, ownN + baseN + LIB.core.names.length, { timeout: 20000 });
+      await panel(pg, "Libraries");
+      await frames(pg, 3);
+      await pg.waitForFunction(() => !document.querySelector(".map-canvas").__scene.anim);
+      await frames(pg, 2);
+      const c = await pg.locator(".map-canvas").boundingBox();
+      const rel = (b) => ({ l: b.x - c.x, t: b.y - c.y, r: b.x + b.width - c.x, b: b.y + b.height - c.y });
+      const ui = [];
+      for (const sel of ["header.title h1", "header.title .eyebrow", "header.title .counts", "header.title .tools", "#pop-libraries"]) {
+        const b = await pg.locator(sel).first().boundingBox();
+        if (b) ui.push([sel, rel(b)]);
+      }
+      const meets = (a, b) => a.l < b.r && a.r > b.l && a.t < b.b && a.b > b.t;
+      const titles = await pg.locator(".map-labels .l-title").evaluateAll((ls) => ls.map((l) => { const b = l.getBoundingClientRect(); return [l.textContent, b.x, b.y, b.width, b.height]; }));
+      for (const [text, x, y, w, h] of titles) for (const [sel, u] of ui) assert.ok(!meets(rel({ x, y, width: w, height: h }), u), `${text} is under ${sel}`);
+      // The free room: right of the title block and the panel, or below them.
+      const lb = ui.reduce((u, [, b]) => ({ r: Math.max(u.r, b.r), b: Math.max(u.b, b.b) }), { r: 0, b: 0 });
+      const centres = await scene(pg, (s) => s.A.libraries.map((L) => {
+        let x = 0, y = 0;
+        for (let i = L.from; i < L.to; i++) { const [px, py] = s.toScreen(i); x += px; y += py; }
+        return [L.name, x / (L.to - L.from), y / (L.to - L.from)];
+      }));
+      for (const [name, x, y] of centres) {
+        assert.ok(x > 0 && y > 0 && x < c.width && y < c.height, `${name} is on the screen: ${x}, ${y}`);
+        assert.ok(x > lb.r || y > lb.b, `${name}'s centre (${x}, ${y}) is clear of the title, the tools and the panel (${lb.r}, ${lb.b})`);
+      }
+    });
+  }
+
+  await check("the outer ring names its libraries and modules, and its row says how much it shows", 1300, async (pg) => {
+    await pg.goto(libHref());
+    await pg.waitForSelector(".map-canvas[data-drawn]");
+    await panel(pg, "Colours and layers");
+    await pg.getByLabel("Outside the project").check();
+    await pg.waitForFunction(() => document.querySelector(".map-canvas").__scene.state.ring?.on.length > 0);
+    const part = LIB.outside, others = part.libraries.filter((L) => !L.neighbour);
+    const plural = (n, one, many) => `${fmtN(n)} ${n === 1 ? one : many}`;
+    assert.equal((await pg.locator("[data-ring-layer]").textContent()).trim(),
+      `Outside the project: ${plural(part.counts.ring, "declaration", "declarations")} of ${plural(others.length, "library", "libraries")}`);
+    await pg.keyboard.press("Escape");
+    await frames(pg, 2);
+    await pg.waitForFunction(() => !document.querySelector(".map-canvas").__scene.anim);
+    await frames(pg, 2);
+    const named = await pg.locator(".map-labels .l-ring").allTextContents();
+    const groups = new Set(others.flatMap((L) => [L.name, ...(L.modules.length > 1 ? L.modules.map((m) => m.name) : [])]));
+    assert.ok(named.length > 0, "the ring's groups are named");
+    for (const t of named) assert.ok(groups.has(t), `${t} is a library or module of the ring`);
+    // Dimmer than the clusters' names.
+    const [ring, cluster] = await pg.evaluate(() => [".l-ring", ".l-cluster"].map((s) => getComputedStyle(document.querySelector(`.map-labels ${s}`)).color));
+    assert.notEqual(ring, cluster);
+  });
+
+  // A ring at scale: a map of 600 declarations with 3,000 outside it, of five libraries, one of
+  // them nine tenths of the ring (fixtures/ring_site.py).
+  const WIDE = (() => {
+    const site = path.join(root, `${dir}-ring`);
+    fs.cpSync(path.join(root, dir), site, { recursive: true });
+    const made = spawnSync(python, [new URL("./fixtures/ring_site.py", import.meta.url).pathname, site],
+      { encoding: "utf8", env: { ...process.env, PYTHONPATH: ENGINE }, maxBuffer: 1 << 26 });
+    assert.equal(made.status, 0, made.stderr);
+    const part = JSON.parse(made.stdout);
+    // The same part without the middles of the arcs: the reader finds them from the order.
+    const bare = path.join(root, `${dir}-ring-bare`);
+    fs.cpSync(site, bare, { recursive: true });
+    const strip = (o) => { for (const k of ["x", "y", "apart_x", "apart_y"]) delete o[k]; };
+    const p2 = JSON.parse(JSON.stringify(part));
+    for (const L of p2.libraries) { strip(L); for (const m of L.modules) strip(m); }
+    fs.writeFileSync(path.join(bare, "data/atlas-outside.json"), JSON.stringify(p2));
+    return { part, n: JSON.parse(fs.readFileSync(path.join(site, "data/atlas.json"), "utf8")).declarations.name.length };
+  })();
+  const ringOn = async (pg, href) => {
+    await pg.goto(href);
+    await pg.waitForSelector(".map-canvas[data-drawn]");
+    await panel(pg, "Colours and layers");
+    await pg.getByLabel("Outside the project").check();
+    await pg.waitForFunction(() => document.querySelector(".map-canvas").__scene.state.ring?.on.length > 0);
+    await pg.keyboard.press("Escape");
+    await frames(pg, 2);
+    await pg.waitForFunction(() => !document.querySelector(".map-canvas").__scene.anim);
+    await frames(pg, 2);
+  };
+
+  for (const look of ["dark", "light"]) {
+    await check(`at overview the ring is a quiet band, below the map and clear of the ground, with its gaps, ${look}`, 1440, async (pg) => {
+      await ringOn(pg, `${origin}/${dir}-ring/#/r/${release}/map?theme=${look}`);
+      const geo = await scene(pg, (s, n) => {
+        const R = s.state.ring, o = s.toScreenXY ? s.toScreenXY(0, 0) : [(0 - s.view.cx) * s.view.scale + s.w / 2, (0 - s.view.cy) * s.view.scale + s.h / 2];
+        let rin = Infinity, rout = 0, rmap = 0;
+        for (const j of R.on) { const [x, y] = s.ringAt(R, j), d = Math.hypot(x - o[0], y - o[1]); rin = Math.min(rin, d); rout = Math.max(rout, d); }
+        for (let i = 0; i < n; i++) { const [x, y] = s.toScreen(i); rmap = Math.max(rmap, Math.hypot(x - o[0], y - o[1])); }
+        // The middle of each gap between two libraries' arcs.
+        // (An arc's points are in rows outwards: its ends are its points furthest round.)
+        const gaps = [], libs = R.groups.filter((g) => !g.module), at = (j) => Math.atan2(R.y[j], R.x[j]);
+        const wrap = (t) => Math.atan2(Math.sin(t), Math.cos(t));
+        const ends = libs.map((g) => {
+          const m = at(g.items[g.items.length >> 1]);
+          let lo = 0, hi = 0;
+          for (const j of g.items) { const t = wrap(at(j) - m); lo = Math.min(lo, t); hi = Math.max(hi, t); }
+          return [m + lo, m + hi];
+        });
+        for (let k = 0; k + 1 < libs.length; k++) {
+          const a = ends[k][1], b = ends[k + 1][0];
+          gaps.push(a + wrap(b - a) / 2);
+        }
+        return { o, rin, rout, rmap, gaps };
+      }, WIDE.n);
+      // The picture of the canvas alone: no names, no panels.
+      await pg.addStyleTag({ content: ".map-labels, .hud, .col { visibility: hidden !important }" });
+      await frames(pg, 2);
+      const shot = (await pg.locator(".map-canvas").screenshot()).toString("base64");
+      const L = await pg.evaluate(async ([b64, g]) => {
+        const img = new Image();
+        img.src = "data:image/png;base64," + b64;
+        await img.decode();
+        const c = document.createElement("canvas");
+        c.width = img.width; c.height = img.height;
+        const x = c.getContext("2d");
+        x.drawImage(img, 0, 0);
+        const d = x.getImageData(0, 0, c.width, c.height).data, lin = (v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+        const sum = { band: [0, 0], middle: [0, 0], ground: [0, 0], gap: [0, 0] };
+        const inGap = (px, py, r) => { const t = Math.atan2(py - g.o[1], px - g.o[0]); return g.gaps.some((a) => Math.abs(Math.atan2(Math.sin(t - a), Math.cos(t - a))) * r <= 3); };
+        for (let py = 0; py < c.height; py++) for (let px = 0; px < c.width; px++) {
+          const r = Math.hypot(px - g.o[0], py - g.o[1]);
+          const where = r >= g.rin && r <= g.rout ? (inGap(px, py, r) ? "gap" : "band") : r <= g.rmap / 3 ? "middle" : (r >= g.rout + 6 && r <= g.rout + 14) || (r >= g.rin - 14 && r <= g.rin - 6) ? "ground" : null;
+          if (!where) continue;
+          const k = 4 * (py * c.width + px);
+          sum[where][0] += 0.2126 * lin(d[k]) + 0.7152 * lin(d[k + 1]) + 0.0722 * lin(d[k + 2]); sum[where][1]++;
+        }
+        return Object.fromEntries(Object.entries(sum).map(([k, [v, n]]) => [k, v / n]));
+      }, [shot, geo]);
+      // Measured as each region's difference from the ground just inside and outside the band (the
+      // ground is shaded, so it is taken where the band is): light on the dark look, dark on paper.
+      const lift = (v) => Math.abs(v - L.ground), band = lift(L.band), middle = lift(L.middle), gap = lift(L.gap);
+      console.log(`  ${look}: band ${band.toFixed(5)} (${(band / middle).toFixed(2)} of the middle ${middle.toFixed(5)}), gaps ${gap.toFixed(5)}, ground ${L.ground.toFixed(4)}`);
+      assert.ok(band >= RING_BAND[0] * middle && band <= RING_BAND[1] * middle,
+        `the band (${band.toFixed(5)}) is between ${RING_BAND[0]} and ${RING_BAND[1]} of the map's middle third (${middle.toFixed(5)})`);
+      assert.ok(geo.gaps.length === 4, `${geo.gaps.length} gaps`);
+      assert.ok(gap <= RING_GAP * band, `across the gaps between libraries (${gap.toFixed(5)}) the band falls to the ground (band ${band.toFixed(5)})`);
+    });
+  }
+
+  for (const [which, sub] of [["the middles the part gives", ""], ["middles found from the order", "-bare"]]) {
+    await check(`at scale the ring names every library outside it, none over another, modules only beside their libraries (${which})`, 1300, async (pg) => {
+      await ringOn(pg, `${origin}/${dir}-ring${sub}/#/r/${release}/map`);
+      const libsOf = WIDE.part.libraries.filter((L) => !L.neighbour);
+      const boxes = await pg.locator(".map-labels .l-ring, .map-labels .l-cluster").evaluateAll((ls) => ls.map((l) => { const b = l.getBoundingClientRect(); return { text: l.textContent, ring: l.classList.contains("l-ring"), module: l.classList.contains("l-ring-module"), l: b.left, r: b.right, t: b.top, b: b.bottom }; }));
+      const ring = boxes.filter((b) => b.ring);
+      assert.deepEqual(new Set(ring.filter((b) => !b.module).map((b) => b.text)), new Set(libsOf.map((L) => L.name)), "every library is named");
+      const meets = (a, b) => a.l < b.r && a.r > b.l && a.t < b.b && a.b > b.t;
+      for (const a of ring) for (const b of boxes) if (a !== b) assert.ok(!meets(a, b), `${a.text} meets ${b.text}`);
+      // A module is named only beside its library, and outside the ring.
+      const modules = new Map(libsOf.flatMap((L) => L.modules.map((m) => [m.name, L.name])));
+      for (const b of ring.filter((x) => x.module)) assert.ok(modules.has(b.text), b.text);
+      const geo = await scene(pg, (s) => { const R = s.state.ring, o = [(0 - s.view.cx) * s.view.scale + s.w / 2, (0 - s.view.cy) * s.view.scale + s.h / 2], c = document.querySelector(".map-canvas").getBoundingClientRect();
+        let rout = 0; for (const j of R.on) { const [x, y] = s.ringAt(R, j); rout = Math.max(rout, Math.hypot(x - o[0], y - o[1])); } return { ox: o[0] + c.left, oy: o[1] + c.top, rout }; });
+      for (const b of ring) {
+        const nx = Math.max(b.l, Math.min(geo.ox, b.r)), ny = Math.max(b.t, Math.min(geo.oy, b.b));
+        assert.ok(Math.hypot(nx - geo.ox, ny - geo.oy) >= geo.rout - 1, `${b.text} is outside the ring`);
+      }
+      // The library that is nine tenths of the ring is named near the middle of its arc.
+      const vast = libsOf.find((L) => L.name === "Vast");
+      const want = await scene(pg, (s, f) => { const R = s.state.ring, mid = f; return Math.atan2(R.y[mid], R.x[mid]); }, vast.from + (vast.size >> 1));
+      const vb = ring.find((b) => b.text === "Vast"), got = Math.atan2((vb.t + vb.b) / 2 - geo.oy, (vb.l + vb.r) / 2 - geo.ox);
+      assert.ok(Math.abs(Math.atan2(Math.sin(got - want), Math.cos(got - want))) < 0.35, `Vast at ${got.toFixed(2)}, its arc's middle at ${want.toFixed(2)}`);
+      // The files show the same names.
+      const [dl] = await Promise.all([pg.waitForEvent("download"), pg.getByRole("button", { name: "Save the map as an image" }).click()]);
+      await dl.path();
+      const texts = await pg.evaluate(() => document.querySelector(".map-canvas").__picture.picture.texts.map((t) => t.s));
+      for (const L of libsOf) assert.ok(texts.includes(L.name.toUpperCase()), `${L.name} in the image: ${texts.join(" | ")}`);
+    });
+  }
+
+  await check("the outer ring is in the files when it is drawn", 1300, async (pg) => {
+    await pg.goto(libHref());
+    await pg.waitForSelector(".map-canvas[data-drawn]");
+    await panel(pg, "Colours and layers");
+    await pg.getByLabel("Outside the project").check();
+    await pg.waitForFunction(() => document.querySelector(".map-canvas").__scene.state.ring?.on.length > 0);
+    const [dl] = await Promise.all([pg.waitForEvent("download"), pg.getByRole("button", { name: "Save the map as an image" }).click()]);
+    await dl.path();
+    const rings = await pg.evaluate(() => document.querySelector(".map-canvas").__picture.picture.layers
+      .filter((L) => L.shape === "disc").flatMap((L) => L.groups).filter((g) => g.ring).reduce((s, g) => s + g.items.length, 0));
+    assert.equal(rings, LIB.outside.counts.ring);
+  });
+
+  await check("with a neighbour shown, the release comparison marks this audit's map only", 1300, async (pg) => {
+    const cmp = LIB.own.changes;
+    await pg.goto(libHref(`?with=ToyBase&since=${cmp.from.release}`));
+    await pg.waitForFunction((n) => document.querySelector(".map-canvas")?.__scene?.A.n === n, ownN + baseN, { timeout: 20000 });
+    await pg.waitForSelector(".map-view[data-changes=on]");
+    const marks = await scene(pg, (s) => [...s.state.changes.marks].map(([i, m]) => [s.A.name[i], m.kind, s.A.lib[i]]));
+    assert.ok(marks.length > 0);
+    assert.ok(marks.every(([, , lib]) => lib === 0), "marks on this map only");
+    assert.deepEqual(new Set(marks.filter(([, k]) => k === "added").map(([n]) => n)), new Set(cmp.added.map((i) => LIB.own.names[i])));
+  });
+
+  for (const [name, change, said] of [
+    ["missing", null, "could not be shown: " ],
+    ["schema", (d) => ({ ...d, declarations: { ...d.declarations, x: d.declarations.x.slice(1) } }), "does not match the atlas document's schema: its column x is not as an atlas document has it"],
+    ["form", (d) => ({ ...d, schema: "something/else@9" }), "does not match the atlas document's schema"],
+  ]) {
+    await check(`a neighbour's map that ${name === "missing" ? "cannot be fetched" : "does not match the schema"} is said, and nothing of it is drawn (${name})`, 1300, async (pg) => {
+      await pg.goto(libVariant(name, change));
+      await pg.waitForSelector(".map-canvas[data-drawn]");
+      await showLibrary(pg, "ToyBase");
+      const err = pg.locator('#pop-libraries li[data-library="ToyBase"] [data-library-error]');
+      await err.waitFor();
+      const text = await err.textContent();
+      assert.ok(text.startsWith("The map of ToyBase could not be shown: ") && text.includes(said) && text.endsWith("Nothing of it is drawn."), text);
+      assert.equal(await scene(pg, (s) => s.A.n), ownN);
+      assert.equal(await pg.locator('#pop-libraries li[data-library="ToyBase"] button').getAttribute("aria-pressed"), "false");
+    });
+  }
+
+  await check("in an independent review a neighbour's map is Lean like this audit's own: nothing of it before the queue is done", 1300, async (pg) => {
+    const own = path.join(root, `${dir}-libs-review`);
+    fs.cpSync(path.join(root, reviewDir), own, { recursive: true });
+    for (const f of ["data/atlas.json", "data/atlas-text.json", "data/atlas-outside.json", "data/atlas-changes/0.json"]) {
+      fs.mkdirSync(path.dirname(path.join(own, f)), { recursive: true });
+      fs.copyFileSync(path.join(LIB.ownDir, f), path.join(own, f));
+    }
+    const ix = JSON.parse(fs.readFileSync(path.join(own, "data/index.json"), "utf8"));
+    ix.atlas_outside = "data/atlas-outside.json";
+    fs.writeFileSync(path.join(own, "data/index.json"), JSON.stringify(ix));
+    const asked = [];
+    pg.on("request", (r) => asked.push(new URL(r.url()).pathname));
+    await keepWork(pg, reviewWork(["T:thm:bound"]));
+    await pg.goto(`${origin}/${dir}-libs-review/#/r/${release}/map?with=ToyBase`);
+    await pg.locator("[data-map-closed]").waitFor();
+    await pg.waitForLoadState("networkidle");
+    const mapped = (u) => /\/data\/atlas|^\/lib-(base|core)\//.test(u);
+    assert.ok(!asked.some(mapped), "nothing of any map: " + asked.filter(mapped));
+    // With a verdict for every unit the maps open, the neighbour's with them.
+    await pg.evaluate((w) => localStorage.setItem("prooflens-review:toy-paper", w), JSON.stringify(reviewWork(["T:thm:bound", "T:thm:even-add"])));
+    await pg.reload();
+    await pg.waitForFunction((n) => document.querySelector(".map-canvas")?.__scene?.A.n === n, ownN + baseN, { timeout: 20000 });
+  });
+
+  await check("a neighbour's map stored in parts is read part by part from its own site, and joined", 1300, async (pg) => {
+    // ToyBase's map in parts, split by the engine's own writer, chunks of eight.
+    const href = libVariant("split", undefined);
+    const base = path.join(root, "lib-base-split");
+    const made = spawnSync(python, ["-c", `
+import json, sys
+from pathlib import Path
+from prooflens import atlas
+from prooflens.util import write_json
+site = Path(sys.argv[1]); data = site / "data"
+doc = json.loads((data / "atlas.json").read_text()); text = json.loads((data / "atlas-text.json").read_text())
+first, index, parts = atlas.split(doc, text, 8)
+for p, part in parts.items():
+    write_json(site / p, part, indent=None)
+write_json(data / "atlas.json", first, indent=None)
+write_json(data / "atlas-text.json", index, indent=None)
+`, base], { encoding: "utf8", env: { ...process.env, PYTHONPATH: ENGINE } });
+    assert.equal(made.status, 0, made.stderr);
+    const asked = [];
+    pg.on("request", (r) => asked.push(new URL(r.url()).pathname));
+    await pg.goto(href);
+    await pg.waitForSelector(".map-canvas[data-drawn]");
+    await showLibrary(pg, "ToyBase");
+    await pg.waitForFunction((n) => document.querySelector(".map-canvas").__scene?.A.n === n, ownN + baseN);
+    // Every chunk of its names was fetched, each from its own site.
+    const chunks = Math.ceil(baseN / 8);
+    assert.equal(asked.filter((u) => u.startsWith("/lib-base-split/data/atlas/names/")).length, chunks);
+    assert.deepEqual(new Set(await scene(pg, (s, n) => s.A.name.slice(n), ownN)), new Set(LIB.base.names));
+    // The threads join it as before.
+    assert.ok(await scene(pg, (s) => s.bridgePairs.length > 0));
+    // A card of it fetches one chunk of its statements.
+    const box = await findBox(pg);
+    await box.fill(LIB.base.names[20]);
+    await box.press("Enter");
+    await card(pg).locator("pre.statement").waitFor();
+    assert.equal(asked.filter((u) => u.startsWith("/lib-base-split/data/atlas/text/")).length, 1);
+  });
+
+  await check("a part of a neighbour's map from another build is refused, and nothing of it is drawn", 1300, async (pg) => {
+    const href = libVariant("split-stale", undefined);
+    const base = path.join(root, "lib-base-split-stale");
+    const made = spawnSync(python, ["-c", `
+import json, sys
+from pathlib import Path
+from prooflens import atlas
+from prooflens.util import write_json
+site = Path(sys.argv[1]); data = site / "data"
+doc = json.loads((data / "atlas.json").read_text()); text = json.loads((data / "atlas-text.json").read_text())
+first, index, parts = atlas.split(doc, text, 8)
+for p, part in parts.items():
+    write_json(site / p, {**part, "release": "r-another-build"} if p.endswith("names/1.json") else part, indent=None)
+write_json(data / "atlas.json", first, indent=None)
+write_json(data / "atlas-text.json", index, indent=None)
+`, base], { encoding: "utf8", env: { ...process.env, PYTHONPATH: ENGINE } });
+    assert.equal(made.status, 0, made.stderr);
+    await pg.goto(href);
+    await pg.waitForSelector(".map-canvas[data-drawn]");
+    await showLibrary(pg, "ToyBase");
+    const err = pg.locator('#pop-libraries li[data-library="ToyBase"] [data-library-error]');
+    await err.waitFor();
+    assert.match(await err.textContent(), /release r-another-build, not to this map's release r-toybase-0001/);
+    assert.equal(await scene(pg, (s) => s.A.n), ownN);
+  });
+
+  await check("a neighbour's declarations carry no status of this audit, and no count of its claims includes them", 1300, async (pg) => {
+    await pg.goto(libHref("?with=ToyBase&color=claim"));
+    await pg.waitForFunction((n) => document.querySelector(".map-canvas")?.__scene?.A.n === n, ownN + baseN, { timeout: 20000 });
+    // This audit's two claims name declarations of its own map; ToyBase's are at most used by them.
+    const kinds = await scene(pg, (s) => Array.from({ length: s.A.n }, (_, i) => s.state.claimKind?.[i] ?? null));
+    assert.ok(kinds.slice(0, ownN).some((k) => k && k !== "support"), "this audit's claims are drawn");
+    assert.ok(kinds.slice(ownN).every((k) => k == null || k === "support"), `a neighbour's declaration has a claim's status: ${kinds.slice(ownN)}`);
+    // Each cluster's count of claims: this audit's clusters only.
+    await panel(pg, "Clusters");
+    const rows = await pg.locator(".clusters li").evaluateAll((ls) => ls.map((l) => l.textContent));
+    assert.ok(rows.some((t) => /· \d+ claims?/.test(t)), "this audit's clusters count its claims");
+    const theirs = rows.filter((t) => LIB.base.clusters.some((c) => t.includes(c)));
+    assert.ok(theirs.length > 0);
+    for (const t of theirs) assert.ok(!/· \d+ claims?/.test(t), `a ToyBase cluster counts this audit's claims: ${t}`);
+    // A declaration of ToyBase that a claim's declaration uses: no status and no claim on its card.
+    const used = await scene(pg, (s, n) => { const i = s.A.find("Own.Bounds.d4"); return s.A.uses(i).filter((j) => j >= n).map((j) => s.A.name[j]); }, ownN);
+    assert.ok(used.length > 0);
+    await pg.keyboard.press("Escape");
+    const box = await findBox(pg);
+    await box.fill(used[0]);
+    await box.press("Enter");
+    await card(pg).waitFor();
+    assert.equal(await card(pg).locator("[data-status], [data-claim]").count(), 0);
+  });
+
+  await check("the ring's strings are shown as text, never as markup", 1300, async (pg) => {
+    // A library's name is short markup, so that its name fits beside the ring at this width in any
+    // font; the declaration's name, on its card, is the longer one that would run a script.
+    const lib = "<b>Dep</b>", html = '<img src="x" onerror="window.__pwned = 1"><b>bold</b>';
+    const own = path.join(root, `${dir}-libs-ringhtml`);
+    fs.cpSync(LIB.ownDir, own, { recursive: true });
+    const pf = path.join(own, "data/atlas-outside.json"), part = JSON.parse(fs.readFileSync(pf, "utf8"));
+    const L = part.libraries.find((x) => x.name === "Dep"), j = L.from;
+    L.name = lib;
+    part.declarations.name[j] = html;
+    fs.writeFileSync(pf, JSON.stringify(part));
+    await pg.goto(`${origin}/${dir}-libs-ringhtml/#/r/${release}/map`);
+    await pg.waitForSelector(".map-canvas[data-drawn]");
+    await panel(pg, "Colours and layers");
+    await pg.getByLabel("Outside the project").check();
+    await pg.waitForFunction(() => document.querySelector(".map-canvas").__scene.state.ring?.on.length > 0);
+    // The panel is closed, so that nothing of the interface covers the ring where its names go.
+    await pg.getByRole("button", { name: "Colours and layers" }).click();
+    await pg.locator("#pop-colours").waitFor({ state: "detached" });
+    await pg.waitForFunction(() => !document.querySelector(".map-canvas").__scene.anim);
+    // The ring's names are placed once the view has settled: wait for them, not for a time.
+    await pg.waitForFunction((t) => [...document.querySelectorAll(".map-labels .l-ring")].some((l) => l.textContent === t), lib);
+    const at = await scene(pg, (s, k) => s.ringAt(s.state.ring, k), j);
+    const b = await pg.locator(".map-canvas").boundingBox();
+    await pg.mouse.click(b.x + at[0], b.y + at[1]);
+    const c = pg.locator(".ring-card");
+    await c.waitFor();
+    assert.equal(await c.getAttribute("data-ring"), html);
+    const said = await c.textContent();
+    assert.ok(said.includes(html) && said.includes(`of the library ${lib}`), said);
+    assert.equal(await pg.locator(".map-labels img, .map-labels b, .ring-card img, .ring-card b").count(), 0);
+    assert.equal(await pg.evaluate(() => window.__pwned), undefined);
+  });
+
+  await check("a neighbour's strings are shown as text, never as markup", 1300, async (pg) => {
+    const html = '<img src="x" onerror="window.__pwned = 1"><b>bold</b>';
+    await pg.goto(libVariant("html", (d) => ({ ...d, project: { ...d.project, name: html, repository: html },
+      clusters: { ...d.clusters, list: d.clusters.list.map((c, k) => (k ? c : { ...c, label: html })) } })));
+    await pg.waitForSelector(".map-canvas[data-drawn]");
+    await showLibrary(pg, "ToyBase");
+    await pg.waitForFunction((n) => document.querySelector(".map-canvas").__scene?.A.n === n, ownN + baseN);
+    await frames(pg, 3);
+    assert.ok((await pg.locator(".map-labels .l-title").allTextContents()).includes(html), "the title, as text");
+    assert.equal(await pg.locator(".map-labels img, .map-labels b, #pop-libraries img, #pop-libraries b").count(), 0);
+    assert.ok((await pg.locator('#pop-libraries li[data-library="ToyBase"] [data-library-made]').textContent()).includes(html));
+    assert.equal(await pg.evaluate(() => window.__pwned), undefined);
   });
 
   // ---- what changed since an earlier release (#825) --------------------------------------

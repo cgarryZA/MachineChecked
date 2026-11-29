@@ -14,6 +14,7 @@ from . import evidence as ev
 from . import manifest as mf
 from . import review_queue as rq
 from . import steps as steps_mod
+from .shared_terms import share
 from .assess import Assessor, line_location
 from .config import Config, ConfigError
 from .probe import (FINGERPRINT_VERSION, MODDOCS, dependencies_request, negations_request,
@@ -57,15 +58,31 @@ def project_provenance(cfg: Config) -> dict:
 
 
 def validate_inventory(inv: dict) -> None:
-    """Check the claim inventory against its schema, and that a review marker can record each
-    claim id (`review_sources.carried`)."""
-    validate(inv, "inventory")
+    """Check the claim inventory against its schema, saying in one line which entry and key is
+    wrong (`schemas.check`), and that a review marker can record each claim id
+    (`review_sources.carried`)."""
+    from .schemas import SchemaViolation, check
+    try:
+        check(inv, "inventory", "inventory", "claims")
+    except SchemaViolation as e:
+        raise ConfigError(str(e)) from None
     bad = [c["id"] for c in inv["claims"] if not carried(c["id"])]
     if bad:
         raise ConfigError(
             "a review marker cannot record the claim id " + ", ".join(repr(b) for b in bad[:5])
             + (f" and {len(bad) - 5} more" if len(bad) > 5 else "") + ": a claim id may not "
             "hold white space or `-->`; rename the claim in the inventory")
+
+
+def load_inventory(cfg: Config) -> dict:
+    """The claim inventory of `cfg`, checked (`validate_inventory`): what every command that
+    reads it reads."""
+    try:
+        inv = read_json(cfg.inventory)
+    except ValueError as e:
+        raise ConfigError(f"inventory: {cfg.inventory} is not JSON ({e})") from None
+    validate_inventory(inv)
+    return inv
 
 
 def build(cfg: Config, release: str | None = None, skip_lean: bool = False,
@@ -75,8 +92,7 @@ def build(cfg: Config, release: str | None = None, skip_lean: bool = False,
     # What this build reads, taken before it reads it: an edit made while it runs leaves the
     # recorded digest unlike the inputs, so `check` assesses them again.
     inputs = check_inputs_digest(cfg) if not (skip_lean or skip_tex) and lean_build else None
-    inv = read_json(cfg.inventory)
-    validate_inventory(inv)
+    inv = load_inventory(cfg)
     reviews, review_hashes = load_reviews(cfg.reviews, cfg.ai_reviewers, cfg.root)
     dismissals = load_dismissals(cfg.dismissals)
 
@@ -237,7 +253,10 @@ def build(cfg: Config, release: str | None = None, skip_lean: bool = False,
     # build is not one `check` reports again in place of building.
     record_check_inputs(cfg, None if probe_failed(lean) else inputs, rel, eid)
     record = ev.load(cfg.out_dir, eid)
-    index, chunks, store = mf.build(record, rel, display)
+    from .review_missing import for_evidence
+    from .reading_choice import for_evidence as rests_on
+    index, chunks, store = mf.build(record, rel, display, for_evidence(record["body"], cfg.root),
+                                    rests_on(record["body"], cfg.root, cfg.out_dir))
     index.update(issues=cfg.issues, site_url=cfg.site_url, author=cfg.author)
     index["project"].update(source_info(cfg))
     site = cfg.out_dir / "site"
@@ -429,8 +448,7 @@ RUN_PROBE = "run `machinechecked build` without `--reuse-lean`"
 def inventory_changed(cfg: Config, body: dict) -> str | None:
     """Why the stored evidence `body` does not cover the current claim inventory, if it does
     not."""
-    inv = read_json(cfg.inventory)
-    validate_inventory(inv)
+    inv = load_inventory(cfg)
     if canonical_json(inv["claims"]) != canonical_json(body["inventory"]["claims"]):
         return ("the claim inventory changed since the last build: its Lean and LaTeX results "
                 "may not cover it; run `machinechecked build --reuse-lean` (or `machinechecked "
@@ -586,7 +604,7 @@ def reassess(cfg: Config, web_dist: Path | None = None, release: str | None = No
     why = inventory_changed(cfg, old)
     if why:
         raise StaleEvidence(why)
-    inv = read_json(cfg.inventory)
+    inv = load_inventory(cfg)
     reviews, review_hashes = load_reviews(cfg.reviews, cfg.ai_reviewers, cfg.root)
     dismissals = load_dismissals(cfg.dismissals)
     comp = cfg.comparator_log
@@ -647,7 +665,11 @@ def rebuild_site(cfg: Config, web_dist: Path | None = None, release: str | None 
         raise StaleEvidence(NO_RELEASE)
     rel = ev.release(cfg.out_dir, release) if release else last
     record = ev.load(cfg.out_dir, rel["evidence"])
-    index, chunks, store = mf.build(record, rel["release"], load_display(cfg))
+    from .review_missing import for_evidence
+    from .reading_choice import for_evidence as rests_on
+    index, chunks, store = mf.build(record, rel["release"], load_display(cfg),
+                                    for_evidence(record["body"], cfg.root),
+                                    rests_on(record["body"], cfg.root, cfg.out_dir))
     index.update(issues=cfg.issues, site_url=cfg.site_url, author=cfg.author)
     index["project"].update(source_info(cfg))
     site = cfg.out_dir / "site"
@@ -801,7 +823,7 @@ def write_preview(site: Path, index: dict, chunks: dict, store: dict, pdfs: dict
     chunks, proposals = steps_mod.split_proposals(chunks)
     for name, chunk in chunks.items():
         validate(chunk, "manifest-claim")
-        write_json(data / "claims" / name, chunk, indent=None)
+        write_json(data / "claims" / name, share(chunk), indent=None)
     for name, record in proposals.items():
         write_json(data / steps_mod.PROPOSALS / name, record, indent=None)
     for key, record in store.items():

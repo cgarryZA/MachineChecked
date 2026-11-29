@@ -69,6 +69,10 @@ structure Query where
   reports; the probe's defaults if none. -/
   facts_nodes : Option Nat := none
   facts_items : Option Nat := none
+  /-- The modules whose declarations the module-wide requests (`index`, `moddocs`, `refs`,
+  `atlas`, `outside`) walk: the session's own, not every project module it imports; all of
+  them if none. -/
+  walk_modules : Option (Array String) := none
   deriving FromJson, Inhabited
 
 /-- The module prefixes of a layer: the listed ones, or the single one when none are listed. -/
@@ -112,6 +116,15 @@ def moduleOf (env : Environment) (n : Name) : Name :=
 
 def inScope (roots : Array Name) (env : Environment) (n : Name) : Bool :=
   roots.contains (moduleOf env n).getRoot
+
+/-- Whether a module is one whose declarations the module-wide requests walk: one of the
+session's own modules when the query names them (`walk_modules`), else any. -/
+def walkTest (walk : Option (Array String)) : Name → Bool :=
+  match walk with
+  | none => fun _ => true
+  | some ms =>
+    let set : Std.HashSet Name := ms.foldl (fun s m => s.insert m.toName) {}
+    fun m => set.contains m
 
 /-- Whether a constant is declared in a module of `roots`, by module index: one lookup per
 constant, for the hundreds of thousands of references a large project has. -/
@@ -2611,12 +2624,13 @@ def projectNamesJson (roots : Array Name) (env : Environment) (self : Name) (cs 
 /-- Every user-facing theorem, definition and type declared in the modules of `roots`: name,
 kind, module, line, docstring, the complete statement as text, and the project constants its
 statement mentions (`uses`) and its value uses (`value_uses`: a proof or a body). -/
-def indexRecords (h : IO.FS.Handle) (roots : Array Name) : MetaM Unit := do
+def indexRecords (h : IO.FS.Handle) (roots : Array Name) (walk : Name → Bool := fun _ => true) :
+    MetaM Unit := do
   let env ← getEnv
   let names := env.header.moduleNames
   for i in [:names.size] do
     let mod := names[i]!
-    unless roots.contains mod.getRoot do continue
+    unless roots.contains mod.getRoot && walk mod do continue
     for n in env.header.moduleData[i]!.constNames do
       unless userFacing n do continue
       let some ci := env.find? n | continue
@@ -2784,12 +2798,13 @@ what it is instead (`kind`: a `module`, a `namespace`, or `none`, with its `full
 is resolved as Lean resolves an identifier, inside each namespace the module's file enters or
 declares into and with every namespace its file opens (`scopes`). A module or namespace written
 in full is not reported: only a shorter name that reaches one through the file's namespaces. -/
-def moduleDocRecords (h : IO.FS.Handle) (roots : Array Name) : MetaM Unit := do
+def moduleDocRecords (h : IO.FS.Handle) (roots : Array Name)
+    (walk : Name → Bool := fun _ => true) : MetaM Unit := do
   let env ← getEnv
   let names := env.header.moduleNames
   for i in [:names.size] do
     let mod := names[i]!
-    unless roots.contains mod.getRoot do continue
+    unless roots.contains mod.getRoot && walk mod do continue
     let some docs := getModuleDoc? env mod | continue
     if docs.isEmpty then continue
     let mut declared : NameSet := {}
@@ -3493,20 +3508,23 @@ def usedOf (cache : UsedCache) (n : Name) (ci : ConstantInfo) : IO (Array Name �
   return r
 
 /-- Every constant declared in the modules of `roots`. -/
-def projectConstants (roots : Array Name) : CoreM (Array Name) := do
+def projectConstants (roots : Array Name) (walk : Name → Bool := fun _ => true) :
+    CoreM (Array Name) := do
   let env ← getEnv
   let mut out := #[]
   for i in [:env.header.moduleNames.size] do
-    if roots.contains env.header.moduleNames[i]!.getRoot then
+    let mod := env.header.moduleNames[i]!
+    if roots.contains mod.getRoot && walk mod then
       out := out ++ env.header.moduleData[i]!.constNames
   return out
 
 /-- For every declaration of the project, the project's constants its statement and its value
 mention. -/
-def refsRecords (h : IO.FS.Handle) (roots : Array Name) (cache : UsedCache) : MetaM Unit := do
+def refsRecords (h : IO.FS.Handle) (roots : Array Name) (cache : UsedCache)
+    (walk : Name → Bool := fun _ => true) : MetaM Unit := do
   let env ← getEnv
   let isInside ← scopeTest roots
-  for n in ← projectConstants roots do
+  for n in ← projectConstants roots walk do
     let some ci := env.find? n | continue
     let (st, va) ← usedOf cache n ci
     let inside := fun (a : Array Name) =>
@@ -3571,11 +3589,12 @@ def atlasNode (inside : Name → Bool) (statements : Bool) (n : Name) (ci : Cons
     ("sorry", toJson ((st ++ va).contains ``sorryAx))]
 
 /-- Every constant declared in the modules of `roots`, each once, then their number. -/
-def atlasRecords (h : IO.FS.Handle) (roots : Array Name) (statements : Bool) : MetaM Unit := do
+def atlasRecords (h : IO.FS.Handle) (roots : Array Name) (statements : Bool)
+    (walk : Name → Bool := fun _ => true) : MetaM Unit := do
   let env ← getEnv
   let inside ← scopeTest roots
   let mut count := 0
-  for n in ← projectConstants roots do
+  for n in ← projectConstants roots walk do
     let some ci := env.find? n | continue
     emit h (← atlasNode inside statements n ci)
     count := count + 1
@@ -3619,7 +3638,8 @@ partial def outsideOwner (env : Environment) (n : Name) : Name :=
       outsideOwner env n.getPrefix
     else if userFacing n then n else (outsidePrefix env n).getD n
 
-def outsideRecords (h : IO.FS.Handle) (roots : Array Name) : MetaM Unit := do
+def outsideRecords (h : IO.FS.Handle) (roots : Array Name)
+    (walk : Name → Bool := fun _ => true) : MetaM Unit := do
   let env ← getEnv
   let inside ← scopeTest roots
   -- Each distinct outside constant is folded once, and each folded declaration described once
@@ -3627,7 +3647,7 @@ def outsideRecords (h : IO.FS.Handle) (roots : Array Name) : MetaM Unit := do
   -- distinct outside constants, hundreds of thousands of times.
   let mut owner : Std.HashMap Name Name := {}
   let mut described : Std.HashMap Name Json := {}
-  for n in ← projectConstants roots do
+  for n in ← projectConstants roots walk do
     let some ci := env.find? n | continue
     let (st, va) := statementAndValueConsts ci
     -- Each outside declaration once, with whether the statement mentions it.
@@ -4164,6 +4184,7 @@ open ProofLensProbe in
     | .ok q => pure q
     | .error e => throwError s!"bad query: {e}"
   let roots := q.scope_roots.map (·.toName)
+  let walk := walkTest q.walk_modules
   let seen ← IO.mkRef ({} : NameSet)
   let used : UsedCache ← IO.mkRef {}
   let inside ← scopeTest roots
@@ -4186,8 +4207,8 @@ open ProofLensProbe in
           proofRecord h q inside seen r.kind r.name.toName (r.spec.map (·.toName))
             ((r.assumes.getD #[]).toList.map (·.toName))
         | "witness" => proofRecord h q inside seen "witness" r.name.toName none
-        | "index" => do indexRecords h roots; moduleDocRecords h roots
-        | "moddocs" => moduleDocRecords h roots
+        | "index" => do indexRecords h roots walk; moduleDocRecords h roots walk
+        | "moddocs" => moduleDocRecords h roots walk
         | "names" => namesRecord h (r.names.getD #[])
         | "link" => linkRecord h q inside seen r.name.toName
         | "deps" => depsRecords h inside r.name.toName
@@ -4206,11 +4227,11 @@ open ProofLensProbe in
           else
             emit h (Json.mkObj [("record", "defclosure"), ("name", r.name),
               ("errors", toJson #["missing"])])
-        | "refs" => refsRecords h roots used
-        | "atlas" => atlasRecords h roots (r.statements.getD false)
+        | "refs" => refsRecords h roots used walk
+        | "atlas" => atlasRecords h roots (r.statements.getD false) walk
         | "dependencies" =>
           dependencyRecords h inside (r.roots.getD #[]) seen (r.every.getD false) roots
-        | "outside" => outsideRecords h roots
+        | "outside" => outsideRecords h roots walk
         | "negations" => negationRecords h roots (r.names.getD #[])
         | "apps" => appsRecords h roots used r.name.toName r.callers
         | _ => pure ())

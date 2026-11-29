@@ -167,11 +167,17 @@ def own_part(cid: str, anchor: dict | None, t: dict) -> dict | None:
             "text": text}
 
 
-def build(evidence: dict, release: str, display: dict | None = None
+def build(evidence: dict, release: str, display: dict | None = None,
+          missing: dict | None = None, rests_on: dict | None = None
           ) -> tuple[dict, dict[str, dict]]:
     """The presentation manifest of `evidence`. `display` (the project's display overlay) gives
     per claim a TeX `title_tex` and a printed `number` to show in place of the inventory's; it
-    changes what is shown, not what is assessed."""
+    changes what is shown, not what is assessed. `missing` gives, by a promoted marker's place,
+    what its report says is missing beside a coverage of part of the claim
+    (`review_missing.for_evidence`): shown with that review, and on the claim's index entry
+    (`missing`); it changes no status. `rests_on` gives, by a promoted marker's place, the
+    reading choices its report rests on, as they stand now (`reading_choice.for_evidence`):
+    shown with that review, a display too."""
     body = evidence["body"]
     shown = (display or {}).get("claims", {})
     clause_tex = {n: v["title_tex"] for n, v in (display or {}).get("clauses", {}).items()
@@ -293,6 +299,24 @@ def build(evidence: dict, release: str, display: dict | None = None
                 "decl": lean.get("decls", {}).get(cl["spec"])} if spec else None,
                 "proofs": proofs, "witness_record": wit,
                 "evidence": clause_evidence(cl, anchor, t.get("mode"), src_ok, t)})
+        # What the current reviews of part of the claim say is missing, in their reviewers'
+        # words, from their archived reports (display only).
+        said = []
+        for cl in clauses:
+            sr = cl.get("spec_review")
+            if not sr or not (missing or rests_on):
+                continue
+            current = []
+            for r in sr.get("current") or []:
+                got = (missing or {}).get((r.get("file"), r.get("line")))
+                rests = (rests_on or {}).get((r.get("file"), r.get("line")))
+                current.append({**r, **({"missing": got} if got else {}),
+                                **({"rests_on": rests} if rests else {})})
+                if got:
+                    said.append({**got, "clause": cl.get("name"), "name": r.get("name")})
+            cl["spec_review"] = {**sr, "current": current}
+        if said:
+            index_claims[-1]["missing"] = said
         index_claims[-1]["evidence_summary"] = [
             {k: cl["evidence"][k] for k in ("formal", "review") if k in cl["evidence"]}
             for cl in clauses]

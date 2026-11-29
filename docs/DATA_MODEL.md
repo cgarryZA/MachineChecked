@@ -183,6 +183,25 @@ reads as one while the report is current, the claim's links record the same brid
 it and `target_fingerprint` is the target's current version, and otherwise as
 `reviewed_composition`, with `recorded_basis` and `basis_reason`.
 
+Beside a coverage of part of the claim (`partial`), what the reviewer says is missing is shown in
+their words (`missing`: `{text, from, reviewer, submitted_at}`, `text` being the verdict's detail,
+or, when it has none, the comparison, as `from` says): on each report a zero-configuration
+passport lists (`reviews[]`, and `check --json`). In a full assessment it is read, when the site
+data is written, from the record a promoted marker links (``reports/STEM.json``), with that
+record as `report`, and only when the record is the marker's: it pinned the marker's declaration
+at the marker's hash and read each passage at the digest the marker records. It is on the
+current review of the clause (`spec_review.current[].missing`) and on the claim's index entry and
+`check --json` (`missing`, with the clause and the declaration). A display: no status reads it.
+
+A report may record the reading choices its verdict rests on (`reading_choices`: `[{workspace,
+claim, choice, sha256}]`, linked at `review submit --reading`, after the author's review showed
+them; `sha256` is the choice's digest then). A reading choice may be open (`chosen` and `reason`
+both null). The reports a passport lists, and a promoted review read from its archived record,
+carry how each linked choice stands now (`rests_on`: `{claim, choice, reviewer, open, chosen,
+chosen_text, since}`, `since` being `settled`, `changed`, `open`, `missing` or null when it is as
+linked). A display: no status reads it, and `review promote` refuses a report linked to a choice
+still open.
+
 Dismissals of warnings (`dismissals.json`):
 `[{"code", "subject", "trigger", "fingerprint", "rationale", "by"}]`. A dismissal of a
 totalisation warning about one application also has `at` (the warning's `at`), and its
@@ -832,6 +851,19 @@ The paper panel shows it under that audit's line, each count linked to that audi
 filtered to it (`/read/?audit=…#/r/<release>/overview?set=…&unit=…&coverage=…`), and says why
 when it is not shown. It shows no count the summary does not give, and never another audit's.
 
+The site may give each audit its map as well (`map`, as machinechecked.org reads it from the
+audit's descriptor and checks it against the map document): `state` (`loaded`, or why it is not
+shown, with `detail`) and, loaded, the `release`, `commit` and `repository` it names, its
+`declarations` and `dependencies` as the descriptor counts them, and its outside part when the
+map names one (`outside`, checked by the site in turn: `state`, with `detail` when it is not
+`loaded`; loaded, its `release`, `scope` and `neighbours`, each with `library`, `atlas`,
+`package`, `url`, `commit`, `declarations` and, when the site knows the release of that
+library's map, `release`). The paper panel shows the counts linked to that audit's Map view
+(`/read/?audit=…#/r/<release>/map`), the libraries linked to it with them shown
+(`?with=ToyBase@<release>,…`, a library without a release by its name alone), each library as
+the site gives it, and why the map or its outside part is not shown; it fetches nothing of the
+map.
+
 `audit_order` lists the page's loaded audits that pin the same version as the first, in the order
 the reader draws on them, and `audit_order_by` says what orders them: `stars` (the site's GitHub
 star count for every one, given to `write_paper_site` as `stars` and kept in `stars`; most first,
@@ -908,6 +940,40 @@ later one), `change` and `claims` (`id`, `number` on the other page). The claim 
 for example "Theorem 3 in Latest manuscript (commit abc1234), statement changed", and links
 the number to that claim on the other version's page. A claim the map does not name shows
 nothing. A map never changes a status.
+
+### Large claims (`machinechecked/shared-terms@1`)
+
+A statement's expressions are labelled by their paths from the root of its tree (`/1/1/…/0`),
+and its tree, exact text, conclusion, binders and readable form refer to those paths. Under many
+binders the paths are long, and a claim's clauses repeat them, the subterms they label and the
+binders they share. So a claim whose `clauses` take more than 500,000 bytes, written as JSON
+without spaces, is written with a table, `shared`, and the claim's other fields as before. The
+threshold is measured: on a public audit of 113 claims, sharing makes a claim's file at most a
+third smaller below it, and about half or more above it, up to five times smaller for the
+largest (10.6 MB to 2.3 MB).
+
+- `shared.schema` is `machinechecked/shared-terms@1`.
+- `shared.strings` holds the strings of the clauses from 12 characters: those that occur more
+  than once, and every one from 24. They are sorted, and each is written as the string, or as
+  `[p, rest]` when it shares its first `p` characters with the string before it.
+- `shared.terms` holds the subterms, objects from 64 bytes as written, that occur more than once,
+  and every clause.
+- In `clauses` and `shared.terms`, `{"@s": i}` stands for string `i` and `{"@t": i}` for term `i`.
+  Each entry of `clauses` is a term.
+
+Replacing each reference by what it stands for gives back the clauses exactly as they were
+(`shared_terms.expand`; the reader's `expandClaim`). Every reader of claim files does this: the
+review session, the review snapshot, the published-audit loader (before it checks the claim
+against `manifest-claim.schema.json`) and the reader. A claim with a `shared` in another format is
+refused with a message saying it was written by a newer MachineChecked; an older reader finds no
+clause it can read in it. A claim below the threshold is written exactly as without the table.
+A table is written only where it makes the file smaller, and never when the clauses hold an
+object that looks like a reference.
+
+`machinechecked export` refuses an audit in which a file is larger than the published-audit
+loader reads (`published.limit_of`: 10 MB for a claim or a declaration, 20 MB for the index,
+2 MB for a workspace record or an expansion, 1 MB for `audit.json`), naming each such file with
+its size, and writes nothing.
 
 ## Semantic summary (`prooflens/semantic-summary@1`), derived
 

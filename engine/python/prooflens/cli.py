@@ -722,7 +722,8 @@ def _workspace_show(a, w: _Workspaces) -> None:
             sys.exit("no build to resolve the claim against: run view or build first")
         claim = w.snap.resolve_claim(a.claim)
     ws = wsp.read(p)
-    v = wsp.view(ws, w.snap, claim, w.root, check_facts=a.action == "show")
+    v = wsp.view(ws, w.snap, claim, w.root, check_facts=a.action == "show",
+                 workspaces=wsp.list_all(w.work))
     if a.action == "show" and ws.get("version_maps"):
         # The findings each version map it keeps reopens, for the maps to this build.
         from .reopen import for_site
@@ -1541,6 +1542,8 @@ def _check_full_json(a, cfg, res, added) -> tuple[dict, list[dict], bool]:
                "unit": c.get("unit", "statement"), "parent": c.get("parent"),
                **({"step_review": c["step_review"]} if "step_review" in c else {}),
                **({"status_reason": why[c["id"]]} if why.get(c["id"]) else {}),
+               # What its current reviews of part of the claim say is missing (display only).
+               **({"missing": c["missing"]} if c.get("missing") else {}),
                **wit.get(c["id"], {})}
               for c in idx["claims"]]
     facts = {c["id"]: c.get("semantic") for c in idx["claims"]}
@@ -1591,6 +1594,8 @@ def _check_simple_json(a, root: Path, view: dict) -> tuple[dict, list[dict], boo
                                if r["verdict"].get("suspect_false") else {}),
                             "correspondence": r.get("correspondence"),
                             "submitted_at": r["submitted_at"], "current": r["current"],
+                            **({"missing": r["missing"]} if r.get("missing") else {}),
+                            **({"rests_on": r["rests_on"]} if r.get("rests_on") else {}),
                             **({"why": r["why"]} if r.get("why") else {})}
                            for r in c.get("reviews", [])],
                **({"reviews_not_counted": c["uncounted_reviews"]}
@@ -1637,9 +1642,10 @@ def _reading_choices(work: Path, root: Path | None) -> list[dict]:
     equivalence is seen to be discharged."""
     from . import reading_choice as rcm
     from . import workspace as wsp
-    out = []
-    for _, ws in wsp.list_all(work):
-        for v in rcm.views((ws.get("records") or {}).values(), root, check_now=True):
+    out, every = [], wsp.list_all(work)
+    for _, ws in every:
+        # Each choice with what rests on it, the review reports that link it included.
+        for v in rcm.views((ws.get("records") or {}).values(), root, True, every, ws.get("id")):
             out.append({**v, "workspace": ws.get("id")})
     return out
 
@@ -2329,7 +2335,9 @@ def _review_status(a, s) -> None:
                                                  if s.queue.get("order") else {}),
                                **({"informed": s.order_record} if s.order_record else {})},
                      **({"evidence": s.evidence} if s.evidence else {}),
-                     "open": [u["id"] for u in units], "steps": _status_steps(s, units)})
+                     "open": [u["id"] for u in units],
+                     "not_open": s.closed_units(), "steps": _status_steps(s, units),
+                     "readings": _status_readings(s)})
         return
     print(f"{len(s.work['reports'])} report(s), {len(s.work['drafts'])} in progress, "
           f"{len(units)} unit(s) left to review (release {s.index['release']})")
@@ -2353,6 +2361,19 @@ def _review_status(a, s) -> None:
                       *(s.order_record or {}).items()]:
         if sig.get("state") != "read":
             print(f"  order: {name} {sig['state']}: {sig.get('why')}")
+    closed = s.closed_units()
+    if closed:
+        print(f"  not open for you: {len(closed)} unit(s)")
+        for c in closed:
+            if c["reason"] == "reported":
+                print(f"    {c['unit']}: you reported it (submitted "
+                      f"{c['report']['submitted_at']}, verdict {c['report']['verdict']})")
+            else:
+                who = ", ".join(f"{m['by']} at {m['hash']}" for m in c["markers"]) or \
+                    "an accepted review"
+                print(f"    {c['unit']}: reviewed ({who})")
+    for line in _status_reading_lines(_status_readings(s)):
+        print(line)
     steps = _status_steps(s, units)
     if steps:
         linked = sum(x["lean_linked"] for x in steps)
@@ -2362,6 +2383,56 @@ def _review_status(a, s) -> None:
             print(f"    {x['unit']}: " + ("Lean linked" if x["lean_linked"] else
                                           "no Lean linked, a different formal route recorded"
                                           if x["route_linked"] else "no Lean linked"))
+
+
+def _status_readings(s) -> list[dict]:
+    """The reading choices that submitted reports (of statements or of proof steps) in the
+    working directory's workspaces rest on (#673), each with how it stands now (`state`: `open`,
+    `chosen` with the reading, or `missing` when no workspace records it) and the units resting
+    on it: each report's unit, reviewer and time, and whether the choice was settled or changed
+    since the report linked it (`since`), in which case a new decision is invited."""
+    from . import reading_choice as rcm
+    from . import workspace as wsp
+    every = wsp.list_all(s.work_dir)
+    now = {(ws.get("id"), v["claim"], v["choice"]): v for _, ws in every
+           for v in rcm.views((ws.get("records") or {}).values())}
+    groups: dict[tuple, dict] = {}
+    for _, ws in every:
+        for r in (ws.get("review") or {}).get("reports") or []:
+            for c in r.get("reading_choices") or []:
+                key = (c.get("workspace"), c.get("claim"), c.get("choice"))
+                v = now.get(key)
+                g = groups.setdefault(key, {
+                    "workspace": key[0], "claim": key[1], "choice": key[2],
+                    "state": "missing" if v is None else "open" if rcm.is_open(v) else "chosen",
+                    "chosen": None if v is None or rcm.is_open(v) else v.get("chosen"),
+                    "chosen_text": None if v is None or rcm.is_open(v) else rcm.chosen_text(v),
+                    "units": []})
+                since = rcm.since(c, v)
+                rv = r.get("reviewer") or {}
+                g["units"].append({"unit": (r.get("unit") or {}).get("id"),
+                                   "kind": (r.get("unit") or {}).get("kind"),
+                                   "reviewer": rv.get("name") or rv.get("id"),
+                                   "submitted_at": r.get("submitted_at"), "since": since,
+                                   "new_decision": since in ("settled", "changed")})
+    return [groups[k] for k in sorted(groups, key=lambda k: tuple(str(x) for x in k))]
+
+
+def _status_reading_lines(groups: list[dict]) -> list[str]:
+    """`review status`'s lines for the reading choices reviews rest on (`_status_readings`)."""
+    out = ["  readings that reviews rest on:"] if groups else []
+    for g in groups:
+        state = {"open": "open, no reading is chosen yet",
+                 "missing": "no workspace here records it now"}.get(
+            g["state"], f"chosen: {g['chosen']}, {g['chosen_text']}")
+        out.append(f"    {g['choice']} of {g['claim']} (workspace {g['workspace']}): {state}")
+        for u in g["units"]:
+            why = {"settled": "; chosen since the review linked it: a new decision is invited",
+                   "changed": "; changed since the review linked it: a new decision is invited"
+                   }.get(u["since"], "")
+            when = f", {str(u['submitted_at'])[:10]}" if u.get("submitted_at") else ""
+            out.append(f"      {u['unit']} ({u['reviewer']}{when}){why}")
+    return out
 
 
 def _status_steps(s, units: list[dict]) -> list[dict]:
@@ -2443,11 +2514,13 @@ def _decide(s, uid: str, verdict, comparison: str, detail: str, witness: str, co
     return f"verdict recorded; `review author {uid}` shows the author's review"
 
 
-def _submit(s, uid: str, disagreements: str, changed: dict | None = None) -> tuple[str, dict]:
+def _submit(s, uid: str, disagreements: str, changed: dict | None = None,
+            readings: list[str] | None = None) -> tuple[str, dict]:
     """Submit the report (`Session.submit`, with a judgement changed after the author's review,
-    `changed`): what the command says, and the report."""
+    `changed`, and the reading choices it rests on, `readings`): what the command says, and the
+    report."""
     from .review_cli import verdict_words
-    r = s.submit(uid, disagreements.strip(), changed)
+    r = s.submit(uid, disagreements.strip(), changed, readings)
     cj = r.get("changed_judgement")
     if cj:
         to = f" to {cj['verdict']['value']}" if cj.get("verdict") else ""
@@ -2525,7 +2598,21 @@ def _review_submit(a, s) -> None:
            if getattr(a, "judgement_changed", None) else {}),
         **({"revised_verdict": a.revised_verdict} if getattr(a, "revised_verdict", None) else {}),
         **({"revised_detail": _review_file(a.revised_detail)}
-           if getattr(a, "revised_detail", None) else {})})
+           if getattr(a, "revised_detail", None) else {}),
+        **({"readings": a.reading} if getattr(a, "reading", None) else {})})
+
+
+def _readings(v) -> list[str] | None:
+    """The reading choices a report rests on, as `submit --reading` or a manifest's `readings`
+    gives them: `CLAIM:CHOICE` each."""
+    from .review_cli import ReviewError
+    if v in (None, []):
+        return None
+    if isinstance(v, str):
+        v = [v]
+    if not isinstance(v, list) or not all(isinstance(x, str) for x in v):
+        raise ReviewError("`readings` is a list of reading choices, CLAIM:CHOICE each", "invalid")
+    return v
 
 
 # The fields of a manifest entry for each step (`review lock|decide|submit --manifest`), besides
@@ -2537,7 +2624,7 @@ MANIFEST_FIELDS = {
                "coverage": False, "basis": False, "argument": True, "bridge": False,
                "would_decide": True, "members": False, "suspect_false": True},
     "submit": {"disagreements": True, "judgement_changed": True, "revised_verdict": False,
-               "revised_detail": True},
+               "revised_detail": True, "readings": False},
 }
 MANIFEST_REQUIRED = {"lock": ("reading",), "decide": ("verdict", "comparison"),
                      "submit": ("disagreements",)}
@@ -2545,7 +2632,7 @@ MANIFEST_REQUIRED = {"lock": ("reading",), "decide": ("verdict", "comparison"),
 DECIDE_OPTIONS = ("detail", "witness", "coverage", "basis", "argument", "bridge", "would_decide",
                   "member", "suspect_false")
 # And those only `review submit` takes (`_submit_options`).
-SUBMIT_OPTIONS = ("judgement_changed", "revised_verdict", "revised_detail")
+SUBMIT_OPTIONS = ("judgement_changed", "revised_verdict", "revised_detail", "reading")
 
 
 def _manifest_entry(action: str, e, base: Path) -> tuple[str, dict]:
@@ -2620,7 +2707,7 @@ def _manifest_step(action: str, s, uid: str, f: dict) -> tuple[str, dict]:
                       **({"members": d["members"]} if d.get("members") else {})}
     said, r = _submit(s, uid, f["disagreements"],
                       _changed(f.get("judgement_changed"), f.get("revised_verdict"),
-                               f.get("revised_detail")))
+                               f.get("revised_detail")), _readings(f.get("readings")))
     return said, {"step": "submitted", "verdict": r["verdict"]["value"],
                   "group": r["verdict"]["group"], "submitted_at": r["submitted_at"],
                   "revealed_by": r["reading"]["revealed_by"],
@@ -2948,6 +3035,11 @@ def cmd_review_promote(a):
                f"{verdict_words(r.get('verdict') or {})}"
         if pr.coverage_text(r):
             head += f"; coverage: {pr.coverage_text(r)}"
+        if pr.missing_text(r):
+            head += "\n           " + pr.missing_text(r).replace("\n", "\n           ")
+        if r.get("reading_choices"):
+            for line in pr.reading_lines(r, pr.reading_choices_now(cfg)):
+                head += f"\n           {line}"
         if pr.evidence_text(r):
             head += f"\n           {pr.evidence_text(r)}"
         if why:
@@ -3026,7 +3118,14 @@ def cmd_inventory(a):
 
 
 def cmd_validate(a):
-    validate(json.loads(Path(a.file).read_text()), a.schema)
+    from .schemas import SchemaViolation, check
+    try:
+        check(json.loads(Path(a.file).read_text()), a.schema, a.file,
+              "claims" if a.schema == "inventory" else None)
+    except SchemaViolation as e:
+        sys.exit(str(e))
+    except ValueError as e:
+        sys.exit(f"{a.file} is not JSON ({e})")
     print(f"{a.file}: valid {a.schema}")
 
 
@@ -3262,6 +3361,11 @@ def _submit_options(sp) -> None:
     sp.add_argument("--revised-detail", metavar="FILE",
                     help="with --revised-verdict: a file holding what that verdict needs said "
                          "(`review decide --help` lists which verdicts need it)")
+    sp.add_argument("--reading", action="append", metavar="CLAIM:CHOICE",
+                    help="your verdict rests on how this reading choice, one `review author` "
+                         "showed, is settled (repeatable). The report records it with the "
+                         "choice as it is now; `review promote` refuses the report while the "
+                         "choice is open")
 
 
 def _add_review(sub) -> None:

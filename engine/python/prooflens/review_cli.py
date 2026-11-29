@@ -78,6 +78,8 @@ CORRECTION_ONLY = {"faithful to the correction"}
 SUSPECTABLE = {"broader"}
 SUSPECT_GROUP = "suspect"
 STATEMENT_KINDS = ("spec", "link")
+NO_AUTHOR_ACCOUNT = "No review by the author is recorded for this unit."
+
 # A proof step is reviewed as printed: does it hold? (`steps.VERDICTS`)
 from .steps import VERDICTS as STEP_VERDICTS
 
@@ -143,7 +145,7 @@ EDITABLE = {"read": ("reading",),
             "compare": ("comparison", "witness", "checklist", "group", "verdict", "detail",
                         "suspect_false", "coverage", "basis", "argument", "bridge",
                         "would_decide"),
-            "author": ("disagreements", "changed")}
+            "author": ("disagreements", "changed", "readings")}
 MARKS = ("matches", "differs", "unsure")
 
 # Why there is nothing to review here, and the two ways to have something: a review of a
@@ -600,6 +602,45 @@ class Session:
                  "shown_at": d.get("shown_at"), "decided_at": d.get("decided_at"),
                  "author_shown_at": d.get("author_shown_at")}
                 for uid, d in self.work["drafts"].items()]
+
+    def closed_units(self) -> list[dict]:
+        """The queue's units that are not open for this reviewer, each with why: `reviewed`
+        (with the accepted markers that count, by whom and at which hash, never their text), or
+        `reported` by this reviewer (with when the report was submitted and its verdict)."""
+        out = []
+        for u in self.queue["units"]:
+            if u["state"] == "reviewed":
+                out.append({"unit": u["id"], "reason": "reviewed", "markers": self._markers(u)})
+            elif self.reported(u):
+                r = self.report_of(u)
+                out.append({"unit": u["id"], "reason": "reported",
+                            "report": {"submitted_at": r.get("submitted_at"),
+                                       "verdict": (r.get("verdict") or {}).get("value")}})
+        return out
+
+    def _markers(self, u: dict) -> list[dict]:
+        """The current review markers of unit `u`, as `{by, kind, hash}`: who reviewed it and at
+        which hash, without the review's text."""
+        found = []
+        if u["kind"] == "spec":
+            for c in u.get("claims") or []:
+                ch = self.site.chunk(c["id"]) or {}
+                for cl in ch.get("clauses") or []:
+                    if cl.get("spec") == u["name"]:
+                        found += (cl.get("spec_review") or {}).get("current") or []
+        else:
+            # A definition's review is on its declaration record (`manifest.decl_records`),
+            # where the queue reads its state; a structure's members each have their own.
+            store = self.site.store()
+            for name in u.get("lean") or [u.get("name")]:
+                rec = store.get(name) if name else None
+                found += ((rec or {}).get("review") or {}).get("current") or []
+        out = []
+        for m in found:
+            row = {"by": m.get("by"), "kind": m.get("kind"), "hash": m.get("hash")}
+            if row not in out:
+                out.append(row)
+        return out
 
     def open_units(self, order: str = "priority") -> list[dict]:
         """The units left to review, in the order asked (`review_queue.ORDERS`): the queue's
@@ -1167,7 +1208,18 @@ class Session:
             extra = [("reading_choices", choices)] + ([("ledger", ledger)] if ledger is not None
                                                       else [])
             pk["interpretations"] = dict(items[:at] + extra + items[at:])
-            return {**pk, "review": {"step": "author", "shown_at": d["author_shown_at"]}}
+            # The unit's own account first, said plainly when there is none; the records of
+            # the claims that use it after, under their own key (#807).
+            interp = pk["interpretations"]
+            own = {"author_review": interp.get("author_review") or [],
+                   "ledger": (ledger or {}).get("rows") or [],
+                   "account": interp.get("account") or []}
+            has = any(own.values())
+            related = {"claims": interp.pop("claims", [])}
+            return {"unit_account": {**own, "recorded": has,
+                                     "message": None if has else NO_AUTHOR_ACCOUNT},
+                    **pk, "related": related,
+                    "review": {"step": "author", "shown_at": d["author_shown_at"]}}
         revs = u.get("author_review") or []
         out = [f"{r.get('by')} · {r.get('file')}:{r.get('line')}\n"
                + (r.get("text") or "No text was written with this review marker.") for r in revs]
@@ -1177,7 +1229,7 @@ class Session:
             if text:
                 out.append(f"Reading of the correspondence of {c['id']}"
                            + (f" by {note['by']}" if note.get("by") else "") + f"\n{text}")
-        out = out or ["No review by the author is recorded for this unit."]
+        out = out or [NO_AUTHOR_ACCOUNT]
         out += self._account(u) + self._refutation_scope(u) + self._digest_lines(u)
         # The author's account in the readings ledger (#627).
         if ledger is not None:
@@ -1232,6 +1284,16 @@ class Session:
                 "sha256": sha256_text(json.dumps(r, sort_keys=True, ensure_ascii=False))})
         return out
 
+    def linked_readings(self, u: dict, given: list[str]) -> list[dict]:
+        """The reading choices a report rests on (#673): each named `CLAIM:CHOICE`, one of those
+        step 3 showed for `u` (`reading_choices`), with its workspace and its digest now. Only
+        after the author's review, where the choices are shown: a reading stays blind to them."""
+        from .reading_choice import ChoiceError, link
+        try:
+            return link(given, self.reading_choices(u))
+        except ChoiceError as e:
+            raise ReviewError(str(e), "invalid") from None
+
     def reading_choices(self, u: dict) -> list[dict]:
         """The reading choices the working directory's workspaces record that concern `u`'s
         claims (`reading_choice.py`): one made on a claim of the unit, or one a requirement or
@@ -1275,13 +1337,15 @@ class Session:
         return [f"Scope of the refutation of {s['claim']}, as its author records it\n"
                 + "\n".join(s["lines"]) for s in u.get("refutation_scope") or []]
 
-    def submit(self, uid: str, disagreements: str, changed: dict | None = None) -> dict:
+    def submit(self, uid: str, disagreements: str, changed: dict | None = None,
+               readings: list[str] | None = None) -> dict:
         """The report, from the draft. Independent review submits after the author's review was
         shown; an informed session once a verdict is recorded. The report lists what the
         reviewer had seen before the reading was recorded, or, with no reading, before now.
         `changed` is a judgement the reviewer changed after the author's review
         (`changed_judgement`), kept beside the blind verdict, which stays as it was recorded;
-        an informed session records its verdict again instead, until it submits."""
+        an informed session records its verdict again instead, until it submits. `readings` are
+        the reading choices step 3 showed that the verdict rests on (`linked_readings`)."""
         u = self.unit(uid)
         if self.informed:
             d = self.draft(u)
@@ -1319,6 +1383,9 @@ class Session:
                             prev.get("recorded_at") else now()}
         else:
             d.pop("changed", None)
+        # The choices typed on the review page are kept in the draft until it submits.
+        given = readings if readings is not None else d.get("readings")
+        d["reading_choices"] = self.linked_readings(u, given) if given else []
         r = report(self.index, u, d, self.reviewer, disagreements or "none", self.mode,
                    self.evidence)
         self.work["reports"].append(r)
@@ -1345,6 +1412,11 @@ class Session:
                 if v is not None and not (isinstance(v, dict) and all(
                         x is None or isinstance(x, str) for x in v.values())):
                     raise ReviewError("a bridge is {theorem, target}", "invalid")
+            elif k == "readings":
+                # The reading choices the verdict rests on, `CLAIM:CHOICE` each (#673).
+                if v is not None and not (isinstance(v, list)
+                                          and all(isinstance(x, str) for x in v)):
+                    raise ReviewError("the readings are a list of CLAIM:CHOICE", "invalid")
             elif k == "changed":
                 if v is not None and not (isinstance(v, dict) and set(v) <= {
                         "reason", "verdict", "detail", "recorded_at"} and all(
@@ -1602,7 +1674,8 @@ def api(work_dir: Path, data_dir: Path) -> tuple[dict, dict]:
     typed so far), `lock` (`unit`, `reading`), `decide` (`unit`, `verdict`, `comparison`,
     `detail`, `witness`, `checklist`, `coverage`, `suspect_false`, and `shown`: the unit's
     `fingerprint` and `fingerprints` as the page drew it; with `show_author`, step 3 is shown at
-    once), `author` (`unit`), `submit` (`unit`, `disagreements`: the `report`), `undo`, or
+    once), `author` (`unit`: with the `reading_choices` step 3 shows), `submit` (`unit`,
+    `disagreements`, and `reading_choices`, `CLAIM:CHOICE` each: the `report`), `undo`, or
     `expose` (`claims`, `what`, `how`: material the reviewer saw outside the steps). Each
     answers with the work as saved after it. A refused step answers 400 with its message and
     `kind`; a draft changed meanwhile answers 409 with `conflicts`."""
@@ -1632,8 +1705,12 @@ def api(work_dir: Path, data_dir: Path) -> tuple[dict, dict]:
                 s.author(uid)
         elif action == "author":
             s.author(uid)
+            # The reading choices on the unit's claims, shown now that the verdict is recorded:
+            # the report may link those it rests on (#673).
+            out["reading_choices"] = s.reading_choices(s.unit(uid))
         elif action == "submit":
-            out["report"] = s.submit(uid, req.get("disagreements") or "", req.get("changed"))
+            out["report"] = s.submit(uid, req.get("disagreements") or "", req.get("changed"),
+                                     req.get("reading_choices"))
         elif action == "undo":
             s.undo()
         elif action == "expose":
@@ -1767,6 +1844,8 @@ def report(index: dict, u: dict, d: dict, reviewer: dict, disagreements: str,
         # The definitions step 2 showed, at their fingerprints: what a later unit's folded
         # listing reads (`Session.folded_definitions`).
         **({"shown_definitions": d["shown_definitions"]} if d.get("shown_definitions") else {}),
+        # The reading choices the verdict rests on, linked after the author's review (#673).
+        **({"reading_choices": d["reading_choices"]} if d.get("reading_choices") else {}),
     }
 
 
