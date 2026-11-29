@@ -1072,3 +1072,154 @@ def site_facts(root: Path | None, work: Path, lake: str = "lake", log=None,
     except ViewError as e:
         first = str(e).strip().splitlines()[0] if str(e).strip() else "the Lean facts are missing"
         return {"unavailable": f"The map was not computed: {first}"}
+
+
+# -- the measures for agents (`inspect --all`) -------------------------------------------------
+
+MEASURES_SCHEMA = "machinechecked/atlas-measures@1"
+MEASURES_NOTE = ("An edge means that Lean's term for one declaration mentions the other; it does "
+                 "not show that a declaration states what the paper states. Steps and 'used by "
+                 "no main result' are relative to the main results named here. 'Depended on by' "
+                 "is what a change could affect, not what would break.")
+TOP = {"depended-on": "depended_on_by", "depends-on": "depends_on", "depth": "depth"}
+TOP_WORDS = {"depended-on": "declarations most others rest on",
+             "depends-on": "declarations that rest on the most others",
+             "depth": "deepest declarations"}
+
+
+class AtlasMissing(RuntimeError):
+    """The build has no map: why, in a sentence."""
+
+
+def _walk(start: int, offsets: list[int], targets: list[int]) -> list[int]:
+    seen, stack = {start}, [start]
+    while stack:
+        v = stack.pop()
+        for w in targets[offsets[v]:offsets[v + 1]]:
+            if w not in seen:
+                seen.add(w)
+                stack.append(w)
+    seen.discard(start)
+    return sorted(seen)
+
+
+def measures(data: Path, name: str | None = None, unused: bool = False, top: str | None = None,
+             limit: int = 10, chain: bool = False) -> dict:
+    """The map of the build whose site data is `data`, for agents: one row per declaration with
+    its measures and the claims that name it (with the status the claim's page shows, from
+    `index.json`), narrowed to what no main result uses (`unused`), the `limit` declarations
+    with the most of a measure (`top`, a key of TOP), or the longest chain (`chain`); with
+    `name`, that declaration's row with what it uses and what uses it, everything it depends on,
+    everything that depends on it, and the claims whose declarations are among those. Reads the
+    site data only. Raises AtlasMissing when the build wrote no map."""
+    from .util import read_json
+    try:
+        index = read_json(data / "index.json")
+    except (OSError, ValueError):
+        raise AtlasMissing("no build here: run `machinechecked build` first") from None
+    if not index.get("atlas"):
+        raise AtlasMissing(index.get("atlas_unavailable") or
+                           "the last build wrote no map: run `machinechecked build` again")
+    doc = read_json(data / Path(index["atlas"]).relative_to("data"))
+    d = doc["declarations"]
+    names = d["name"]
+    n = len(names)
+    eu, eb = doc["edges"]["uses"], doc["edges"]["used_by"]
+    clusters = [c["label"] for c in doc["clusters"]["list"]]
+    rows_of = {c["id"]: c for c in index.get("claims") or []}
+    claims_of: dict[int, list[dict]] = defaultdict(list)
+    for c in doc.get("claims") or []:
+        row = rows_of.get(c["id"], {})
+        for i, role in c["declarations"]:
+            claims_of[i].append({"id": c["id"], "number": row.get("number"), "role": role,
+                                 "status": row.get("status"),
+                                 "status_code": row.get("status_code")})
+
+    def row(i: int) -> dict:
+        return {"name": names[i], "kind": doc["kinds"][d["kind"][i]],
+                "module": doc["modules"][d["module"][i]], "line": d["line"][i],
+                "cluster": clusters[d["cluster"][i]] if clusters else None,
+                "uses": eu["offsets"][i + 1] - eu["offsets"][i],
+                "used_by": eb["offsets"][i + 1] - eb["offsets"][i],
+                "depth": d["depth"][i], "steps": d["steps"][i],
+                "depends_on": d["depends_on"][i], "depended_on_by": d["depended_on_by"][i],
+                "claims": claims_of.get(i, [])}
+
+    mr = doc["main_results"]
+    out = {"schema": MEASURES_SCHEMA, "ok": True, "release": doc["release"],
+           "project": doc["project"],
+           "main_results": {**{k: mr[k] for k in ("basis", "rule", "workspace", "by", "at",
+                                                   "note", "left_out") if mr.get(k) is not None},
+                            "names": [names[i] for i in mr["declarations"]]},
+           "counts": doc["counts"], "note": MEASURES_NOTE}
+    if name is not None:
+        hits = [i for i in range(n) if names[i] == name]
+        if len(hits) != 1:
+            return {**out, "ok": False, "status": "ambiguous" if hits else "not found",
+                    "name": name}
+        (i,) = hits
+        below = _walk(i, eu["offsets"], eu["targets"])
+        above = _walk(i, eb["offsets"], eb["targets"])
+        reached = sorted({c["id"]: c for j in [i, *above] for c in claims_of.get(j, [])}.values(),
+                         key=lambda c: c["id"])
+        out["declaration"] = {
+            **row(i),
+            "uses_names": [names[j] for j in eu["targets"][eu["offsets"][i]:eu["offsets"][i + 1]]],
+            "used_by_names": [names[j] for j in eb["targets"][eb["offsets"][i]:eb["offsets"][i + 1]]],
+            "depends_on_names": [names[j] for j in below],
+            "depended_on_by_names": [names[j] for j in above],
+            "claims_reached": [{k: c[k] for k in ("id", "number", "status", "status_code")}
+                               for c in reached]}
+        return out
+    if chain:
+        out["chain"] = [row(i) for i in doc["chain"]]
+        return out
+    ixs = list(range(n))
+    if unused:
+        ixs = [i for i in ixs if d["steps"][i] is None]
+        out["selection"] = "used by no main result"
+    if top:
+        key = TOP[top]
+        ixs = sorted(ixs, key=lambda i: (-d[key][i], names[i]))[:max(0, limit)]
+        out["selection"] = f"the {limit} {TOP_WORDS[top]}" + (
+            " among those used by no main result" if unused else "")
+    out["declarations"] = [row(i) for i in ixs]
+    return out
+
+
+def measures_text(doc: dict) -> str:
+    """`inspect --all` for a person."""
+    if not doc.get("ok"):
+        return f"{doc.get('name')}: {doc.get('status')}"
+    mr = doc["main_results"]
+    who = f"saved by {mr['by']}" if mr.get("basis") == "saved" and mr.get("by") else \
+        mr.get("rule") or mr.get("basis")
+    lines = [f"map of {doc['project'].get('name')} (release {doc['release']}): "
+             f"{doc['counts']['declarations']} declarations, {doc['counts']['dependencies']} uses",
+             f"main results ({who}): " + (", ".join(mr["names"]) or "none")]
+
+    def line(r):
+        steps = "–" if r["steps"] is None else r["steps"]
+        claims = "; ".join(f"{c['number'] or c['id']} {c['role']}: {c['status']}"
+                           for c in r["claims"])
+        return (f"  {r['name']}  ({r['kind']}, {r['cluster']})  depth {r['depth']}, steps {steps}, "
+                f"rests on {r['depends_on']}, rested on by {r['depended_on_by']}"
+                + (f"  [{claims}]" if claims else ""))
+
+    if "declaration" in doc:
+        r = doc["declaration"]
+        lines.append(line(r))
+        lines.append(f"  everything that depends on it ({len(r['depended_on_by_names'])}): "
+                     + (", ".join(r["depended_on_by_names"]) or "nothing"))
+        lines.append(f"  claims reached ({len(r['claims_reached'])}): "
+                     + (", ".join(f"{c['number'] or c['id']} ({c['status']})"
+                                  for c in r["claims_reached"]) or "none"))
+    elif "chain" in doc:
+        lines.append(f"longest chain ({len(doc['chain'])}):")
+        lines += [line(r) for r in doc["chain"]]
+    else:
+        if doc.get("selection"):
+            lines.append(f"{doc['selection']} ({len(doc['declarations'])}):")
+        lines += [line(r) for r in doc["declarations"]]
+    lines.append(doc["note"])
+    return "\n".join(lines)

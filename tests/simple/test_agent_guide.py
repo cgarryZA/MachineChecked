@@ -522,6 +522,44 @@ def _impact_json(sh, r):
     assert [m["name"] for m in d["main_results"]] == ["Toy.Acceptance.thm_bound"]
 
 
+def _map_all(sh, r):
+    d = r.json()
+    assert d["schema"] == "machinechecked/atlas-measures@1" and d["ok"]
+    assert d["main_results"]["basis"] == "saved" and d["main_results"]["by"] == "llm:MODEL"
+    assert d["main_results"]["names"] == ["Toy.Acceptance.thm_bound"]
+    rows = {x["name"]: x for x in d["declarations"]}
+    assert len(rows) == d["counts"]["declarations"] and "Toy.triangle.match_1" not in rows
+    bound = rows["Toy.Acceptance.thm_bound"]
+    assert bound["steps"] == 0 and {c["role"] for c in bound["claims"]} == {"link"}
+    assert bound["claims"][0]["status"]
+
+
+def _map_reach(sh, r):
+    d = r.json()["declaration"]
+    assert d["name"] == "Toy.triangle"
+    assert {"Toy.Acceptance.thm_bound", "Toy.PaperSpec.thm_bound"} <= set(d["depended_on_by_names"])
+    assert d["depended_on_by"] == len(d["depended_on_by_names"])
+    assert {c["number"] for c in d["claims_reached"]} >= {"Theorem 2.5"}
+
+
+def _map_unused(sh, r):
+    d = r.json()
+    assert d["selection"] == "used by no main result"
+    assert d["declarations"] and all(x["steps"] is None for x in d["declarations"])
+
+
+def _map_top(sh, r):
+    rows = r.json()["declarations"]
+    assert len(rows) <= 5 and rows[0]["name"] == "Toy.triangle"
+    assert [x["depended_on_by"] for x in rows] == sorted((x["depended_on_by"] for x in rows),
+                                                         reverse=True)
+
+
+def _map_chain(sh, r):
+    chain = [x["name"] for x in r.json()["chain"]]
+    assert chain[0] == "Toy.Acceptance.thm_bound" and len(chain) >= 2
+
+
 TOY_STEPS = [
     Run("cp -r examples/toy-paper/lean toy && mkdir toy/paper && "
         "cp examples/toy-paper/paper/toy.tex toy/paper/"),
@@ -613,6 +651,12 @@ TOY_STEPS = [
         check=_ranked),
     Run("machinechecked compare --query uses Toy.IsEven --json", check=_used),
     Run("machinechecked compare --query impact Toy.triangle --json", check=_impact_json),
+    # The map of the build.
+    Run("machinechecked inspect --all --json", check=_map_all),
+    Run("machinechecked inspect Toy.triangle --all --json", check=_map_reach),
+    Run("machinechecked inspect --all --unused --json", check=_map_unused),
+    Run("machinechecked inspect --all --top depended-on --limit 5 --json", check=_map_top),
+    Run("machinechecked inspect --all --chain --json", check=_map_chain),
     Run('machinechecked workspace main "Theorem 2.5" --as llm:MODEL', check=_main_saved),
 ]
 
