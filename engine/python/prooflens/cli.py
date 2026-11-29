@@ -2329,7 +2329,8 @@ def _review_status(a, s) -> None:
                                                  if s.queue.get("order") else {}),
                                **({"informed": s.order_record} if s.order_record else {})},
                      **({"evidence": s.evidence} if s.evidence else {}),
-                     "open": [u["id"] for u in units], "steps": _status_steps(s, units)})
+                     "open": [u["id"] for u in units],
+                     "not_open": s.closed_units(), "steps": _status_steps(s, units)})
         return
     print(f"{len(s.work['reports'])} report(s), {len(s.work['drafts'])} in progress, "
           f"{len(units)} unit(s) left to review (release {s.index['release']})")
@@ -2353,6 +2354,17 @@ def _review_status(a, s) -> None:
                       *(s.order_record or {}).items()]:
         if sig.get("state") != "read":
             print(f"  order: {name} {sig['state']}: {sig.get('why')}")
+    closed = s.closed_units()
+    if closed:
+        print(f"  not open for you: {len(closed)} unit(s)")
+        for c in closed:
+            if c["reason"] == "reported":
+                print(f"    {c['unit']}: you reported it (submitted "
+                      f"{c['report']['submitted_at']}, verdict {c['report']['verdict']})")
+            else:
+                who = ", ".join(f"{m['by']} at {m['hash']}" for m in c["markers"]) or \
+                    "an accepted review"
+                print(f"    {c['unit']}: reviewed ({who})")
     steps = _status_steps(s, units)
     if steps:
         linked = sum(x["lean_linked"] for x in steps)
