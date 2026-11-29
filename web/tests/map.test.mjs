@@ -1695,7 +1695,9 @@ write_json(data / "atlas-text.json", index, indent=None)
     await panel(pg, "Colours and layers");
     await pg.getByLabel("Outside the project").check();
     await pg.waitForFunction(() => document.querySelector(".map-canvas").__scene.state.ring?.on.length > 0);
-    await pg.keyboard.press("Escape");
+    // The panel is closed, so that nothing of the interface covers the ring where its names go.
+    await pg.getByRole("button", { name: "Colours and layers" }).click();
+    await pg.locator("#pop-colours").waitFor({ state: "detached" });
     await pg.waitForFunction(() => !document.querySelector(".map-canvas").__scene.anim);
     // The ring's names are placed once the view has settled: wait for them, not for a time.
     await pg.waitForFunction((t) => [...document.querySelectorAll(".map-labels .l-ring")].some((l) => l.textContent === t), lib);
