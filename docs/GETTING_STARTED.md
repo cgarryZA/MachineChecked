@@ -585,8 +585,11 @@ panel at a time, and <kbd>Esc</kbd> closes it:
 - **Find a declaration** (or <kbd>/</kbd>) searches names, the most used first, and flies to the
   one chosen.
 - **Colours and layers**: colour by cluster, by **steps** from the nearest main result, or by
-  **depth** (the longest chain of uses beneath a declaration). The main results are gold stars;
-  **Every use** is on by default, and **Grey what the main results do not use** and **Longest
+  **depth** (the longest chain of uses beneath a declaration). The main results are gold stars,
+  the first larger and named. Where many crowd at the scale drawn, as an audit's dozens of
+  accepted claims do, each star is at most 0.42 of the way to its nearest neighbour, so no two
+  overlap, and one smaller than 2.6 pixels is a small gold point; the PDF, the image and the
+  presentation view draw them the same way. **Every use** is on by default, and **Grey what the main results do not use** and **Longest
   chain** are on request.
 - **Clusters** lists the clusters and their sizes, and what is unused by the main results it
   names; choose a cluster to bring it forward.

@@ -6,6 +6,7 @@
 
 import { gainsAt, TUNED_AT, BRIDGE } from "./scene.js";
 import { CHANGE_MARKS, parseColor } from "./colours.js";
+import { starMarks } from "./stars.js";
 import { ringGeometry, ringMarks, placeRingNames } from "./ring.js";
 
 export const U = 8;
@@ -125,8 +126,13 @@ export function picture(scene, meta, floor) {
   }
   // The main results: a glow in the dark, then a gold star.
   const gold = T.goldRgb;
-  if (dark && A.main.length) add("disc", true, 0, [{ col: gold, a: 26 / 255, items: A.main.map((i) => [X(i), Y(i), i === A.star ? 13 : 8]) }]);
-  if (A.main.length) add("star", false, 0, [{ col: gold, a: 1, items: A.main.map((i) => [X(i), Y(i), i === A.star ? 8 : 5]) }]);
+  // Where they crowd on the page each is smaller, or a small gold point (lib/map/stars.js).
+  const marks = starMarks(A.main.map((i) => [X(i), Y(i)]), A.main.indexOf(A.star));
+  const glows = A.main.map((i, k) => [X(i), Y(i), marks[k].glow]).filter((g) => g[2] > 0);
+  if (dark && glows.length) add("disc", true, 0, [{ col: gold, a: 26 / 255, items: glows }]);
+  const starred = A.main.map((i, k) => [X(i), Y(i), marks[k].r, marks[k].kind]);
+  if (starred.some((s) => s[3] === "star")) add("star", false, 0, [{ col: gold, a: 1, items: starred.filter((s) => s[3] === "star").map((s) => s.slice(0, 3)) }]);
+  if (starred.some((s) => s[3] === "dot")) add("disc", false, 0, [{ col: gold, a: 1, items: starred.filter((s) => s[3] === "dot").map((s) => s.slice(0, 3)) }]);
 
   // Type, placed in order of importance as on the page, each label with a thin edge of the ground.
   const texts = [], placed = [];

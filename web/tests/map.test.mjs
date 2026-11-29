@@ -1068,6 +1068,79 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
     await pg.getByText(index.atlas_unavailable).waitFor();
   });
 
+  // ---- many main results (#881) ------------------------------------------------------------
+  // A map of 4,000 declarations with 80 main results, 60 packed as an audit's acceptance theorems
+  // and statements are (fixtures/stars_site.py): at overview each star is at most a share of the
+  // distance to its nearest neighbour, or a small point; the first keeps its star and its name.
+  const STARS = (() => {
+    const site = path.join(root, `${dir}-stars`);
+    fs.cpSync(path.join(root, dir), site, { recursive: true });
+    const made = spawnSync(python, [new URL("./fixtures/stars_site.py", import.meta.url).pathname, site],
+      { encoding: "utf8", env: { ...process.env, PYTHONPATH: path.resolve(new URL("../../engine/python", import.meta.url).pathname) }, maxBuffer: 1 << 26 });
+    assert.equal(made.status, 0, made.stderr);
+    return JSON.parse(made.stdout);
+  })();
+  const goldShare = async (pg, box) => {
+    // The share of a box of the canvas drawn in the stars' gold.
+    const shot = (await pg.locator(".map-canvas").screenshot()).toString("base64");
+    return pg.evaluate(async ([b64, b]) => {
+      const img = new Image();
+      img.src = "data:image/png;base64," + b64;
+      await img.decode();
+      const c = document.createElement("canvas");
+      c.width = img.width; c.height = img.height;
+      const x = c.getContext("2d");
+      x.drawImage(img, 0, 0);
+      const g = document.querySelector(".map-canvas").__scene.T.goldRgb;
+      const d = x.getImageData(Math.round(b.l), Math.round(b.t), Math.max(1, Math.round(b.r - b.l)), Math.max(1, Math.round(b.b - b.t))).data;
+      let gold = 0, all = 0;
+      for (let k = 0; k < d.length; k += 4) { all++; if (Math.abs(d[k] - g[0]) + Math.abs(d[k + 1] - g[1]) + Math.abs(d[k + 2] - g[2]) < 60) gold++; }
+      return gold / all;
+    }, [shot, box]);
+  };
+  for (const look of ["dark", "light"]) {
+    await check(`dozens of main results are drawn without merging: no two stars overlap, the first keeps its name, ${look}`, 1440, async (pg) => {
+      await pg.goto(`${origin}/${dir}-stars/#/r/${release}/map?theme=${look}`);
+      await pg.waitForSelector(".map-canvas[data-drawn]");
+      await pg.waitForFunction(() => !document.querySelector(".map-canvas").__scene.anim);
+      await frames(pg, 2);
+      const got = await scene(pg, (s) => ({ main: s.A.main.map((i) => s.A.name[i]), at: s.A.main.map((i) => s.toScreen(i)),
+        marks: s.starMarks, first: s.A.main.indexOf(s.A.star) }));
+      // Which declarations are main results, and their order, are unchanged.
+      assert.deepEqual(got.main, STARS.main);
+      assert.equal(got.marks[got.first].kind, "star");
+      assert.equal(got.marks[got.first].r, 8);
+      // No two stars overlap by more than a sliver of the smaller; a main result too close for a
+      // star of its own is a small point, drawn over whatever it lies on.
+      for (let a = 0; a < got.at.length; a++) for (let b = a + 1; b < got.at.length; b++) {
+        if (got.marks[a].kind !== "star" || got.marks[b].kind !== "star") continue;
+        const d = Math.hypot(got.at[a][0] - got.at[b][0], got.at[a][1] - got.at[b][1]);
+        const over = got.marks[a].r + got.marks[b].r - d;
+        assert.ok(over <= 0.2 * Math.min(got.marks[a].r, got.marks[b].r),
+          `${got.main[a]} and ${got.main[b]} overlap by ${over.toFixed(2)} px`);
+      }
+      assert.ok(got.marks.every((m) => m.kind === "star" || m.r <= 1.8), "a point is small");
+      assert.ok(got.marks.filter((m) => m.kind === "dot").length < 20, "most are still stars");
+      // The packed group stays a group of marks over its cluster, not a blob: the gold covers well
+      // under half of the box around the 30 acceptance theorems.
+      const xs = got.at.slice(0, 30).map((p) => p[0]), ys = got.at.slice(0, 30).map((p) => p[1]);
+      const box = { l: Math.min(...xs), r: Math.max(...xs), t: Math.min(...ys), b: Math.max(...ys) };
+      const share = await goldShare(pg, box);
+      assert.ok(share < 0.35, `gold covers ${(share * 100).toFixed(0)}% of the group's box`);
+      // The first is still the one named.
+      await frames(pg, 2);
+      assert.equal(await pg.locator(".map-labels .l-star").textContent(), STARS.main[0].split(".").pop());
+      // The files draw the same marks.
+      const [dl] = await Promise.all([pg.waitForEvent("download"), pg.getByRole("button", { name: "Save the map as an image" }).click()]);
+      await dl.path();
+      const P = await pg.evaluate(() => document.querySelector(".map-canvas").__picture.picture);
+      const stars = P.layers.filter((L) => L.shape === "star").flatMap((L) => L.groups.flatMap((g) => g.items));
+      const dots = P.layers.filter((L) => L.shape === "disc" && L.groups.some((g) => g.a === 1)).flatMap((L) => L.groups.filter((g) => g.a === 1).flatMap((g) => g.items));
+      assert.equal(stars.length + dots.length >= STARS.main.length, true);
+      assert.ok(stars.every((st) => st[2] <= 8), "no star larger than the first's");
+    });
+  }
+
   // ---- other libraries' maps beside this one (#849) ---------------------------------------
   // Two synthetic libraries, written by the engine's own code (fixtures/libraries_site.py): a
   // project `Own` and a library `ToyBase` it builds on, published at its own address.

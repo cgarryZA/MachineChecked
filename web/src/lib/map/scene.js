@@ -6,6 +6,7 @@
 // The scene draws what it is told (`set`), and tells its owner what the reader chose
 // (`onSelect`), what is under the pointer (`onHover`) and that the view moved (`onView`).
 
+import { starMarks } from "./stars.js";
 import { GL } from "./gl.js";
 import { ringGeometry, ringMarks, placeRingNames } from "./ring.js";
 import { clusterPalette, rampTable, parseColor, css, MARKS, CHANGE_MARKS } from "./colours.js";
@@ -673,18 +674,25 @@ class Scene {
     // declaration added, changed or moved, and each removed one where the earlier map had it.
     if (s.changes) this.drawChanges(s.changes);
     if (s.ring) this.drawRing(s.ring);
-    // The main results: small gold stars, the first larger, with a faint glow in the dark.
-    for (const m of this.A.main) {
-      const big = m === this.A.star;
-      if (dark) {
-        const [x, y] = this.toScreen(m);
+    // The main results: gold stars, the first larger, with a faint glow in the dark; where they
+    // crowd at this scale each is smaller, or a small gold point (lib/map/stars.js).
+    const mains = this.A.main, at = mains.map((m) => this.toScreen(m));
+    const marks = starMarks(at, mains.indexOf(this.A.star));
+    this.starMarks = marks;
+    mains.forEach((m, k) => {
+      const mk = marks[k], [x, y] = at[k];
+      if (dark && mk.glow) {
         ctx.globalCompositeOperation = "lighter";
-        ctx.beginPath(); ctx.arc(x, y, big ? 13 : 8, 0, 2 * Math.PI);
+        ctx.beginPath(); ctx.arc(x, y, mk.glow, 0, 2 * Math.PI);
         ctx.fillStyle = css(parseColor(this.T.gold), 26 / 255); ctx.fill();
         ctx.globalCompositeOperation = "source-over";
       }
-      this.drawStar(m, big ? 8 : 5);
-    }
+      if (mk.kind === "star") this.drawStar(m, mk.r);
+      else if (x > -4 && y > -4 && x < this.w + 4 && y < this.h + 4) {
+        ctx.beginPath(); ctx.arc(x, y, mk.r, 0, 2 * Math.PI);
+        ctx.fillStyle = this.T.gold; ctx.fill();
+      }
+    });
     this.placeLabels();
     // Drawn at least once: a still image may be taken (`machinechecked image`).
     if (!this.host.dataset.drawn) this.host.dataset.drawn = "1";
