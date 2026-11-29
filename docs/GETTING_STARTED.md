@@ -715,8 +715,23 @@ overlap. Each cluster is turned to point away from the middle of the map by the 
 both, so going from one to the other moves it without changing its shape. One new lemma leaves
 every other cluster where it was, in both, unless its own cluster's extent crosses a step;
 inside its cluster, a new lemma that nothing there uses joins the head and can reshuffle it.
-For 100,000 synthetic declarations with 600,000 uses the map takes about 11 seconds and
-480 MB on one core; for 5,000 declarations, under a second.
+**Size.** Measured on synthetic projects with ten uses per declaration, on one core:
+
+| Declarations | Map built in | Memory | Stored as | Loaded first | In all |
+|---|---|---|---|---|---|
+| 5,000 | under 1 s | 50 MB | one file | 1.3 MB | 1.4 MB |
+| 100,000 | 17 s | 580 MB | parts | 5.6 MB | 30 MB |
+| 250,000 | 100 s | 1.4 GB | parts | 14 MB | 80 MB |
+| 500,000 | 7 min | 2.7 GB | parts | 29 MB | 163 MB |
+
+A map of more than 20,000 declarations is stored in parts: the reader loads the positions and
+the numbers it colours by first, a chunk of names or of statements when a card needs it, and
+the dependencies when a highlight is first asked for; above 200,000 dependencies it draws the
+tree links and the selection's dependencies, not all of them at once. Above 250,000
+declarations `view` and `build` write no map, and the index says why (`atlas_unavailable`):
+the exact counts of what each declaration rests on and of what rests on it take time that
+grows with the square of the project's size (n²), while every other step of the map grows in
+proportion to it.
 
 In a Lake project with no paper, `view` and `build` show the map alone. `machinechecked inspect
 --all` prints the same measures from the last build, for scripts and agents

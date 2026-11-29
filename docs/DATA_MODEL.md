@@ -485,7 +485,7 @@ modes and the index names as `atlas` (`atlas.schema.json`, `atlas-text.schema.js
 request, asked in the same sessions as the index) and from the site data written before them;
 no status, fingerprint or gate reads them. When the build has no map, the index gives the reason
 as `atlas_unavailable` (the project is not built, a module could not be loaded, or the stored
-facts predate the map).
+facts predate the map, or the project is larger than a map is made for).
 
 Declarations are numbered from 0; each per-declaration field is an array with one entry per
 declaration, and a declaration is referred to by its number. They are the declarations someone
@@ -495,7 +495,7 @@ name.
 | Field | Content |
 |---|---|
 | `release`, `project` | the release of the site data, and the project's `name`, `commit`, `dirty` and `repository` |
-| `form` | `single`: everything in these two files |
+| `form` | `single`: everything in these two files; `split`: stored in parts (below) |
 | `text` | the path of the text document |
 | `layout` | `version`, the version of the layout rule (positions change only with it, or with the project), and `arrangements`, `together` and `apart` |
 | `closures` | how `depends_on` and `depended_on_by` were counted: `bitsets`, one set per strongly connected component (up to 20,000 declarations), or `batched` with its `batch`, 4,096 declarations at a time with no set per declaration kept; the counts are exact either way |
@@ -520,6 +520,29 @@ unused count from the stored facts, with no Lean session.
 The text document holds, per declaration, `statement` (as Lean prints it, cut after 4,000
 characters with ` …` as `inspect`'s are, `statement_cut` 1 then; null when the index prints
 none) and `doc`, the docstring.
+
+**The split form.** A map of more than 20,000 declarations is stored in parts, so that a reader
+loads what it draws first and the rest when asked; a smaller one is always a single file. Every
+array means what it means in the single form; only where it is stored changes. `atlas.json`
+then has `form: "split"`, keeps every field above except `edges`, and keeps of `declarations`
+only the columns drawn first: `x`, `y`, `apart_x`, `apart_y`, `cluster`, `kind`, `tree`,
+`depended_on_by`, `steps`, `depth` and `users` (how many declarations use it directly, the
+difference of the `used_by` offsets), so that points can be sized and a card can give its
+counts before the dependencies are fetched. It adds:
+
+| Field | Content |
+|---|---|
+| `parts` | `chunk` (4,096, declarations per file of names and of text), `columns` (`data/atlas/columns.json`: the other columns of `declarations` but `name` and `private`, and `direct_uses`, how many declarations it uses directly, the difference of the `uses` offsets), `names` (`data/atlas/names/k.json`, each `{release, from, name, private}` for declarations `from` to `from + chunk - 1`), `uses` (`data/atlas/uses.json`: `edges.uses`) and `used_by` (`data/atlas/used-by.json`: `edges.used_by`) |
+| `edge_budget` | `all_edges_limit` (200,000) and `reason`: above that many dependencies the reader draws the tree links and the selection's dependencies only |
+
+`atlas-text.json` is then `{schema, form: "split", release, chunk, files}`, each file
+`data/atlas/text/k.json` holding `{release, from, statement, statement_cut, doc}` for one chunk,
+so that opening a declaration's card fetches one chunk. Every part carries the map's `release`,
+and a reader refuses a part of another release. The single form has no `users` or
+`direct_uses`: its edges are in the document. An export that carries the map carries every
+part. A reader reads `form` first; one that reads only
+the single form says that the map needs a newer reader. `inspect --all` reads both forms. A
+project of more than 250,000 declarations gets no map; `atlas_unavailable` says so.
 
 ## Version map (`prooflens/version-map@1`), derived
 
