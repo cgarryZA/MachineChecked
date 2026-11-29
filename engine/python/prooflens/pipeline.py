@@ -251,7 +251,7 @@ def build(cfg: Config, release: str | None = None, skip_lean: bool = False,
                                 changes, claims=index["claims"]),
                   changes=changes, content=found, work_dir=cfg.out_dir, root=cfg.lean_root,
                   atlas=atlas_facts(cfg, lake, log), atlas_clusters=atlas_clusters(cfg),
-                  evidence=eid)
+                  evidence=eid, atlas_outside=outside_facts(cfg, lake, log, reuse_only=True))
     for n in (found or {}).get("notes", []):
         log(f"note: {n}")
     log(f"evidence {eid[:12]}  release {rel}  site {site}")
@@ -657,7 +657,8 @@ def rebuild_site(cfg: Config, web_dist: Path | None = None, release: str | None 
                   rq.prioritise(rq.assurance_queue(index, chunks, store, cfg.statement_authors),
                                 changes, claims=index["claims"]),
                   changes=changes, content=found, work_dir=cfg.out_dir, root=cfg.lean_root,
-                  atlas=atlas_facts(cfg), atlas_clusters=atlas_clusters(cfg))
+                  atlas=atlas_facts(cfg), atlas_clusters=atlas_clusters(cfg),
+                  atlas_outside=outside_facts(cfg, reuse_only=True))
     return {"release": rel["release"], "evidence": rel["evidence"], "site": site,
             "index": index, "content": found}
 
@@ -669,15 +670,47 @@ def atlas_facts(cfg: Config, lake: str = "lake", log=None) -> dict:
     return atlas_mod.site_facts(cfg.lean_root, cfg.out_dir / "build", lake, log, reuse_only=True)
 
 
-def atlas_clusters(cfg: Config) -> list[dict] | None:
-    """The clusters the configuration names (`[[atlas.clusters]]`), if any."""
+def _atlas_config(cfg: Config) -> dict:
+    """The configuration's `[atlas]` table, or an empty one."""
     import tomllib
-    from . import atlas as atlas_mod
     try:
         raw = tomllib.loads(Path(cfg.path).read_text(encoding="utf-8"))
     except (OSError, ValueError, TypeError):
+        return {}
+    out = raw.get("atlas")
+    return out if isinstance(out, dict) else {}
+
+
+def atlas_clusters(cfg: Config) -> list[dict] | None:
+    """The clusters the configuration names (`[[atlas.clusters]]`), if any."""
+    from . import atlas as atlas_mod
+    return atlas_mod.read_cluster_config(_atlas_config(cfg).get("clusters"))
+
+
+def outside_wanted(cfg: Config) -> bool:
+    """Whether the configuration asks for what the project uses outside it: a neighbour named,
+    or the outer ring. The build's index sessions then ask the probe's `outside` request too."""
+    from . import atlas_outside
+    ring, neighbours, _ = atlas_outside.read_config(_atlas_config(cfg))
+    return bool(ring or neighbours)
+
+
+def outside_facts(cfg: Config, lake: str = "lake", log=None,
+                  reuse_only: bool = False) -> dict | None:
+    """The facts of what the project uses outside it, when the configuration names
+    neighbouring libraries (`[[atlas.neighbours]]`) or asks for the outer ring (`[atlas]
+    outside = true`), else None (`atlas_outside.facts`), with `ring` and `neighbours` as
+    configured. With `reuse_only`, from the facts store alone."""
+    from . import atlas_outside
+    ring, neighbours, problems = atlas_outside.read_config(_atlas_config(cfg))
+    for p in problems:
+        if log:
+            log(f"warning: [atlas] {p}")
+    if not (ring or neighbours) or cfg.lean_root is None:
         return None
-    return atlas_mod.read_cluster_config((raw.get("atlas") or {}).get("clusters"))
+    out = atlas_outside.facts(cfg.lean_root, cfg.out_dir / "build", lake, log, reuse_only)
+    return {**out, "ring": ring,
+            "neighbours": atlas_outside.neighbour_sources(cfg.lean_root, neighbours)}
 
 
 def release_changes(cfg: Config, release: str, notes: list | None = None) -> dict | None:
@@ -715,7 +748,8 @@ def write_preview(site: Path, index: dict, chunks: dict, store: dict, pdfs: dict
                   expansions: dict | None = None, changes: dict | None = None,
                   content: dict | None = None, work_dir: Path | None = None,
                   root: Path | None = None, atlas: dict | None = None,
-                  atlas_clusters: list[dict] | None = None, evidence: str | None = None):
+                  atlas_clusters: list[dict] | None = None, evidence: str | None = None,
+                  atlas_outside: dict | None = None):
     """Write the reader and its data to `site`. Definitions expanded at their applications, and
     a declaration's equations after its first 64, are written on their own
     (`data/expansions/<key>.json`, `mf.split_expansions`), together with `expansions` already
@@ -727,7 +761,9 @@ def write_preview(site: Path, index: dict, chunks: dict, store: dict, pdfs: dict
     the data written (`with_workspace_findings`). `atlas`, the map's facts (`atlas.extract`) or
     why there are none, is written last as `data/atlas.json` (`atlas.write_site`): its main
     results are read from the data written. With `evidence`, the build's evidence id, the
-    map's facts are kept beside it, for a later release's comparison (`atlas_changes.py`)."""
+    map's facts are kept beside it, for a later release's comparison (`atlas_changes.py`).
+    `atlas_outside`, what the project uses outside it when that was asked for, is written
+    beside the map."""
     given, summarised = index, chunks
     if index.get("mode") != "paper":
         from . import semantic
@@ -782,7 +818,7 @@ def write_preview(site: Path, index: dict, chunks: dict, store: dict, pdfs: dict
     if atlas is not None and index.get("mode") != "paper":
         from . import atlas as atlas_mod
         atlas_mod.write_site(data, index, chunks, atlas, work_dir, root, atlas_clusters, given,
-                             changes=changes, evidence=evidence)
+                             changes=changes, evidence=evidence, outside=atlas_outside)
 
 
 def with_workspace_findings(data: Path, written: dict, given: dict, chunks: dict,

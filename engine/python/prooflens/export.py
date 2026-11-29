@@ -391,7 +391,8 @@ def public_map(cfg: Config, data: Path, release: str, paper: str | None,
     published only when every paper publishes its Lean (a declaration's name is Lean text),
     and only in an export of the whole audit, or of its one paper. It is the map the build
     wrote for this release, with every part of a map stored in parts; its claims are those the
-    export publishes. With `with_changes` (the export carries `changes.json`), the map's
+    export publishes. What the project uses outside it, when the build wrote it, goes with it
+    (`atlas-outside.json`). With `with_changes` (the export carries `changes.json`), the map's
     comparison with the release before goes with it, naming only the claims the export
     publishes, or the reason the build gave for having none; the comparisons with older
     releases stay out of an export."""
@@ -430,6 +431,16 @@ def public_map(cfg: Config, data: Path, release: str, paper: str | None,
     write_json(data / "atlas.json", doc, indent=None)
     write_json(data / "atlas-text.json", text, indent=None)
     keys = {"atlas": "data/atlas.json"}
+    # What the project uses outside it goes with the map, and only with it.
+    try:
+        ring = read_json(site / "atlas-outside.json") if index.get("atlas_outside") else None
+    except (OSError, ValueError):
+        ring = None
+    if ring is not None and ring.get("release") == release:
+        write_json(data / "atlas-outside.json", ring, indent=None)
+        keys["atlas_outside"] = index["atlas_outside"]
+    elif index.get("atlas_outside_unavailable"):
+        keys["atlas_outside_unavailable"] = index["atlas_outside_unavailable"]
     if not with_changes:
         return keys
     # Only the comparison with the release before, whose change summary the export carries.

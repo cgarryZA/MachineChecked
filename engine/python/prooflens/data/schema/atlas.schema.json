@@ -683,6 +683,10 @@
           "type": "string"
         }
       }
+    },
+    "outside": {
+      "type": "string",
+      "description": "The map's outside part (machinechecked/atlas-outside@1), when the build wrote one; absent otherwise. In the split form, in the first part."
     }
   },
   "allOf": [

@@ -1,0 +1,375 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/cgarryZA/ProofLens/schema/atlas-outside.schema.json",
+  "title": "What a formalisation uses outside it",
+  "description": "The declarations outside the project that its declarations' statements and values mention directly (docs/DATA_MODEL.md): of the neighbouring libraries the configuration names, and with the outer ring every other library's, each with its name, kind, module and library, which of the project's declarations use it (by the atlas document's declaration numbers), and for the ring a place. A display: no status is in it or computed from it, and a neighbour's declarations carry no claim of this audit.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "release",
+    "rule",
+    "scope",
+    "neighbours",
+    "counts",
+    "kinds",
+    "modules",
+    "libraries",
+    "declarations",
+    "used_by",
+    "uses"
+  ],
+  "properties": {
+    "schema": {
+      "const": "machinechecked/atlas-outside@1"
+    },
+    "release": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "rule": {
+      "type": "string"
+    },
+    "scope": {
+      "enum": [
+        "neighbours",
+        "all"
+      ]
+    },
+    "neighbours": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "library",
+          "atlas",
+          "declarations",
+          "package",
+          "url",
+          "commit"
+        ],
+        "properties": {
+          "library": {
+            "type": "string"
+          },
+          "atlas": {
+            "type": "string"
+          },
+          "declarations": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "package": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "commit": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The revision of the neighbour's package this project's Lake manifest pins, or null when it cannot be determined (a local package, or no single package holds the library)."
+          }
+        }
+      }
+    },
+    "counts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "declarations",
+        "ring",
+        "uses",
+        "using"
+      ],
+      "properties": {
+        "declarations": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "ring": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "uses": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "using": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "kinds": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "modules": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "libraries": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "neighbour",
+          "size",
+          "from",
+          "modules",
+          "x",
+          "y",
+          "apart_x",
+          "apart_y"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "neighbour": {
+            "type": "boolean"
+          },
+          "size": {
+            "type": "integer"
+          },
+          "from": {
+            "type": "integer"
+          },
+          "modules": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "name",
+                "size",
+                "from",
+                "x",
+                "y",
+                "apart_x",
+                "apart_y"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "size": {
+                  "type": "integer"
+                },
+                "from": {
+                  "type": "integer"
+                },
+                "x": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "y": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "apart_x": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "apart_y": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              }
+            }
+          },
+          "x": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "y": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "apart_x": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "apart_y": {
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        },
+        "description": "One arc of the ring per library and per top-level module: x, y (together) and apart_x, apart_y (apart) are the middle of its arc, for its name; null for a neighbour."
+      }
+    },
+    "declarations": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "kind",
+        "module",
+        "x",
+        "y",
+        "apart_x",
+        "apart_y"
+      ],
+      "properties": {
+        "name": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "kind": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "module": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "x": {
+          "type": "array",
+          "items": {
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        },
+        "y": {
+          "type": "array",
+          "items": {
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        },
+        "apart_x": {
+          "type": "array",
+          "items": {
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        },
+        "apart_y": {
+          "type": "array",
+          "items": {
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        }
+      }
+    },
+    "used_by": {
+      "type": "object",
+      "required": [
+        "offsets",
+        "targets",
+        "statement"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "offsets": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "targets": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "statement": {
+          "type": "array",
+          "items": {
+            "enum": [
+              0,
+              1
+            ]
+          }
+        }
+      }
+    },
+    "uses": {
+      "type": "object",
+      "required": [
+        "offsets",
+        "targets",
+        "statement"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "offsets": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "targets": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "statement": {
+          "type": "array",
+          "items": {
+            "enum": [
+              0,
+              1
+            ]
+          }
+        }
+      }
+    }
+  }
+}

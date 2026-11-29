@@ -61,7 +61,7 @@ CONFIGURED_RULE = "the module prefixes the configuration names, each with its la
 # -- the Lean facts ---------------------------------------------------------------------------
 
 def extract(root: Path, work: Path | None = None, lake: str = "lake", log=None,
-            refresh: bool = False, reuse_only: bool = False) -> dict:
+            refresh: bool = False, reuse_only: bool = False, outside: bool = False) -> dict:
     """Every constant of the built modules of the project at `root`, as the probe's `atlas`
     request returns it, with the complete statement of each declaration the index prints
     (`statements`, by name). The facts are those the build's index keeps (`work`, by default
@@ -78,7 +78,7 @@ def extract(root: Path, work: Path | None = None, lake: str = "lake", log=None,
         raise ViewError("the Lean project is not built (run `lake build`)")
     work = work or root / work_dir_name(root) / "build"
     lean = LeanFacts(root, libs, built, unbuilt, work, lake, log or (lambda m: None),
-                     reuse_only=reuse_only, refresh=refresh)
+                     reuse_only=reuse_only, refresh=refresh, outside=outside)
     try:
         with lean.store.lock(log):
             index, failed = lean.index(set())
@@ -1120,7 +1120,8 @@ def main_choices(data: Path, index: dict, chunks: dict[str, dict], work_dir: Pat
 def write_site(data: Path, index: dict, chunks: dict[str, dict], facts: dict | None,
                work_dir: Path | None = None, root: Path | None = None,
                clusters: list[dict] | None = None, given: dict | None = None,
-               changes: dict | None = None, evidence: str | None = None) -> None:
+               changes: dict | None = None, evidence: str | None = None,
+               outside: dict | None = None) -> None:
     """Write the map of the build into its site data `data` (`atlas.json`, `atlas-text.json`)
     and name it in `index.json` (`atlas`), or, when `facts` says why there is none
     (`unavailable`), say so there (`atlas_unavailable`). `index` is the index as written and
@@ -1129,7 +1130,11 @@ def write_site(data: Path, index: dict, chunks: dict[str, dict], facts: dict | N
     (`atlas_changes.save`); with `changes`, the change report of the release before, the map's
     comparisons with that release and the earlier ones are written as well
     (`atlas_changes.pairs`, `data/atlas-changes/<k>.json`), listed as `atlas_changes` with,
-    for a release that cannot be compared, why."""
+    for a release that cannot be compared, why. `outside`, the facts of what the project uses
+    outside it when neighbouring libraries are named or the outer ring is asked for
+    (`pipeline.outside_facts`), is written beside the map (`atlas-outside.json`, listed as
+    `atlas_outside`), or why there is none (`atlas_outside_unavailable`); the map itself is the
+    same either way."""
     from . import atlas_changes as ac
     from .schemas import validate
     from .util import write_json
@@ -1137,7 +1142,7 @@ def write_site(data: Path, index: dict, chunks: dict[str, dict], facts: dict | N
         return
     keys: dict = {}
     shutil.rmtree(data / "atlas", ignore_errors=True)
-    for stale in ("atlas.json", "atlas-text.json"):
+    for stale in ("atlas.json", "atlas-text.json", "atlas-outside.json"):
         (data / stale).unlink(missing_ok=True)
     folded = None if facts.get("unavailable") else fold(facts["records"])
     n = len(folded.names) if folded is not None else 0
@@ -1186,6 +1191,22 @@ def write_site(data: Path, index: dict, chunks: dict[str, dict], facts: dict | N
                 entries.append({"from": rel, "path": f"{ac.DIR}/{k}.json"})
             if entries:
                 keys["atlas_changes"] = entries
+        if outside is not None:
+            # From the single form too: a map stored in parts leaves this part its own file.
+            from . import atlas_outside as ao
+            part = ({"unavailable": outside["unavailable"]} if outside.get("unavailable")
+                    else ao.document(outside["records"], g.find, g.n, doc,
+                                     outside.get("neighbours"), outside.get("ring", True)))
+            if part.get("unavailable"):
+                keys["atlas_outside_unavailable"] = part["unavailable"]
+            else:
+                validate(part, "atlas-outside")
+                write_json(data / "atlas-outside.json", part, indent=None)
+                keys["atlas_outside"] = ao.FILE
+                # The map names its outside part, as it names its text, so that a reader with
+                # only the map's address finds it (a neighbour's neighbours).
+                doc["outside"] = ao.FILE
+                validate(doc, "atlas")
         if n > SPLIT_FROM:
             doc, text, parts = split(doc, text, CHUNK)
             validate(doc, "atlas")
@@ -1197,9 +1218,9 @@ def write_site(data: Path, index: dict, chunks: dict[str, dict], facts: dict | N
         keys["atlas"] = "data/atlas.json"
     for d in (index, given):
         if d is not None:
-            d.pop("atlas", None)
-            d.pop("atlas_unavailable", None)
-            d.pop("atlas_changes", None)
+            for k in ("atlas", "atlas_unavailable", "atlas_changes", "atlas_outside",
+                      "atlas_outside_unavailable"):
+                d.pop(k, None)
             d.update(keys)
     validate(index, "manifest-index")
     write_json(data / "index.json", index, indent=None)
