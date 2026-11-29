@@ -3670,12 +3670,12 @@ def outsideRecords (h : IO.FS.Handle) (roots : Array Name) : MetaM Unit := do
 
 A `dependencies` request answers, after the session's other requests, for every project
 declaration whose record the session wrote (or, with `every`, every project constant), the
-constants of a package the project requires other than Mathlib (`roots`) that its statement and
-value mention directly, each folded as the map folds outside constants (`outsideOwner`): a
-`dependency-uses` record per such declaration, and a `dependency-decl` record for each of those
-constants, once: its kind, module, package, signature as Lean prints it and docstring. Nothing
-of what it in turn uses is read. A constant whose signature cannot be printed gets its `error`
-instead. -/
+constants of a package the project requires other than Mathlib (`roots`) that its statement and,
+for a definition, its value mention directly (a theorem's proof is not walked), each folded as
+the map folds outside constants (`outsideOwner`): a `dependency-uses` record per such
+declaration, and a `dependency-decl` record for each of those constants, once: its kind, module,
+package, signature as Lean prints it and docstring. Nothing of what it in turn uses is read. A
+constant whose signature cannot be printed gets its `error` instead. -/
 
 def dependencyRecords (h : IO.FS.Handle) (inside : Name → Bool) (pairs : Array String)
     (seen : IO.Ref NameSet) (every : Bool) (roots : Array Name) : MetaM Unit := do
@@ -3697,7 +3697,11 @@ def dependencyRecords (h : IO.FS.Handle) (inside : Name → Bool) (pairs : Array
   let mut count := 0
   for n in written do
     let some ci := env.find? n | continue
-    let (st, va) := statementAndValueConsts ci
+    -- A theorem's proof is not walked: what a reviewer reads of a theorem is its statement,
+    -- and a proof term can be far larger than everything else a session reads.
+    let (st, va) := match ci with
+      | .thmInfo t => (t.type.getUsedConstants, #[])
+      | _ => statementAndValueConsts ci
     let mut deps : Array Name := #[]
     for c in st ++ va do
       if inside c then continue
