@@ -109,7 +109,7 @@ def main() -> None:
         mention = []
         if k % 4 == 0:
             mention.append([used[(k * 5) % len(used)], "theorem", used[(k * 5) % len(used)].rsplit(".", 1)[0], k % 8 == 0])
-        if k == 6:
+        if k in (6, 10):
             mention.append(["ToyBase.Order.not_on_its_map", "theorem", "ToyBase.Order", True])
         if k % 5 == 1:
             mention.append([f"Dep.Y.e{k % 3}", "theorem", "Dep.Y", False])
@@ -141,7 +141,7 @@ def main() -> None:
                       "base": {"names": base_doc["declarations"]["name"], "release": base_doc["release"],
                                "project": base_project, "clusters": [c["label"] for c in base_doc["clusters"]["list"]],
                                "outside": base_part},
-                      "core": {"names": core_doc["declarations"]["name"], "project": core_project},
+                      "core": {"names": core_doc["declarations"]["name"], "release": core_doc["release"], "project": core_project},
                       "outside": part}))
 
 

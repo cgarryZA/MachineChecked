@@ -167,9 +167,14 @@
     withDone = true;
     untrack(async () => {
       await loadOutside();
-      for (const name of route.with) {
+      // Each named with the release of its map the link was made with (`ToyBase@r-1`), or, in
+      // an older link, without one.
+      for (const item of route.with) {
+        const at = item.lastIndexOf("@"), name = at > 0 ? item.slice(0, at) : item, rel = at > 0 ? item.slice(at + 1) : null;
         const k = libs.findIndex((r) => r.library === name);
         if (k >= 0 && !libs[k].on) await toggleLibrary(k);
+        const r = libs[k];
+        if (r?.doc && rel && r.doc.release !== rel) libs[k] = { ...r, linkRelease: rel };
       }
     });
   });
@@ -289,6 +294,8 @@
     const sizes = Number.isInteger(c.declarations) ? `: ${plural(c.declarations, "declaration")}, ${plural(c.dependencies ?? 0, "dependency", "dependencies")}` : "";
     return `Its own map, of ${of}${at}, release ${r.doc.release ?? "not named"}${sizes}. It carries none of this audit's claims or statuses.`;
   }
+  // A library the link names with the release of its map then, now published at another.
+  const releaseMoved = (r) => `The map of ${r.library} is now of release ${r.doc.release ?? "not named"}, not ${r.linkRelease} as this link was made with.`;
   const LIBRARIES_NOTE = "These are the maps of libraries this project builds on, as their own sites publish them. "
     + "A thread between two maps means that Lean's term for a declaration of one mentions a declaration of the other; "
     + "it is not evidence about either library.";
@@ -357,7 +364,7 @@
   const notFound = $derived(A?.libraries ? A.libraries.flatMap((L) => L.notFound.map((nf) => {
     const Q = A.libraries.find((x) => x.name === nf.library), short = (c) => String(c).slice(0, 7);
     const made = Q?.project?.commit ? String(Q.project.commit) : null, pinned = nf.pinned;
-    const lost = `${plural(nf.names.length, "name")} that ${L.title} uses ${nf.names.length === 1 ? "was" : "were"} not found on it`;
+    const lost = `${plural(nf.names.length, "name")} that ${L.title} uses ${plural(nf.uses, "time")} ${nf.names.length === 1 ? "was" : "were"} not found on it`;
     const which = `${nf.names.length === 1 ? "it has" : "they have"} no thread: ${nf.names.slice(0, 5).join(", ")}${nf.names.length > 5 ? ", …" : ""}.`;
     const same = made && pinned && (made.startsWith(pinned) || pinned.startsWith(made));
     const words = made && pinned && !same
@@ -590,7 +597,7 @@
     if (route.look) query.set("theme", look);
     if (apart && A.hasApart) query.set("view", "apart");
     if (since) query.set("since", since);
-    const shownLibs = libs.filter((r) => r.on).map((r) => r.library);
+    const shownLibs = libs.filter((r) => r.on).map((r) => (typeof r.doc?.release === "string" ? `${r.library}@${r.doc.release}` : r.library));
     if (shownLibs.length) query.set("with", shownLibs.join(","));
     const s = query.toString();
     return href(index.release, "map") + (s ? "?" + s : "");
@@ -750,6 +757,7 @@
         <p class="eyebrow first">Atlas</p>
         <h1>{A.doc.project?.name || "Map"}</h1>
         <p class="counts"><b>{fmt(counts.declarations)}</b> declarations · <b>{fmt(counts.dependencies)}</b> dependencies</p>
+        {#each libs.filter((r) => r.on && r.linkRelease) as r (r.library)}<p class="small" role="status" data-library-release={r.library}>{releaseMoved(r)}</p>{/each}
         <div class="tools" role="toolbar" aria-label="Map tools">
           <button class="tool" type="button" aria-label="Find a declaration" title="Find a declaration ( / )" aria-expanded={pop === "find"} aria-controls="pop-find" onclick={() => togglePop("find")}>
             <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.6" /><path d="M10.5 10.5 14 14" /></svg></button>

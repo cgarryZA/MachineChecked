@@ -1123,11 +1123,14 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
     // Every use of ToyBase the part names, found on ToyBase's map, is a thread from the user to
     // the declaration of that name; the one name its map does not have is not.
     const part = LIB.outside, names = part.declarations.name, want = new Set(), lost = new Set();
+    let lostUses = 0;
     for (let i = 0; i < ownN; i++) for (let e = part.uses.offsets[i]; e < part.uses.offsets[i + 1]; e++) {
       const nm = names[part.uses.targets[e]];
       if (!nm.startsWith("ToyBase.")) continue;
-      if (LIB.base.names.includes(nm)) want.add(`${LIB.own.names[i]}>${nm}`); else lost.add(nm);
+      if (LIB.base.names.includes(nm)) want.add(`${LIB.own.names[i]}>${nm}`); else { lost.add(nm); lostUses++; }
     }
+    // The name not found has two users here: the uses are counted as well as the names.
+    assert.ok(lostUses > lost.size, `${lostUses} uses of ${lost.size} names`);
     const got = await scene(pg, (s) => { const out = []; for (let k = 0; k < s.bridgePairs.length; k += 2) out.push(`${s.A.name[s.bridgePairs[k]]}>${s.A.name[s.bridgePairs[k + 1]]}`); return out; });
     assert.ok(want.size > 0);
     assert.deepEqual(new Set(got), want);
@@ -1138,7 +1141,7 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
     await panel(pg, "Libraries");
     const nf = await pg.locator('[data-not-found="ToyBase"]').textContent();
     // (The project was built against the commit the map was made from: the name is not found all the same.)
-    assert.ok(nf.startsWith(`The map of ToyBase was made from the commit ${atlas.project.name} was built against (${LIB.base.project.commit.slice(0, 7)}), but ${lost.size} name${lost.size === 1 ? "" : "s"} that ${atlas.project.name} uses ${lost.size === 1 ? "was" : "were"} not found on it`), nf);
+    assert.ok(nf.startsWith(`The map of ToyBase was made from the commit ${atlas.project.name} was built against (${LIB.base.project.commit.slice(0, 7)}), but ${lost.size} name${lost.size === 1 ? "" : "s"} that ${atlas.project.name} uses ${lostUses} time${lostUses === 1 ? "" : "s"} ${lost.size === 1 ? "was" : "were"} not found on it`), nf);
     for (const nm of lost) assert.ok(nf.includes(nm), nf);
     // Steps from this audit's main results reach into ToyBase: what they use there is lit, the
     // rest is greyed when unused declarations are.
@@ -1172,12 +1175,30 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
     // Three maps, each clear of the others.
     const libsAt = await scene(pg, (s) => s.A.libraries.map((L) => [L.name, L.from, L.to]));
     assert.deepEqual(libsAt.map((x) => x[0]), ["Own", "ToyBase", "ToyCore"]);
-    assert.match(await pg.evaluate(() => location.hash), /[?&]with=ToyBase%2CToyCore|[?&]with=ToyBase,ToyCore/);
-    // A permanent link opens them again.
+    // The address names each library with the release of the map shown.
+    const withOf = () => pg.evaluate(() => new URLSearchParams(location.hash.split("?")[1] || "").get("with"));
+    assert.equal(await withOf(), `ToyBase@${LIB.base.release},ToyCore@${LIB.core.release}`);
+    // A permanent link opens them again, saying nothing of their releases while they are the same.
     const link = await pg.evaluate(() => location.href);
     await pg.goto("about:blank");
     await pg.goto(link);
     await pg.waitForFunction((n) => document.querySelector(".map-canvas")?.__scene?.A.n === n, ownN + baseN + coreN, { timeout: 20000 });
+    assert.equal(await pg.locator("[data-library-release]").count(), 0);
+  });
+
+  await check("a link made with another release of a library's map shows the map published now, and says so", 1300, async (pg) => {
+    await pg.goto(libHref(`?with=${encodeURIComponent("ToyBase@r-toybase-0000")}`));
+    await pg.waitForFunction((n) => document.querySelector(".map-canvas")?.__scene?.A.n === n, ownN + baseN, { timeout: 20000 });
+    await pg.locator('[data-library-release="ToyBase"]').waitFor();
+    assert.equal(await pg.locator('[data-library-release="ToyBase"]').textContent(),
+      `The map of ToyBase is now of release ${LIB.base.release}, not r-toybase-0000 as this link was made with.`);
+    // The address now names the release shown.
+    assert.equal(await pg.evaluate(() => new URLSearchParams(location.hash.split("?")[1] || "").get("with")), `ToyBase@${LIB.base.release}`);
+    // A library named without a release, as in an older link, is shown as it is, with nothing said.
+    await pg.goto("about:blank");
+    await pg.goto(libHref("?with=ToyBase"));
+    await pg.waitForFunction((n) => document.querySelector(".map-canvas")?.__scene?.A.n === n, ownN + baseN, { timeout: 20000 });
+    assert.equal(await pg.locator("[data-library-release]").count(), 0);
   });
 
   await check("a neighbour of another revision: the names its map does not have are counted, with both commits", 1300, async (pg) => {
@@ -1192,7 +1213,10 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
     await nf.waitFor();
     const said = await nf.textContent();
     // In the words #845 uses for a map of another revision.
-    assert.ok(said.startsWith(`The map of ToyBase was made from another commit of it (ccccccc) than the one ${atlas.project.name} was built against (bbbbbbb): 3 names that ${atlas.project.name} uses were not found on it`), said);
+    const part = LIB.outside, gone = new Set([...used, "ToyBase.Order.not_on_its_map"]);
+    let times = 0;
+    for (let i = 0; i < ownN; i++) for (let e = part.uses.offsets[i]; e < part.uses.offsets[i + 1]; e++) if (gone.has(part.declarations.name[part.uses.targets[e]])) times++;
+    assert.ok(said.startsWith(`The map of ToyBase was made from another commit of it (ccccccc) than the one ${atlas.project.name} was built against (bbbbbbb): 3 names that ${atlas.project.name} uses ${times} times were not found on it`), said);
     for (const n of used) assert.ok(said.includes(n), said);
   });
 
@@ -1656,12 +1680,14 @@ write_json(data / "atlas-text.json", index, indent=None)
   });
 
   await check("the ring's strings are shown as text, never as markup", 1300, async (pg) => {
-    const html = '<img src="x" onerror="window.__pwned = 1"><b>bold</b>';
+    // A library's name is short markup, so that its name fits beside the ring at this width in any
+    // font; the declaration's name, on its card, is the longer one that would run a script.
+    const lib = "<b>Dep</b>", html = '<img src="x" onerror="window.__pwned = 1"><b>bold</b>';
     const own = path.join(root, `${dir}-libs-ringhtml`);
     fs.cpSync(LIB.ownDir, own, { recursive: true });
     const pf = path.join(own, "data/atlas-outside.json"), part = JSON.parse(fs.readFileSync(pf, "utf8"));
     const L = part.libraries.find((x) => x.name === "Dep"), j = L.from;
-    L.name = html;
+    L.name = lib;
     part.declarations.name[j] = html;
     fs.writeFileSync(pf, JSON.stringify(part));
     await pg.goto(`${origin}/${dir}-libs-ringhtml/#/r/${release}/map`);
@@ -1670,17 +1696,17 @@ write_json(data / "atlas-text.json", index, indent=None)
     await pg.getByLabel("Outside the project").check();
     await pg.waitForFunction(() => document.querySelector(".map-canvas").__scene.state.ring?.on.length > 0);
     await pg.keyboard.press("Escape");
-    await frames(pg, 2);
     await pg.waitForFunction(() => !document.querySelector(".map-canvas").__scene.anim);
-    await frames(pg, 2);
-    assert.ok((await pg.locator(".map-labels .l-ring").allTextContents()).includes(html), "the library's name, as text");
+    // The ring's names are placed once the view has settled: wait for them, not for a time.
+    await pg.waitForFunction((t) => [...document.querySelectorAll(".map-labels .l-ring")].some((l) => l.textContent === t), lib);
     const at = await scene(pg, (s, k) => s.ringAt(s.state.ring, k), j);
     const b = await pg.locator(".map-canvas").boundingBox();
     await pg.mouse.click(b.x + at[0], b.y + at[1]);
     const c = pg.locator(".ring-card");
     await c.waitFor();
     assert.equal(await c.getAttribute("data-ring"), html);
-    assert.ok((await c.textContent()).includes(html));
+    const said = await c.textContent();
+    assert.ok(said.includes(html) && said.includes(`of the library ${lib}`), said);
     assert.equal(await pg.locator(".map-labels img, .map-labels b, .ring-card img, .ring-card b").count(), 0);
     assert.equal(await pg.evaluate(() => window.__pwned), undefined);
   });

@@ -197,13 +197,13 @@ export function compose(maps) {
     if (!part) return;
     const shown = new Set(libraries.filter((_, q) => q !== k).map((Q) => Q.name));
     const names = part.declarations.name, lib = (j) => { const nm = names[j]; return nm.split(".")[0]; };
-    const missing = new Set();
+    const missing = new Set(), missingUses = new Map();
     for (let i = 0; i < L.to - L.from; i++) {
       for (let e = part.uses.offsets[i]; e < part.uses.offsets[i + 1]; e++) {
         const j = part.uses.targets[e];
         if (!shown.has(lib(j))) continue;
         const t = byName.get(names[j]);
-        if (t == null || D.lib[t] === k) { missing.add(names[j]); continue; }
+        if (t == null || D.lib[t] === k) { missing.add(names[j]); missingUses.set(names[j], (missingUses.get(names[j]) || 0) + 1); continue; }
         uses[L.from + i].push([t, part.uses.statement[e] ? 1 : 0]);
         cross++;
       }
@@ -213,7 +213,9 @@ export function compose(maps) {
       const lost = [...missing].filter((nm) => nm.split(".")[0] === Q.name).sort();
       // (With the revision of it this map's project was built against, when its part says.)
       const pinned = (part.neighbours || []).find((nb) => nb.library === Q.name)?.commit ?? null;
-      if (lost.length) L.notFound.push({ library: Q.name, names: lost, pinned: typeof pinned === "string" ? pinned : null });
+      // (Each with how many of this map's declarations use it.)
+      const times = lost.reduce((s, nm) => s + missingUses.get(nm), 0);
+      if (lost.length) L.notFound.push({ library: Q.name, names: lost, uses: times, pinned: typeof pinned === "string" ? pinned : null });
     }
   });
   // The revision of each library the map that builds on it was built against, as that map's

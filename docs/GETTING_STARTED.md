@@ -598,7 +598,9 @@ panel at a time, and <kbd>Esc</kbd> closes it:
   and an open panel leave, with a faint thread for every use from one
   library to the other, joined by name. A neighbour stored in parts downloads its first part,
   every names chunk, its columns and both halves of its dependencies when it is shown. A neighbour may
-  name neighbours of its own, which are offered too; `&with=` keeps the maps shown. What a
+  name neighbours of its own, which are offered too; `&with=` keeps the maps shown, each with the
+  release of its map (`&with=ToyBase@r-1`); a link opened after the library has published another
+  release shows that one and says so. What a
   declaration uses and what uses it, everything it depends on and that depends on it, and the
   steps from this audit's main results are counted across the maps shown; each map's points
   keep their sizes. The header, the caption and the files keep this audit's own counts, release
@@ -606,7 +608,7 @@ panel at a time, and <kbd>Esc</kbd> closes it:
   threads between each pair. A neighbour's declarations carry none of this audit's claims or statuses;
   its card names its library, repository and commit, and whether that is the revision this
   project was built against. A name this map uses that the neighbour's map does not have gets no
-  thread and is listed, with both commits. A map that cannot be fetched or does not match is
+  thread and is listed, with how many times this map uses such names and both commits. A map that cannot be fetched or does not match is
   said, and nothing of it is drawn. In an independent review the neighbours' maps, like this
   one, wait until every unit has a verdict.
 - **Outside the project** (in Colours and layers), off by default, draws the outer ring: the
