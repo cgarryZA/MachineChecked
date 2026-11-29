@@ -204,3 +204,14 @@ def test_a_crash_is_reported_by_its_fatal_line_not_its_stack_trace():
     assert said.startswith("Trace/breakpoint trap Received signal 6")
     assert "dx:" not in said and "end of stack trace" not in said
     assert why_it_stopped("") == "it gave no reason"
+
+
+def test_the_image_command_needs_nothing_beyond_the_standard_library():
+    """It adds no dependency to an ordinary install: the module imports only the standard
+    library (the browser is found on the machine)."""
+    import ast
+    import prooflens.mapimage as m
+    tree = ast.parse(Path(m.__file__).read_text(encoding="utf-8"))
+    names = {a.name.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
+    names |= {n.module.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module and not n.level}
+    assert names - {"__future__"} <= set(sys.stdlib_module_names), names - set(sys.stdlib_module_names)

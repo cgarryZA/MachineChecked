@@ -239,6 +239,8 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
     await first.click();
     await pg.waitForFunction((n) => document.querySelector(".map-card")?.dataset.decl === n, target);
     assert.match(await pg.evaluate(() => location.hash), new RegExp(`decl=${target.replace(/\./g, "\\.")}`));
+    // The link is pinned to the release, like the reader's other links.
+    assert.ok((await pg.evaluate(() => location.hash)).startsWith(`#/r/${release}/map?`));
     await pg.goBack();
     await pg.waitForFunction(() => document.querySelector(".map-card")?.dataset.decl === "Toy.Acceptance.thm_bound");
     // A name the map does not have opens it with no card.
@@ -1080,6 +1082,30 @@ export async function toyMapTests({ check, origin, root, reader }) {
     await pg.waitForFunction((n) => document.querySelector(".map-card")?.dataset.decl === n && document.querySelector(".map-card .statement"), N[want]);
     assert.equal(await card(pg).locator(".statement").textContent(), text.statement[want]);
     assert.deepEqual(outside, []);
+  });
+
+  await check("at 400 px wide the middle of the toy example's own map is not burnt out", 400, async (pg) => {
+    await pg.goto(`${base}/map?present=bare&theme=dark`);
+    await pg.waitForSelector(".map-canvas[data-drawn]");
+    await pg.addStyleTag({ content: ".map-labels{display:none!important}" });
+    await pg.waitForTimeout(500);
+    const png = await pg.screenshot();
+    const got = await pg.evaluate(async (b64) => {
+      const img = new Image(); img.src = "data:image/png;base64," + b64; await img.decode();
+      const c = document.createElement("canvas"); c.width = img.width; c.height = img.height;
+      const x = c.getContext("2d"); x.drawImage(img, 0, 0);
+      // The middle third of the picture, each way: its share of white; and the brightest pixel
+      // of the whole, to show the map is drawn.
+      const lum = (d, k) => 0.2126 * d[k] + 0.7152 * d[k + 1] + 0.0722 * d[k + 2];
+      const w = Math.floor(c.width / 3), h = Math.floor(c.height / 3), mid = x.getImageData(w, h, w, h).data;
+      const all = x.getImageData(0, 0, c.width, c.height).data;
+      let peak = 0, white = 0;
+      for (let k = 0; k < all.length; k += 4) peak = Math.max(peak, lum(all, k));
+      for (let k = 0; k < mid.length; k += 4) if (lum(mid, k) > 250) white++;
+      return { peak, white: white / (mid.length / 4) };
+    }, png.toString("base64"));
+    assert.ok(got.white < 0.002, `burnt out: ${JSON.stringify(got)}`);
+    assert.ok(got.peak > 20, `something is drawn: ${JSON.stringify(got)}`);
   });
 
   await check("on the toy example's own map, a status is exactly the one the claim's page shows", 1300, async (pg) => {

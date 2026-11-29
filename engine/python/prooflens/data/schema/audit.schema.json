@@ -1,0 +1,106 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/cgarryZA/ProofLens/schema/audit.schema.json",
+  "title": "The descriptor of a published reader (audit.json)",
+  "description": "What a reader of published audits reads first: the papers, the formalisation, the release and where the data is; with the map of the formalisation when it is published (#822).",
+  "type": "object",
+  "required": [
+    "schema",
+    "tool",
+    "papers",
+    "formalisation",
+    "release",
+    "data"
+  ],
+  "properties": {
+    "schema": {
+      "const": "machinechecked/audit@1"
+    },
+    "created": {
+      "type": "string"
+    },
+    "tool": {
+      "const": "machinechecked"
+    },
+    "author": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "papers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "key"
+        ]
+      }
+    },
+    "formalisation": {
+      "type": "object"
+    },
+    "release": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "data": {
+      "const": "data/index.json"
+    },
+    "issues": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "site_url": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "map": {
+      "type": "object",
+      "description": "The map of the formalisation the reader carries (machinechecked/atlas@1).",
+      "required": [
+        "data",
+        "text",
+        "release",
+        "layout",
+        "declarations",
+        "dependencies"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "data": {
+          "const": "data/atlas.json"
+        },
+        "text": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "release": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "layout": {
+          "type": "string"
+        },
+        "declarations": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "dependencies": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    }
+  }
+}
