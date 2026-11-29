@@ -134,7 +134,11 @@
           "neighbour",
           "size",
           "from",
-          "modules"
+          "modules",
+          "x",
+          "y",
+          "apart_x",
+          "apart_y"
         ],
         "properties": {
           "name": {
@@ -157,7 +161,11 @@
               "required": [
                 "name",
                 "size",
-                "from"
+                "from",
+                "x",
+                "y",
+                "apart_x",
+                "apart_y"
               ],
               "properties": {
                 "name": {
@@ -168,11 +176,60 @@
                 },
                 "from": {
                   "type": "integer"
+                },
+                "x": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "y": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "apart_x": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "apart_y": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
                 }
               }
             }
+          },
+          "x": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "y": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "apart_x": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "apart_y": {
+            "type": [
+              "number",
+              "null"
+            ]
           }
-        }
+        },
+        "description": "One arc of the ring per library and per top-level module: x, y (together) and apart_x, apart_y (apart) are the middle of its arc, for its name; null for a neighbour."
       }
     },
     "declarations": {

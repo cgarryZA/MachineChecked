@@ -798,9 +798,10 @@ from one to the other. A neighbour's declarations never carry this audit's claim
 
 *The outer ring.* `[atlas] outside = true`, or `--outside` with `view` or `build` in zero
 configuration (kept for later runs; `--no-outside` turns it off), records the uses of every
-other library too, and places those declarations beyond the clusters in both arrangements, one
-band per library (the first component of its module; Lean's own `Init`, `Std`, `Lean` and
-`Lake` are one, `Lean core`) and per top-level module:
+other library too, and places those declarations on a ring well beyond the map in both
+arrangements: one arc per library (the first component of its module; Lean's own `Init`,
+`Std`, `Lean` and `Lake` are one, `Lean core`), split by its top-level modules, with gaps
+between them, each arc in proportion to its size:
 
 ```toml
 [atlas]

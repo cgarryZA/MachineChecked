@@ -34,8 +34,11 @@ FILE = "data/atlas-outside.json"
 # 515,461 times (9.4 MB): the limits are about four times that.
 LIMIT = 20000
 USES_LIMIT = 2000000
-GAP = 1.5      # from the outermost cluster's extent to the first row of the ring
 STEP = 0.5     # between rows, and between neighbours along a row
+START = 1.5707963267948966   # the ring starts at the top and runs anticlockwise
+LIBRARY_GAP = 0.06   # radians between two libraries' arcs
+MODULE_GAP = 0.015   # radians between two top-level modules of a library
+MIN_ARC = 0.05       # radians: the least arc a module gets, so that it can be seen and named
 RULE = ("the declarations outside the project that its declarations' statements and values "
         "mention directly, each folded as the map folds the project's, by library (the first "
         "component of its module) and top-level module")
@@ -167,14 +170,78 @@ def _csr(lists: list[list[tuple[int, int]]]) -> dict:
     return {"offsets": offsets, "targets": targets, "statement": statement}
 
 
+def _arcs(sizes: list[int], room: float) -> list[float]:
+    """Arcs in proportion to `sizes` filling `room` radians, none below MIN_ARC (or an equal
+    share, when the room is too small for that)."""
+    if not sizes:
+        return []
+    least = min(MIN_ARC, room / len(sizes))
+    fixed: set[int] = set()
+    while True:
+        free = room - least * len(fixed)
+        weight = sum(sz for k, sz in enumerate(sizes) if k not in fixed)
+        arcs = [least if k in fixed else free * sz / weight for k, sz in enumerate(sizes)]
+        small = {k for k, a in enumerate(arcs) if a < least and k not in fixed}
+        if not small:
+            return arcs
+        fixed |= small
+
+
+def _place(libs: list[dict], clusters: list[dict], x, y, ax, ay) -> None:
+    """Places the ring's declarations (in place) and the middle of each library's and module's
+    arc (`x`, `y`, `apart_x`, `apart_y` on each): beyond the map in each arrangement by the
+    largest cluster's extent, one arc per library and per top-level module in the document's
+    order from START, with gaps between them, each arc in proportion to its size; inside an
+    arc, rows of declarations STEP apart, outwards."""
+    from .atlas import TAU, _cos_sin
+    rs = [c["r"] for c in clusters]
+    margin = max(rs, default=1.0)
+    r_near = _extent([c["x"] for c in clusters], [c["y"] for c in clusters], rs) + margin
+    r_far = _extent([c["apart_x"] for c in clusters], [c["apart_y"] for c in clusters],
+                    rs) + margin
+    mods = [g for L in libs for g in L["modules"]]
+    gaps = LIBRARY_GAP * len(libs) + MODULE_GAP * (len(mods) - len(libs))
+    arcs = _arcs([g["size"] for g in mods], max(TAU - gaps, 0.0))
+    angle, k = START, 0
+    for L in libs:
+        first = angle
+        for g in L["modules"]:
+            arc = arcs[k]
+            k += 1
+            # As many on a row as fit STEP apart at the inner radius, rows outwards.
+            per = max(1, min(g["size"], int(arc * r_near / STEP)))
+            for q in range(g["size"]):
+                j = g["from"] + q
+                c, s = _cos_sin(angle + arc * ((q % per) + 0.5) / per)
+                row = q // per
+                x[j], y[j] = _xy(r_near + row * STEP, c, s)
+                ax[j], ay[j] = _xy(r_far + row * STEP, c, s)
+            _mark(g, angle + arc / 2, r_near, r_far)
+            angle += arc + MODULE_GAP
+        angle += LIBRARY_GAP - MODULE_GAP
+        _mark(L, (first + angle - LIBRARY_GAP) / 2, r_near, r_far)
+
+
+def _xy(r: float, c: float, s: float) -> tuple[float, float]:
+    # `+ 0.0` writes a negative zero as 0.0.
+    return round(r * c, 2) + 0.0, round(r * s, 2) + 0.0
+
+
+def _mark(g: dict, angle: float, r_near: float, r_far: float) -> None:
+    from .atlas import _cos_sin
+    c, s = _cos_sin(angle)
+    g["x"], g["y"] = _xy(r_near, c, s)
+    g["apart_x"], g["apart_y"] = _xy(r_far, c, s)
+
+
 def document(records: list[dict], find, n: int, doc: dict,
              neighbours: list[dict] | None = None, ring: bool = False) -> dict:
     """The outside part of the atlas document `doc` (of `n` declarations) from the probe's
     `atlas-outside` records: `find(name)` is the map's declaration of a project constant
     (`atlas.Graph.find`), so a generated constant's uses count as its declaration's. It holds
     the uses of the `neighbours` (`read_config`), and with `ring` those of every other library,
-    which get places beyond the clusters; or `{"unavailable": sentence}` above LIMIT."""
-    from .atlas import TAU, _cos_sin
+    which get places beyond the clusters (`_place`); or `{"unavailable": sentence}` above
+    LIMIT."""
     neighbours = list(neighbours or [])
     named = {nb["library"] for nb in neighbours}
     uses: dict[tuple[int, str], int] = {}
@@ -200,25 +267,6 @@ def document(records: list[dict], find, n: int, doc: dict,
     if total > LIMIT or len(uses) > USES_LIMIT:
         return {"unavailable": too_large(total, len(uses))}
     index_of = {o: j for j, o in enumerate(order)}
-    on_ring = [j for j, o in enumerate(order) if lib[o] not in named]
-    cl = doc["clusters"]["list"]
-    r_near = _extent([c["x"] for c in cl], [c["y"] for c in cl], [c["r"] for c in cl]) + GAP
-    r_far = _extent([c["apart_x"] for c in cl], [c["apart_y"] for c in cl],
-                    [c["r"] for c in cl]) + GAP
-    x, y, ax, ay = [None] * total, [None] * total, [None] * total, [None] * total
-    # Rows enough that neighbours along the first row are STEP apart; a declaration's angle
-    # is its place in the order, so each library and module is one band of the ring.
-    m = len(on_ring)
-    rows = max(1, math.ceil(m * STEP / (TAU * r_near))) if m else 1
-    per = max(1, math.ceil(m / rows))
-    for k, j in enumerate(on_ring):
-        c, s = _cos_sin(TAU * ((k // rows) + 0.5) / per)
-        row = k % rows
-        # `+ 0.0` writes a negative zero as 0.0.
-        x[j], y[j] = round((r_near + row * STEP) * c, 2) + 0.0, \
-            round((r_near + row * STEP) * s, 2) + 0.0
-        ax[j], ay[j] = round((r_far + row * STEP) * c, 2) + 0.0, \
-            round((r_far + row * STEP) * s, 2) + 0.0
     kinds = sorted({where[o][0] for o in order})
     modules = sorted({where[o][1] for o in order})
     kind_ix = {k: i for i, k in enumerate(kinds)}
@@ -233,6 +281,14 @@ def document(records: list[dict], find, n: int, doc: dict,
         if not L["modules"] or L["modules"][-1]["name"] != top[o]:
             L["modules"].append({"name": top[o], "size": 0, "from": j})
         L["modules"][-1]["size"] += 1
+    x, y, ax, ay = [None] * total, [None] * total, [None] * total, [None] * total
+    ring_libs = [L for L in libraries if not L["neighbour"]]
+    m = sum(L["size"] for L in ring_libs)
+    _place(ring_libs, doc["clusters"]["list"], x, y, ax, ay)
+    for L in libraries:
+        if L["neighbour"]:
+            for g in [L, *L["modules"]]:
+                g.update(x=None, y=None, apart_x=None, apart_y=None)
     by: list[list[tuple[int, int]]] = [[] for _ in order]
     of: list[list[tuple[int, int]]] = [[] for _ in range(n)]
     for (i, o), st in uses.items():

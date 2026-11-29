@@ -120,6 +120,51 @@ def test_the_ring_lies_beyond_every_cluster_in_both_arrangements_and_is_reproduc
         out["declarations"]
 
 
+def angle_of(x, y):
+    return math.atan2(y, x) % (2 * math.pi)
+
+
+def test_the_ring_is_one_arc_per_library_and_module_with_gaps_and_named_middles():
+    """Libraries and their top-level modules are arcs in the document's order from the top,
+    with a gap between libraries and a smaller one between modules; each carries the middle of
+    its arc in both arrangements; and the ring lies a cluster's extent beyond the map."""
+    rs, ring = project()
+    g, d = doc_of(rs)
+    out = ao.document(ring, g.find, g.n, d, ring=True)
+    D = out["declarations"]
+    mods = [(L, M) for L in out["libraries"] for M in L["modules"]]
+    spans = []
+    for L, M in mods:
+        angles = [angle_of(D["x"][j], D["y"][j]) for j in range(M["from"], M["from"] + M["size"])]
+        rel = [(a - ao.START) % (2 * math.pi) for a in angles]
+        spans.append((min(rel), max(rel), L["name"]))
+        mid = (angle_of(M["x"], M["y"]) - ao.START) % (2 * math.pi)
+        assert min(rel) - 1e-9 <= mid <= max(rel) + 1e-9 or M["size"] == 1
+        # The same angle in both arrangements, but for the rounding to hundredths.
+        assert angle_of(M["x"], M["y"]) == pytest.approx(angle_of(M["apart_x"], M["apart_y"]),
+                                                         abs=0.01)
+    # In order round the ring, apart by at least the gaps.
+    for (a0, a1, l0), (b0, b1, l1) in zip(spans, spans[1:]):
+        assert b0 - a1 >= (ao.LIBRARY_GAP if l0 != l1 else ao.MODULE_GAP) - 1e-9
+    assert all("x" in L and "apart_y" in L for L in out["libraries"])
+    far = max(math.hypot(c["x"], c["y"]) + c["r"] for c in d["clusters"]["list"])
+    biggest = max(c["r"] for c in d["clusters"]["list"])
+    assert min(math.hypot(a, b) for a, b in zip(D["x"], D["y"])) >= far + biggest - 0.01
+
+
+RING_BITS = "573aa0bb742f1cd8dcdb2b0156594bc4b5adc0a793338dff3cae77c1ccf977c8"
+
+
+def test_the_rings_places_are_the_same_bits_on_every_machine():
+    import hashlib
+    rs, ring = project()
+    g, d = doc_of(rs)
+    out = ao.document(ring, g.find, g.n, d, ring=True)
+    got = hashlib.sha256(json.dumps([out["declarations"], out["libraries"]],
+                                    sort_keys=True).encode()).hexdigest()
+    assert got == RING_BITS
+
+
 def test_a_ring_over_the_limit_is_not_written(monkeypatch):
     rs, ring = project()
     g, d = doc_of(rs)
@@ -373,3 +418,11 @@ def test_a_neighbours_package_and_pinned_revision_come_from_the_lake_manifest(tm
     assert got["Twice"]["package"] is None and got["Absent"]["package"] is None
     assert ao.neighbour_sources(tmp_path / "none", [{"library": "X", "atlas": "y"}])[0][
         "commit"] is None
+
+
+def test_the_rings_layout_calls_no_function_of_the_platforms_mathematical_library():
+    import inspect
+    import re
+    src = "".join(inspect.getsource(f) for f in (ao._place, ao._arcs, ao._mark, ao._xy,
+                                                   ao._extent))
+    assert set(re.findall(r"math\.(\w+)", src)) <= {"sqrt"}
