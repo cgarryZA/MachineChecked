@@ -14,7 +14,8 @@
 //                            `&color=steps|depth` a colouring and `&hl=<action>` its card's
 //                            highlight (lib/map/atlas.js `highlight`); `&as=table` lists the
 //                            declarations in a table instead of drawing them; `&for=<claim>`
-//                            highlights a claim's declarations and everything they depend on
+//                            highlights a claim's declarations and everything they depend on;
+//                            `&present` shows only the map and a caption, `&present=bare` only the map
 //   #/review                 the review queue; `?unit=<unit id>` or `?claim=<claim>` opens it at
 //                            that unit, or at the first unit of that claim
 //
@@ -30,6 +31,7 @@ function parse(hash) {
   const params = new URLSearchParams(query);
   const state = { inspection: params.getAll("inspect"), at: params.get("at"), target: params.get("claim"), unit: params.get("unit"), show: params.get("show"), readerSeen: params.get("seen") === "lean",
     decl: params.get("decl"), mod: params.get("mod"), color: params.get("color"), hl: params.get("hl"), as: params.get("as"), forClaim: params.get("for"),
+    present: params.has("present") ? (params.get("present") === "bare" ? "bare" : "caption") : null,
     filters: Object.fromEntries(OVERVIEW_FILTERS.map((k) => [k, params.get(k)])) };
   let parts = path.replace(/^#\/?/, "").split("/").map((s) => { try { return decodeURIComponent(s); } catch { return s; } });
   let release = null;

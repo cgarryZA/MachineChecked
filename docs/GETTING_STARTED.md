@@ -13,7 +13,7 @@ You need a Lean project with a `lakefile`, Python 3.11 or later, and a working L
 lake build
 ```
 
-MachineChecked reads the built declarations and reports which modules need building. A library may keep its sources in a folder of its own (`srcDir` in `lakefile.toml` or `lakefile.lean`, written as a string or as strings joined with `/`); MachineChecked reads each module's source there.
+MachineChecked reads the built declarations and reports which modules need building. A library may keep its sources in a folder of its own (`srcDir` in `lakefile.toml` or `lakefile.lean`, written as a string or as strings joined with `/`); MachineChecked reads each module's source there. A library's modules are those its `roots` and `globs` name, as Lake defines them (a library `ToyExamples` with `roots = ["Demo"]` holds `Demo` and `Demo.*`), or those under its own name when it gives neither; when a `lakefile.lean` computes them, the build says so in a note.
 
 For a LaTeX paper, install TeX Live with `latexmk`. Some papers also need `xelatex` or `lualatex`. For a PDF, install Poppler (`pdftohtml`, `pdfinfo`). The web reader is included.
 
@@ -608,6 +608,24 @@ once you zoom in.
   the common colour-vision deficiencies in both themes.
 
 The map's code is loaded only when the view opens; a one-file bundle carries it.
+
+**Present** (or <kbd>P</kbd>) shows only the map and a caption: the project, its counts of
+declarations and dependencies, and its repository. <kbd>Esc</kbd> leaves. The address keeps it:
+`&present` with the caption, `&present=bare` without. To save that view as a picture for a paper,
+a talk or a README:
+
+```sh
+machinechecked build
+machinechecked image --out map.png                      # 3200 × 1800, dark
+machinechecked image --out map.png --theme light --bare --width 1200 --height 675 --scale 1
+```
+
+`image` opens the last build's map in a headless Chrome or Chromium already on the machine (set
+`CHROMIUM` to choose one; it says so when it finds none) and installs nothing. The picture names
+the release, the project and its commit in its PNG text, and holds no button or panel. The
+browser opens only the site the command serves on `127.0.0.1`, and runs with its sandbox; where
+the machine cannot run that sandbox (as root, or where unprivileged user namespaces are off, as
+on recent Ubuntu), it runs without it and the command says so.
 
 ### How the map is made
 
