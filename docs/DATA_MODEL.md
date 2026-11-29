@@ -822,6 +822,15 @@ The paper panel shows it under that audit's line, each count linked to that audi
 filtered to it (`/read/?audit=…#/r/<release>/overview?set=…&unit=…&coverage=…`), and says why
 when it is not shown. It shows no count the summary does not give, and never another audit's.
 
+The site may give each audit its map as well (`map`, as machinechecked.org reads it from the
+audit's descriptor and checks it against the map document): `state` (`loaded`, or why it is not
+shown, with `detail`) and, loaded, the `release`, `commit` and `repository` it names, its
+`declarations` and `dependencies` as the descriptor counts them, and, when its outside part names
+libraries it builds on, those libraries (`neighbours`, each `library` with the `package` and
+`commit` the site gives). The paper panel shows the counts linked to that audit's Map view
+(`/read/?audit=…#/r/<release>/map`) and the libraries linked to it with them shown (`?with=…`),
+or why the map is not shown; it fetches nothing of the map.
+
 `audit_order` lists the page's loaded audits that pin the same version as the first, in the order
 the reader draws on them, and `audit_order_by` says what orders them: `stars` (the site's GitHub
 star count for every one, given to `write_paper_site` as `stars` and kept in `stars`; most first,

@@ -652,9 +652,15 @@ const UNSUPPORTED = "MachineChecked 0.1.21, which builds this site, does not rea
     digest: SUMMARY.digest, state: "loaded", release: loaded.release, commit: loaded.commit,
     author: SUMMARY.audit.author, paper_key: SUMMARY_PAPER, revision, paper_version,
     selected: SUMMARY.selected, sets: SUMMARY.sets, paper: counts };
+  // Its map, as the site records it (scripts/atlasmap.py), naming a library it builds on; the
+  // further audit's map could not be read.
+  alpha.audits[0].map = { state: "loaded", descriptor: alpha.audits[0].url + "audit.json", url: alpha.audits[0].url + "data/atlas.json",
+    release: loaded.release, commit: loaded.commit, repository: alpha.repository, declarations: 30, dependencies: 42,
+    neighbours: [{ library: "ToyBase", atlas: "https://toybase.example/data/atlas.json", package: "<b>toybase</b>", url: "https://example.org/toybase.git", commit: "b".repeat(40), declarations: 3 }] };
   alpha.audits.push({ url: "https://audit.example/other/", author: "C. Author",
     semantic: { url: "https://audit.example/other/data/index.json", schema: SUMMARY.schema,
-                digest: "0".repeat(64), state: "unsupported", detail: UNSUPPORTED } });
+                digest: "0".repeat(64), state: "unsupported", detail: UNSUPPORTED },
+    map: { state: "unavailable", descriptor: "https://audit.example/other/audit.json", detail: "The map could not be read (<i>404</i>)." } });
   fs.writeFileSync(file, JSON.stringify(idx));
 }
 
@@ -1545,6 +1551,34 @@ for (const width of [1300, 390]) {
     assert.ok(scroll <= client, `the page scrolls sideways (${scroll} > ${client})`);
   });
 }
+
+// #861: each listed audit's map, as the site's plain page shows it: its counts linked to the Map
+// view and the libraries it builds on linked with them shown; a map the site could not show says
+// why; nothing of a map is fetched by the dialog.
+await check("each listed audit shows its map: the counts, the Map view, and what it builds on", 1300, async (pg) => {
+  const asked = [];
+  pg.on("request", (r) => asked.push(r.url()));
+  await pg.goto(origin + "/summaries/");
+  await showPanel(pg);
+  const alpha = pg.locator(`.info .card[data-repository="${CA}"]`), beta = pg.locator(`.info .card[data-repository="${CB}"]`);
+  const map = alpha.locator('[data-map="https://audit.example/"]');
+  await map.waitFor();
+  const view = "/read/?audit=" + encodeURIComponent("https://audit.example/") + "#/r/r-synthetic/map";
+  assert.equal(await map.locator("[data-map-view]").textContent(), "Map: 30 declarations, 42 dependencies");
+  assert.equal(await map.locator("[data-map-view]").getAttribute("href"), view);
+  const w = map.locator("[data-map-with]");
+  assert.equal(await w.locator("a").getAttribute("href"), view + "?with=ToyBase");
+  assert.equal((await w.textContent()).trim(), "With what it builds on: ToyBase (package <b>toybase</b>, commit bbbbbbbbbbbb)");
+  assert.equal(await w.locator("b").count(), 0, "the package's name as text");
+  // A map the site could not show: its reason, as text, and no counts or link.
+  const failed = alpha.locator('.map-state[data-map-state="unavailable"]');
+  assert.equal((await failed.textContent()).trim(), "Map unavailable: The map could not be read (<i>404</i>).");
+  assert.equal(await alpha.locator("[data-map]").count(), 1);
+  // An audit without a map shows nothing of one.
+  assert.equal(await beta.locator("[data-map], .map-state").count(), 0);
+  // Nothing of a map was fetched.
+  assert.ok(!asked.some((u) => /atlas/.test(u)), asked.filter((u) => /atlas/.test(u)).join(" "));
+});
 
 // The claim's inspections on the toy audit: a definition opens beside the row it was opened from,
 // with the claim left where it was; Back closes it and returns to the reference.
