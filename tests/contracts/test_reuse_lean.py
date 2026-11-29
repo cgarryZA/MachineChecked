@@ -29,17 +29,18 @@ def reuse(toy):
 
 def site_data(cfg, index):
     """The preview site's data of the build whose manifest index is `index`, with its release's
-    own names in placeholders and without its comparison with the releases before it: these
-    differ between any two builds."""
+    own names in placeholders and without its comparisons with the releases before it (the
+    change summary and the map's): these differ between any two builds."""
     data = cfg.out_dir / "site" / "data"
     out = {}
     for p in sorted(data.rglob("*.json")):
-        if p.name in ("changes.json", "review-queue.json"):
+        if p.name in ("changes.json", "review-queue.json") or \
+                p.parent == data / "atlas-changes":
             continue
         d = json.loads(p.read_text().replace(index["release"], "RELEASE")
                        .replace(index["evidence"], "EVIDENCE"))
         if p == data / "index.json":
-            for k in ("created", "changes"):
+            for k in ("created", "changes", "atlas_changes"):
                 d.pop(k, None)
         out[str(p.relative_to(data))] = d
     return out

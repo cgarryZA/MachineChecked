@@ -68,7 +68,9 @@
   // A page shown inside another page may not be allowed to save a file, so it is not offered there.
   const framed = (() => { try { return window.top !== window.self; } catch { return true; } })();
   let saving = $state(false);
-  async function savePdf() {
+  // Both files are written from one description of the page (lib/map/picture.js): the PDF
+  // (lib/map/mappdf.js) and the image (lib/map/mappng.js).
+  async function saveFile(kind) {
     if (!scene || saving) return;
     saving = true;
     try {
@@ -76,13 +78,17 @@
       const words = `${plural(counts.declarations, "declaration")} · ${plural(counts.dependencies, "dependency", "dependencies")}` +
         (project.repository ? ` · ${project.repository}` : "");
       if (parts) await Promise.all(A.main.map((m) => parts.nameOf(m)));
-      const { bytes } = await code.mapPdf(scene, { title: project.name || "Map", counts: words, release: index.release,
-        commit: project.commit || null, software: `MachineChecked ${A.doc.tool?.version || ""}`.trim() });
-      const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
+      if (kind === "png") await document.fonts.ready;
+      const meta = { title: project.name || "Map", counts: words, release: index.release,
+        commit: project.commit || null, software: `MachineChecked ${A.doc.tool?.version || ""}`.trim() };
+      const made = await (kind === "png" ? code.mapPng : code.mapPdf)(scene, meta);
+      // The browser tests read the description each file was written from.
+      host.__picture = { kind, picture: made.picture, width: made.width, height: made.height };
+      const url = URL.createObjectURL(new Blob([made.bytes], { type: kind === "png" ? "image/png" : "application/pdf" }));
       const a = document.createElement("a");
       const slug = String(project.name || "map").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "map";
       a.href = url;
-      a.download = `${slug}-atlas${apart ? "-apart" : ""}${dark ? "" : "-light"}.pdf`;
+      a.download = `${slug}-atlas${apart ? "-apart" : ""}${dark ? "" : "-light"}.${kind}`;
       document.body.append(a); a.click(); a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 60000);
     } finally {
@@ -490,8 +496,10 @@
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 6 2.5 2.5M2.5 5.2V2.5h2.7M10 6l3.5-3.5M10.8 2.5h2.7v2.7M6 10l-3.5 3.5M2.5 10.8v2.7h2.7M10 10l3.5 3.5M13.5 10.8v2.7h-2.7" /></svg></button>
           {/if}
           {#if !framed && scene}
-          <button class="tool pdf-btn" type="button" aria-label="Save the map as a PDF" title="Save the map as it is now as a PDF" disabled={saving} onclick={savePdf}>
+          <button class="tool pdf-btn" type="button" aria-label="Save the map as a PDF" title="Save the map as it is now as a PDF" disabled={saving} onclick={() => saveFile("pdf")}>
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5v7.5M4.8 7 8 10.2 11.2 7M3 12.5v1h10v-1" /></svg></button>
+          <button class="tool png-btn" type="button" aria-label="Save the map as an image" title="Save the map as it is now as a PNG image" disabled={saving} onclick={() => saveFile("png")}>
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3.5h11v9h-11z" /><path d="M2.5 10.5 6 7.5l3 2.5 2-1.5 2.5 2" /><circle cx="10.5" cy="6" r="1" /></svg></button>
           {/if}
           <button class="tool" type="button" aria-label="Show as a table" title="Show as a table" onclick={() => showTable(true)}>
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3.5h11v9h-11zM2.5 6.5h11M2.5 9.5h11M6.5 3.5v9" /></svg></button>

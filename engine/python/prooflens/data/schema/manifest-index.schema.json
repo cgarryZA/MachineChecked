@@ -331,6 +331,43 @@
     "atlas_unavailable": {
       "type": "string",
       "description": "Why the build wrote no map, in a plain sentence."
+    },
+    "atlas_changes": {
+      "type": "array",
+      "description": "The earlier releases the map is compared with (machinechecked/atlas-changes@1), newest first, the release before first: each the release and its file, or why it cannot be compared.",
+      "items": {
+        "type": "object",
+        "required": [
+          "from"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "from": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "path": {
+            "type": "string"
+          },
+          "unavailable": {
+            "type": "string"
+          }
+        },
+        "oneOf": [
+          {
+            "required": [
+              "path"
+            ]
+          },
+          {
+            "required": [
+              "unavailable"
+            ]
+          }
+        ]
+      }
     }
   },
   "$defs": {
