@@ -129,18 +129,27 @@ def fingerprint(canon: str) -> str:
 
 
 def lib_names(root: Path) -> list[str]:
-    """The `lean_lib` names of the project's lakefile."""
-    names = []
-    t = root / "lakefile.toml"
-    if t.exists():
-        cfg = tomllib.loads(t.read_text(encoding="utf-8"))
-        names = [lib["name"] for lib in cfg.get("lean_lib", [])]
-        if not names and cfg.get("name"):
-            names = [str(cfg["name"]).capitalize()]
-    l = root / "lakefile.lean"
-    if l.exists():
-        names += re.findall(r"^\s*lean_lib\s+«?([\w.]+)»?", l.read_text(encoding="utf-8"), re.M)
+    """The top-level module names of the project's libraries, in the lakefile's order: for each
+    `lean_lib`, the first components of its `roots` and `globs` (its name's when it gives
+    neither), as Lake defines a library's modules (`layout.libraries`). A library named `Toy`
+    with `roots = ["Demo"]` holds the modules `Demo` and `Demo.*`, not `Toy.*`. A package with
+    no `lean_lib` in `lakefile.toml` is taken as one library of its own name."""
+    from .layout import libraries
+    names = [t for _, tops, _ in libraries(root) for t in tops]
+    if not names:
+        t = root / "lakefile.toml"
+        if t.exists():
+            cfg = tomllib.loads(t.read_text(encoding="utf-8"))
+            if cfg.get("name"):
+                names = [str(cfg["name"]).capitalize()]
     return list(dict.fromkeys(names))
+
+
+def unread_libraries(root: Path) -> list[str]:
+    """The libraries whose `roots` or `globs` the lakefile computes rather than lists: their
+    modules are looked for under their own name, which may miss some."""
+    from .layout import libraries
+    return [name for name, _, unread in libraries(root) if unread]
 
 
 def library_of(module: str, libs: list[str]) -> str:
@@ -149,13 +158,20 @@ def library_of(module: str, libs: list[str]) -> str:
     return next((l for l in libs if l.split(".")[0] == first), first)
 
 
-def by_library(modules: list[str], libs: list[str]) -> list[tuple[str, list[str]]]:
-    """The modules grouped by library, each group in the order given. Each group is probed in
-    its own Lean session: two libraries may declare the same name (a statement left as a
-    challenge and its solution), and Lean can load both and silently keep one."""
+def by_library(modules: list[str], libs: list[str], root: Path | None = None
+               ) -> list[tuple[str, list[str]]]:
+    """The modules grouped by library, each group in the order given, and labelled by the
+    library's name when the lakefile of `root` gives it (a library's several roots are one
+    group), else by the module's first component. Each group is probed in its own Lean
+    session: two libraries may declare the same name (a statement left as a challenge and its
+    solution), and Lean can load both and silently keep one."""
+    from .layout import libraries
+    named = {t: name for name, tops, _ in (libraries(root) if root is not None else [])
+             for t in tops}
     groups: dict[str, list[str]] = {}
     for m in modules:
-        groups.setdefault(library_of(m, libs), []).append(m)
+        top = library_of(m, libs)
+        groups.setdefault(named.get(top.split(".")[0], top), []).append(m)
     return sorted(groups.items())
 
 
@@ -334,7 +350,7 @@ def run_probe(cfg: Config, requests: list[dict], lake: str = "lake",
         if r.returncode != 0:
             raise ProbeError(f"lake build failed:\n{r.stdout[-4000:]}\n{r.stderr[-4000:]}")
     query = probe_query(cfg, requests)
-    groups = by_library(cfg.modules, lib_names(cfg.lean_root))
+    groups = by_library(cfg.modules, lib_names(cfg.lean_root), cfg.lean_root)
     work = cfg.out_dir / "build"
     if len(groups) == 1:
         return attach_sources(cfg.lean_root, lean_session(cfg.lean_root, cfg.modules, query,

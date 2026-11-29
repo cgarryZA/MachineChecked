@@ -21,8 +21,13 @@ LAKEFILES = ("lakefile.lean", "lakefile.toml")
 TARGET = re.compile(r"(?:@\[[^\]]*\]\s*)*(package|lean_lib)\s+«?([^\s«»{]+?)»?(?=\s|\{|$)")
 SRC_DIR = re.compile(r'\bsrcDir\s*:=\s*((?:"[^"\\]*"\s*/\s*)*"[^"\\]*")')
 ROOTS = re.compile(r"\broots\s*:=\s*#\[([^\]]*)\]")
+GLOBS = re.compile(r"\bglobs\s*:=\s*#\[([^\]]*)\]")
+# A name in a `lakefile.lean` list: `Foo.Bar or `«Foo».
+LEAN_NAME = re.compile(r"`+«?([\w.']+)»?")
 
 _cache: dict[tuple, list[tuple[frozenset[str], str]]] = {}
+# Marks a library of a `lakefile.lean` whose `roots` or `globs` are computed, not literal names.
+UNREAD = "\0unread"
 
 
 def _join(*parts: str) -> str:
@@ -47,8 +52,13 @@ def _lean_dirs(text: str) -> tuple[str, list[tuple[str, str | None, list[str]]]]
         if m.group(1) == "package":
             pkg = d or "."
         else:
-            r = ROOTS.search(block)
-            roots = re.findall(r"`+«?([\w.']+)»?", r.group(1)) if r else []
+            r, g = ROOTS.search(block), GLOBS.search(block)
+            roots = LEAN_NAME.findall(r.group(1)) if r else []
+            roots += LEAN_NAME.findall(g.group(1)) if g else []
+            if (("roots" in block and not r) or ("globs" in block and not g)
+                    or (r and not LEAN_NAME.findall(r.group(1)))
+                    or (g and not LEAN_NAME.findall(g.group(1)))):
+                roots.append(UNREAD)
             libs.append((m.group(2), d, roots))
     return pkg, libs
 
@@ -60,8 +70,13 @@ def _toml_dirs(text: str) -> tuple[str, list[tuple[str, str | None, list[str]]]]
     for lib in cfg.get("lean_lib", []):
         if isinstance(lib, dict) and lib.get("name"):
             roots = lib.get("roots")
+            names = [str(r) for r in roots] if isinstance(roots, list) else []
+            # A glob names a module (`A`), or it and those under it (`A.*`, `A.+`).
+            globs = lib.get("globs")
+            names += [re.sub(r"\.[*+]$", "", str(g)) for g in globs] \
+                if isinstance(globs, list) else []
             libs.append((str(lib["name"]), str(lib["srcDir"]) if lib.get("srcDir") else None,
-                         [str(r) for r in roots] if isinstance(roots, list) else []))
+                         names))
     return pkg, libs
 
 
@@ -91,11 +106,34 @@ def source_dirs(root: Path) -> list[tuple[frozenset[str], str]]:
             continue
         pkg, libs = p, libs + ls
         break
-    out = [(frozenset(r.split(".")[0] for r in (roots or [name])), _join(pkg, d or "."))
+    out = [(frozenset(r.split(".")[0] for r in ([x for x in roots if x != UNREAD] or [name])),
+            _join(pkg, d or "."))
            for name, d, roots in libs]
     out.append((frozenset(), _join(pkg)))
     _cache[key] = out
     return out
+
+
+def libraries(root: Path) -> list[tuple[str, list[str], bool]]:
+    """Each `lean_lib` of the package at `root`: its name, the top-level module names that hold
+    its modules (the first components of its `roots` and `globs`, as Lake defines a library's
+    modules; its own name's when it gives neither), and whether its roots or globs could not be
+    read (a `lakefile.lean` that computes them)."""
+    for f in (root / x for x in LAKEFILES):
+        if not f.is_file():
+            continue
+        try:
+            text = f.read_text(encoding="utf-8")
+            _, ls = (_toml_dirs if f.suffix == ".toml" else _lean_dirs)(text)
+        except (OSError, ValueError, tomllib.TOMLDecodeError):
+            continue
+        out = []
+        for name, _, roots in ls:
+            read = [r for r in roots if r != UNREAD]
+            tops = list(dict.fromkeys(r.split(".")[0] for r in (read or [name])))
+            out.append((name, tops, UNREAD in roots))
+        return out
+    return []
 
 
 def library_dir(root: Path | None, top: str) -> str:
