@@ -5135,8 +5135,9 @@ s.save()`);
       await check("shared work is listed in the investigation, shown read-only and continued on request", width, async (pg) => {
         await pg.goto(claimUrl);
         const inv = pg.locator("section.investigation");
-        // (Other checks here have opened informed workspaces of their own: the first is the auditor's.)
-        await inv.getByRole("button", { name: /^Continue ws-/ }).first().click();
+        // The auditor's own workspace, by its reviewer: other checks here open informed workspaces
+        // of their own, and the shared work must come into this one.
+        await inv.locator("p", { hasText: "human:Test-Auditor" }).getByRole("button", { name: /^Continue ws-/ }).click();
         const box = inv.locator('.shared-file[data-shared="machinechecked-work/colleague.json"]');
         await box.waitFor();
         assert.match((await box.textContent()).replace(/\s+/g, " "), /Shared by B\. Colleague \(human:B-Colleague\): 1 finding\(s\) on T:thm:even-add/);
