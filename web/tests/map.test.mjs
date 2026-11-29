@@ -747,3 +747,58 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
     await pg.getByText(index.atlas_unavailable).waitFor();
   });
 }
+
+// The Map view on the engine's own document: the site data `machinechecked build` writes for the
+// toy example (fixtures/toymap, made by fixtures/make_toymap.py).
+export async function toyMapTests({ check, origin, root, reader }) {
+  const dir = "toymap";
+  fs.cpSync(reader, path.join(root, dir), { recursive: true });
+  fs.cpSync(new URL("./fixtures/toymap/data", import.meta.url), path.join(root, dir, "data"), { recursive: true });
+  const index = JSON.parse(fs.readFileSync(path.join(root, dir, "data/index.json"), "utf8"));
+  const atlas = JSON.parse(fs.readFileSync(path.join(root, dir, index.atlas), "utf8"));
+  const text = JSON.parse(fs.readFileSync(path.join(root, dir, atlas.text), "utf8"));
+  const base = `${origin}/${dir}/#/r/${index.release}`;
+  const N = atlas.declarations.name;
+  const short = (n) => n.slice(n.lastIndexOf(".") + 1);
+  const card = (pg) => pg.locator(".map-card");
+
+  await check("the toy example's own map opens with what build wrote, and its search and card read it", 1300, async (pg) => {
+    const outside = [];
+    pg.on("request", (r) => { if (!r.url().startsWith(`${origin}/${dir}/`)) outside.push(r.url()); });
+    await pg.goto(`${base}/map`);
+    await pg.waitForSelector(".map-canvas[data-drawn]");
+    assert.match((await pg.locator(".counts").textContent()).replace(/\s+/g, " "),
+      new RegExp(`${atlas.counts.declarations.toLocaleString("en-US")} declarations · ${atlas.counts.dependencies.toLocaleString("en-US")} uses`));
+    assert.deepEqual(await pg.locator(".clusters li button > span").allTextContents(), atlas.clusters.list.map((c) => c.label));
+    if (atlas.main_results.star != null) assert.equal(await pg.locator(".map-labels .l-star").textContent(), short(N[atlas.main_results.star]));
+    const box = pg.getByRole("combobox", { name: "Find a declaration on the map" });
+    await box.fill("thm_bound");
+    await pg.locator(".hits li").first().waitFor();
+    const want = N.findIndex((n) => n === "Toy.Acceptance.thm_bound");
+    const k = (await pg.locator(".hits small").allTextContents()).findIndex((t) => t.startsWith("Toy.Acceptance "));
+    for (let j = 0; j < k; j++) await box.press("ArrowDown");
+    await box.press("Enter");
+    await pg.waitForFunction((n) => document.querySelector(".map-card")?.dataset.decl === n && document.querySelector(".map-card .statement"), N[want]);
+    assert.equal(await card(pg).locator(".statement").textContent(), text.statement[want]);
+    assert.deepEqual(outside, []);
+  });
+
+  await check("on the toy example's own map, a status is exactly the one the claim's page shows", 1300, async (pg) => {
+    for (const c of atlas.claims) {
+      const i = c.declarations[0][0];
+      await pg.goto(`${base}/map?decl=${encodeURIComponent(N[i])}`);
+      const chip = card(pg).locator(`li[data-claim="${c.id}"] [data-status]`);
+      await chip.waitFor();
+      const onMap = { code: await chip.getAttribute("data-status"), words: (await chip.textContent()).trim() };
+      assert.equal(onMap.code, index.claims.find((x) => x.id === c.id).status_code, c.id);
+      await pg.goto(`${base}/claim/${encodeURIComponent(c.id)}`);
+      const head = pg.locator(".passport .chipbtn [data-status]").first();
+      await head.waitFor();
+      assert.equal(onMap.code, await head.getAttribute("data-status"), c.id);
+      await head.click();
+      const page = pg.locator(".passport .details .chip[data-status]").first();
+      await page.waitFor();
+      assert.deepEqual(onMap, { code: await page.getAttribute("data-status"), words: (await page.textContent()).trim() }, c.id);
+    }
+  });
+}
