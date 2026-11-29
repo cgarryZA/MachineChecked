@@ -2336,7 +2336,8 @@ def _review_status(a, s) -> None:
                                **({"informed": s.order_record} if s.order_record else {})},
                      **({"evidence": s.evidence} if s.evidence else {}),
                      "open": [u["id"] for u in units],
-                     "not_open": s.closed_units(), "steps": _status_steps(s, units)})
+                     "not_open": s.closed_units(), "steps": _status_steps(s, units),
+                     "readings": _status_readings(s)})
         return
     print(f"{len(s.work['reports'])} report(s), {len(s.work['drafts'])} in progress, "
           f"{len(units)} unit(s) left to review (release {s.index['release']})")
@@ -2371,6 +2372,8 @@ def _review_status(a, s) -> None:
                 who = ", ".join(f"{m['by']} at {m['hash']}" for m in c["markers"]) or \
                     "an accepted review"
                 print(f"    {c['unit']}: reviewed ({who})")
+    for line in _status_reading_lines(_status_readings(s)):
+        print(line)
     steps = _status_steps(s, units)
     if steps:
         linked = sum(x["lean_linked"] for x in steps)
@@ -2380,6 +2383,56 @@ def _review_status(a, s) -> None:
             print(f"    {x['unit']}: " + ("Lean linked" if x["lean_linked"] else
                                           "no Lean linked, a different formal route recorded"
                                           if x["route_linked"] else "no Lean linked"))
+
+
+def _status_readings(s) -> list[dict]:
+    """The reading choices that submitted reports (of statements or of proof steps) in the
+    working directory's workspaces rest on (#673), each with how it stands now (`state`: `open`,
+    `chosen` with the reading, or `missing` when no workspace records it) and the units resting
+    on it: each report's unit, reviewer and time, and whether the choice was settled or changed
+    since the report linked it (`since`), in which case a new decision is invited."""
+    from . import reading_choice as rcm
+    from . import workspace as wsp
+    every = wsp.list_all(s.work_dir)
+    now = {(ws.get("id"), v["claim"], v["choice"]): v for _, ws in every
+           for v in rcm.views((ws.get("records") or {}).values())}
+    groups: dict[tuple, dict] = {}
+    for _, ws in every:
+        for r in (ws.get("review") or {}).get("reports") or []:
+            for c in r.get("reading_choices") or []:
+                key = (c.get("workspace"), c.get("claim"), c.get("choice"))
+                v = now.get(key)
+                g = groups.setdefault(key, {
+                    "workspace": key[0], "claim": key[1], "choice": key[2],
+                    "state": "missing" if v is None else "open" if rcm.is_open(v) else "chosen",
+                    "chosen": None if v is None or rcm.is_open(v) else v.get("chosen"),
+                    "chosen_text": None if v is None or rcm.is_open(v) else rcm.chosen_text(v),
+                    "units": []})
+                since = rcm.since(c, v)
+                rv = r.get("reviewer") or {}
+                g["units"].append({"unit": (r.get("unit") or {}).get("id"),
+                                   "kind": (r.get("unit") or {}).get("kind"),
+                                   "reviewer": rv.get("name") or rv.get("id"),
+                                   "submitted_at": r.get("submitted_at"), "since": since,
+                                   "new_decision": since in ("settled", "changed")})
+    return [groups[k] for k in sorted(groups, key=lambda k: tuple(str(x) for x in k))]
+
+
+def _status_reading_lines(groups: list[dict]) -> list[str]:
+    """`review status`'s lines for the reading choices reviews rest on (`_status_readings`)."""
+    out = ["  readings that reviews rest on:"] if groups else []
+    for g in groups:
+        state = {"open": "open, no reading is chosen yet",
+                 "missing": "no workspace here records it now"}.get(
+            g["state"], f"chosen: {g['chosen']}, {g['chosen_text']}")
+        out.append(f"    {g['choice']} of {g['claim']} (workspace {g['workspace']}): {state}")
+        for u in g["units"]:
+            why = {"settled": "; chosen since the review linked it: a new decision is invited",
+                   "changed": "; changed since the review linked it: a new decision is invited"
+                   }.get(u["since"], "")
+            when = f", {str(u['submitted_at'])[:10]}" if u.get("submitted_at") else ""
+            out.append(f"      {u['unit']} ({u['reviewer']}{when}){why}")
+    return out
 
 
 def _status_steps(s, units: list[dict]) -> list[dict]:

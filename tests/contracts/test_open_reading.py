@@ -209,3 +209,37 @@ def test_the_claim_view_is_told_how_a_linked_reading_stands(review, tmp_path):
     assert rcm.for_evidence(body, root, work) and not rcm.for_evidence(
         {"assessment": {"claims": [{"clauses": [{"spec_review": {"current": [
             {**marker, "hash": "b" * 32}]}}]}]}}, root, work)
+
+
+def test_review_status_groups_the_units_by_the_reading_they_rest_on(review):
+    from prooflens.cli import _status_reading_lines, _status_readings
+    from test_review_withholds_outcome import FIXED_UNIT
+    work, ws, s = review
+    s.author(UNIT)
+    s.submit(UNIT, "none", None, ["S:def:p:q"])
+    s.begin(FIXED_UNIT)
+    s.lock(FIXED_UNIT, "With the hypothesis 0 < n, P(n) holds.")
+    s.show(FIXED_UNIT, as_json=True)
+    s.decide(FIXED_UNIT, "faithful to the correction", COMPARISON)
+    s.author(FIXED_UNIT)
+    s.submit(FIXED_UNIT, "none", None, ["S:def:p:q"])
+    (g,) = _status_readings(s)
+    assert (g["claim"], g["choice"], g["state"], g["chosen"]) == ("S:def:p", "q", "open", None)
+    assert [(u["unit"], u["since"], u["new_decision"]) for u in g["units"]] == [
+        (UNIT, "open", False), (FIXED_UNIT, "open", False)]
+    lines = _status_reading_lines([g])
+    assert lines[1].startswith("    q of S:def:p (workspace ") and \
+        lines[1].endswith(": open, no reading is chosen yet")
+    assert lines[2].startswith(f"      {UNIT} (Blind Referee, ")
+    # Once the reading is chosen, both units are invited to a new decision; nothing else moves.
+    _choose(ws, "finite")
+    (g,) = _status_readings(s)
+    assert (g["state"], g["chosen"]) == ("chosen", "finite")
+    assert [(u["unit"], u["since"], u["new_decision"]) for u in g["units"]] == [
+        (UNIT, "settled", True), (FIXED_UNIT, "settled", True)]
+    lines = _status_reading_lines([g])
+    assert lines[1].endswith(": chosen: finite, finitely many")
+    assert all(ln.endswith("chosen since the review linked it: a new decision is invited")
+               for ln in lines[2:])
+    assert [r["verdict"]["value"] for r in s.work["reports"]] == [
+        "faithful", "faithful to the correction"]

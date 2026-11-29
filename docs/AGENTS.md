@@ -321,7 +321,10 @@ author review markers, ledger rows and clause accounts, with `recorded` and a pl
 when there are none) and puts the records of the claims that use the unit under `related`.
 `review status --json` lists, after `open`, the units `not_open` for this reviewer, each with
 its `reason` (`reviewed`, with the markers' `by`, `kind` and `hash`; `reported`, with the
-report's `submitted_at` and `verdict`). Passages and linked
+report's `submitted_at` and `verdict`), and the reading choices submitted reports rest on
+(`readings`: each choice with its `state`, `open`, `chosen` or `missing`, and the `units` that
+rest on it, each with `since`, `settled` or `changed` when `new_decision` is invited).
+Passages and linked
 statements are never shortened; `--limit N` pages the definitions, and `--after ID` (the
 `retrieval.definitions.next` it returns) continues them.
 

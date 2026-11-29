@@ -216,7 +216,11 @@ the queue's units that are not open for you and why: **reviewed** (an accepted r
 counts for its current Lean; who made it and at which hash are named, never its text) or
 **reported** by you (when, with your verdict). With `--json` they are `not_open`, each
 `{unit, reason, markers}` or `{unit, reason, report}`. A unit you were asked to review that is
-in neither list is not in this build's queue.
+in neither list is not in this build's queue. It then lists the reading choices that submitted
+reports rest on ([A reading you cannot settle](#saved-investigations)): each choice as it stands
+(open, or the reading chosen) and the units resting on it, saying "a new decision is invited"
+for each whose reading was chosen or changed since its report linked it (`readings` with
+`--json`).
 
 **A unit with no account of the author's.** At step 3, `review author --json` begins with
 `unit_account`: the unit's own author review markers (`author_review`), the readings ledger's
