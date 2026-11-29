@@ -22,7 +22,7 @@ const MAX_NAMES = 70;
 // same marks share fewer pixels and their light piles up, so each kind is dimmed by how much it
 // crowds: threads (which shorten) in proportion, points (which do not shrink below a visible
 // size) faster, their halos faster still. Each is a pass's opacity: zooming recomputes nothing.
-const TUNED_AT = 7.5;
+export const TUNED_AT = 7.5;
 // A WebGL line is one pixel wide: a thread drawn thinner is drawn at that share of its opacity.
 const TREE_W = 0.7, WEB_W = 0.6;
 // The move between the two arrangements, and how the threads between clusters fade out and back
@@ -188,7 +188,8 @@ class Scene {
     this.fonts = { sans: v("--sans") || "system-ui, sans-serif", mono: v("--mono") || "monospace", serif: v("--serif") || "serif" };
     this.T = {
       text: parseColor(v("--map-ink") || v("--text")), sky: parseColor(v("--map-sky") || v("--bg")),
-      dim: parseColor(marks.dim), gold: marks.star,
+      dim: parseColor(marks.dim), gold: marks.star, goldRgb: parseColor(marks.star),
+      sky2: parseColor(v("--map-sky-2") || v("--map-sky") || v("--bg")),
       palette: clusterPalette(this.A.clusters, this.A.doc.clusters?.families, this.dark),
       // The reader's status colours (theme.css), for the claim colouring; each is drawn beside
       // its status's words in the legend and on the card.
@@ -332,7 +333,8 @@ class Scene {
     if (!animate || this.reduced()) { this.view = { ...target }; this.settle(); this.changed(); return; }
     const from = { ...this.view, mix: this.mixT }, t0 = performance.now(), moving = from.mix !== to;
     const step = (t) => {
-      const u = Math.min(1, (t - t0) / dur), e = ease(u);
+      // A frame's time can be a little before the move began.
+      const u = clamp((t - t0) / dur, 0, 1), e = ease(u);
       const ls = Math.log(from.scale) + (Math.log(target.scale) - Math.log(from.scale)) * e;
       this.view = { cx: from.cx + (target.cx - from.cx) * e, cy: from.cy + (target.cy - from.cy) * e, scale: Math.exp(ls) };
       if (moving) {

@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
+import zlib from "node:zlib";
 import { pathToFileURL } from "node:url";
 import { exposureOf } from "../src/lib/review.js";
 import { writeAtlas } from "./fixtures/make_atlas.mjs";
@@ -275,7 +276,7 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
     // Its start, its middle and its end, on one clock of about 1.3 seconds.
     assert.ok(frames[0].mix < 0.1, "starts together: " + frames[0].mix);
     assert.ok(frames.some((f) => f.mix > 0.2 && f.mix < 0.8), "passes through the middle");
-    assert.ok(frames.every((f, k) => !k || f.mix >= frames[k - 1].mix), "moves one way");
+    assert.ok(frames.every((f, k) => !k || f.mix >= frames[k - 1].mix), "moves one way: " + frames.map((f) => f.mix.toFixed(3)).join(" "));
     assert.ok(frames.some((f) => f.web === 0), "the threads between clusters fade out on the way");
     const end = frames[frames.length - 1];
     assert.equal(end.mix, 1);
@@ -291,6 +292,54 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
     await back.click();
     await pg.waitForFunction(() => { const s = document.querySelector(".map-canvas").__scene; return s.mixT === 0 && !s.anim; });
     assert.doesNotMatch(await pg.evaluate(() => location.hash), /view=apart/);
+  });
+
+  // The PDF the page writes, read back with pdf.js (the reader's own PDF renderer).
+  const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  const fmtN = (v) => Number(v).toLocaleString("en-US");
+  for (const look of ["dark", "light"]) for (const view of ["together", "apart"]) {
+    await check(`the map saves itself as a one-page PDF, ${look}, ${view}`, 1300, async (pg) => {
+      await open(pg, `?theme=${look}${view === "apart" ? "&view=apart" : ""}&decl=Toy.Acceptance.thm_bound&hl=uses`);
+      await card(pg).waitFor();
+      const [dl] = await Promise.all([pg.waitForEvent("download"), pg.getByRole("button", { name: "Save the map as a PDF" }).click()]);
+      const slug = atlas.project.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+      assert.equal(dl.suggestedFilename(), `${slug}-atlas${view === "apart" ? "-apart" : ""}${look === "light" ? "-light" : ""}.pdf`);
+      const bytes = fs.readFileSync(await dl.path());
+      assert.equal(bytes.toString("latin1", 0, 8), "%PDF-1.4");
+      assert.match(bytes.toString("latin1"), /\/Filter \/FlateDecode/, "one compressed content stream");
+      const doc = await pdfjs.getDocument({ data: new Uint8Array(bytes), isEvalSupported: false, verbosity: 0 }).promise;
+      assert.equal(doc.numPages, 1);
+      const page = await doc.getPage(1);
+      // The page is the map of that arrangement at 8 points to a unit, with room for the caption.
+      const D = atlas.declarations, xs = view === "apart" ? D.apart_x : D.x, ys = view === "apart" ? D.apart_y : D.y;
+      const w = Math.ceil((Math.max(...xs) - Math.min(...xs)) * 8 + 120), h = Math.ceil((Math.max(...ys) - Math.min(...ys)) * 8 + 164);
+      // (Wider when the caption is wider than the map.)
+      assert.ok(page.view[2] >= w - 1 && Math.abs(page.view[3] - h) <= 1, `${page.view} against ${w} × ${h}`);
+      const items = (await page.getTextContent()).items;
+      for (const t of items) assert.ok(t.transform[4] >= 0 && t.transform[4] + t.width <= page.view[2] + 0.5, `on the page: ${t.str}`);
+      // Spaced capitals come back a letter at a time: the text is compared without its spaces.
+      const words = (await page.getTextContent()).items.map((t) => t.str).join("").replace(/\s+/g, "");
+      assert.ok(words.includes(atlas.project.name.replace(/\s+/g, "")), words);
+      assert.ok(words.includes(`${fmtN(atlas.counts.declarations)}DECLARATIONS·${fmtN(atlas.counts.dependencies)}DEPENDENCIES`), words);
+      const { info } = await doc.getMetadata();
+      assert.equal(info.Custom?.MachineCheckedRelease, release);
+      if (atlas.project.commit) assert.equal(info.Custom?.MachineCheckedCommit, atlas.project.commit);
+      // In the dark look the light of the main results' glow adds up (Screen); on paper it does not.
+      const at = bytes.indexOf("stream\n") + 7, length = +/\/Length (\d+)/.exec(bytes.toString("latin1"))[1];
+      const raw = zlib.inflateSync(bytes.subarray(at, at + length)).toString("latin1");
+      assert.equal(/\/BM \/Screen/.test(bytes.toString("latin1")), look === "dark");
+      assert.match(raw, /\/Bg sh/, "the ground is a radial shading");
+      await doc.destroy();
+    });
+  }
+
+  await check("the PDF is not offered where the map is shown inside another page", 1300, async (pg) => {
+    await pg.setContent(`<iframe src="${mapHref()}" style="width:1200px;height:800px"></iframe>`);
+    const f = pg.frames().find((x) => x !== pg.mainFrame());
+    await f.waitForFunction(() => document.querySelector(".map-canvas")?.__scene);
+    assert.equal(await f.locator(".pdf-btn").count(), 0);
+    await open(pg);
+    assert.equal(await pg.locator(".pdf-btn").count(), 1);
   });
 
   await check("?view=apart opens the map apart, and a chosen declaration stays in the middle as it moves", 1300, async (pg) => {
@@ -854,6 +903,19 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
     assert.equal(text["machinechecked:release"], release);
     assert.equal(text["machinechecked:commit"], atlas.project.commit);
     assert.equal(text.Description, CAPTION, "the caption's counts are the atlas's");
+    // The look asked for is the one drawn: the first pixel of the first row is the ground.
+    const corner = (file) => {
+      const b = fs.readFileSync(file), idat = [];
+      for (let at = 8; at < b.length;) { const n = b.readUInt32BE(at); if (b.toString("latin1", at + 4, at + 8) === "IDAT") idat.push(b.subarray(at + 8, at + 8 + n)); at += 12 + n; }
+      const raw = zlib.inflateSync(Buffer.concat(idat));
+      return (raw[1] + raw[2] + raw[3]) / 3;
+    };
+    assert.ok(corner(out) > 200, "light: " + corner(out));
+    const apartOut = path.join(root, `${dir}-map-apart.png`);
+    const apartMade = spawnSync(python, ["-m", "prooflens", "image", "--site", path.join(root, dir), "--out", apartOut,
+      "--width", "800", "--height", "450", "--scale", "1", "--view", "apart"], { encoding: "utf8", env: { ...process.env, CHROMIUM: browserPath } });
+    assert.equal(apartMade.status, 0, apartMade.stderr);
+    assert.ok(corner(apartOut) < 40, "dark: " + corner(apartOut));
     // Without a browser, it says what it needs and makes no picture.
     const none = spawnSync(python, ["-m", "prooflens", "image", "--site", path.join(root, dir), "--out", out + ".none.png"],
       { encoding: "utf8", env: { ...process.env, CHROMIUM: path.join(root, "no-such-browser") } });

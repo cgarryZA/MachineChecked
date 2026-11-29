@@ -1946,7 +1946,8 @@ def cmd_map_image(a):
         _could_not_run(a, "no-build", f"no built site in {site}: run `machinechecked build` first, "
                        "or give --site")
     try:
-        res = map_image(site, Path(a.out).resolve(), a.width, a.height, a.scale, a.theme, a.bare)
+        res = map_image(site, Path(a.out).resolve(), a.width, a.height, a.scale, a.theme, a.bare,
+                        view=a.view)
     except MapImageError as e:
         _could_not_run(a, "image", str(e))
     print(f"wrote {res['out']}: {res['width']} × {res['height']}, the map of release "
@@ -3650,7 +3651,10 @@ def _add_map_image(sub) -> None:
     m.add_argument("--width", type=int, default=1600, help="the picture's width in CSS pixels")
     m.add_argument("--height", type=int, default=900, help="its height in CSS pixels")
     m.add_argument("--scale", type=float, default=2, help="device pixels per CSS pixel (default 2)")
-    m.add_argument("--theme", choices=["dark", "light"], default="dark")
+    m.add_argument("--theme", choices=["dark", "light"], default="dark",
+                   help="the night sky (dark) or paper (light)")
+    m.add_argument("--view", choices=["together", "apart"], default="together",
+                   help="the clusters together (the picture) or spread apart")
     m.add_argument("--bare", action="store_true", help="the map alone, without its caption")
     m.set_defaults(func=cmd_map_image)
 
