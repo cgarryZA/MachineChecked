@@ -45,7 +45,9 @@
    project uses outside it (`data/atlas-outside.json`: its neighbouring libraries and the outer
    ring), when the build wrote it, goes with the map and only with it.
 2. **Assemble, then scan.** The export is assembled from allowed fields. Every file is then
-   scanned against the private inputs, and any match blocks the export.
+   scanned against the private inputs, and any match blocks the export. A file larger than a
+   site's loader reads (10 MB for a claim) blocks it too, and the export names the file and its
+   size ([data model](DATA_MODEL.md#large-claims-machinecheckedshared-terms1)).
 3. **Pin.** A public release names its evidence id, the project commit and every paper revision.
    For private sources, the release records the access required to reproduce it.
 4. **Name the artifact.** A PDF with the audit appendix is a "Paper with Formal Verification Audit".

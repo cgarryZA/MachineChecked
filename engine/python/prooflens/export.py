@@ -16,6 +16,7 @@ from . import evidence as ev
 from . import manifest as mf
 from .config import Config
 from .schemas import validate
+from .shared_terms import share
 from .util import read_json, sha256_bytes, sha256_file, write_json
 
 MIN_LINE = 30  # a private source line at least this long must not occur in the export
@@ -382,6 +383,23 @@ ONE_PAPER_MAP = ("The map covers the whole formalisation, so an export of one pa
                  "does not carry it.")
 
 
+def too_large(out: Path, index: str) -> list[str]:
+    """The files of the exported audit at `out` that a site's loader would refuse for their
+    size (`published.limit_of`; `index` is the index's path), each with its size and the
+    limit."""
+    from .cli import _mb
+    from .published import limit_of
+    found = []
+    for p in sorted([out / "audit.json", *(out / "data").rglob("*")]):
+        if not p.is_file():
+            continue
+        rel = p.relative_to(out).as_posix()
+        size, limit = p.stat().st_size, limit_of(rel, index)
+        if limit is not None and size > limit:
+            found.append(f"{rel}: {_mb(size)} ({size} bytes), over the limit of {_mb(limit)}")
+    return found
+
+
 def chunks_ids(chunks: dict) -> list[str]:
     return [c["id"] for c in chunks.values() if isinstance(c, dict) and c.get("id")]
 
@@ -547,7 +565,7 @@ def export(cfg: Config, out: Path, release: str | None = None,
         pc = public_claim(chunk, pubs[chunk["paper"]])
         if (ref_chunks.get(name) or {}).get("references"):
             pc["references"] = ref_chunks[name]["references"]
-        write_json(data / "claims" / name, mf.split_expansions(pc, expansions, pins),
+        write_json(data / "claims" / name, share(mf.split_expansions(pc, expansions, pins)),
                    indent=None)
     # Declarations are shared between papers: their Lean text and review texts are exported only
     # when every paper allows it. A redacted record is a different record, so it gets its own key.
@@ -626,6 +644,11 @@ def export(cfg: Config, out: Path, release: str | None = None,
         data=data)
     validate(desc, "audit")
     write_json(out / audit.NAME, desc)
+    large = too_large(out, desc.get("data") or "data/index.json")
+    if large:
+        shutil.rmtree(out)
+        raise ExportError("export refused: a site reading this audit refuses a file larger than "
+                          "it reads, and these are:\n  " + "\n  ".join(large))
     texts, hashes = private_inputs(cfg)
     strings = (other_papers_material(cfg, paper, full_index, full_chunks, full_store)
                if paper is not None else [])
