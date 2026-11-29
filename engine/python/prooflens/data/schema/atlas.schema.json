@@ -1,0 +1,588 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/cgarryZA/ProofLens/schema/atlas.schema.json",
+  "title": "The map of a formalisation",
+  "description": "Every declaration of the project's libraries a point, every use an edge (docs/DATA_MODEL.md). A display: no status is in it or computed from it. An edge says that Lean's term for one declaration mentions another.",
+  "type": "object",
+  "required": [
+    "schema",
+    "form",
+    "release",
+    "project",
+    "tool",
+    "lean",
+    "text",
+    "layout",
+    "closures",
+    "counts",
+    "main_results",
+    "chain",
+    "kinds",
+    "modules",
+    "clusters",
+    "declarations",
+    "edges",
+    "claims"
+  ],
+  "properties": {
+    "schema": {
+      "const": "machinechecked/atlas@1"
+    },
+    "form": {
+      "enum": [
+        "single",
+        "split"
+      ]
+    },
+    "release": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "project": {
+      "type": "object",
+      "required": [
+        "name",
+        "commit",
+        "repository"
+      ],
+      "properties": {
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "commit": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "dirty": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "repository": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "tool": {
+      "type": "object",
+      "required": [
+        "name",
+        "version"
+      ]
+    },
+    "lean": {
+      "type": "object",
+      "required": [
+        "version",
+        "text"
+      ],
+      "properties": {
+        "version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "text": {
+          "type": "boolean"
+        }
+      }
+    },
+    "text": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "layout": {
+      "type": "object",
+      "required": [
+        "version"
+      ],
+      "properties": {
+        "version": {
+          "const": "atlas-layout@1"
+        }
+      }
+    },
+    "closures": {
+      "type": "object",
+      "required": [
+        "method"
+      ],
+      "properties": {
+        "method": {
+          "enum": [
+            "bitsets",
+            "batched"
+          ]
+        },
+        "batch": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "counts": {
+      "type": "object",
+      "required": [
+        "constants",
+        "generated",
+        "declarations",
+        "dependencies",
+        "statement_dependencies",
+        "used",
+        "unused",
+        "max_depth",
+        "max_steps"
+      ],
+      "additionalProperties": {
+        "type": "integer",
+        "minimum": 0
+      }
+    },
+    "main_results": {
+      "type": "object",
+      "required": [
+        "basis",
+        "rule",
+        "problems",
+        "note",
+        "declarations",
+        "claims_of",
+        "left_out",
+        "star"
+      ],
+      "properties": {
+        "basis": {
+          "enum": [
+            "saved",
+            "accepted-clauses",
+            "links",
+            "tool"
+          ]
+        },
+        "rule": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "workspace": {
+          "type": "string"
+        },
+        "reviewer": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "by": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "at": {
+          "type": "string"
+        },
+        "pins": {
+          "type": "object"
+        },
+        "selected": {
+          "type": "array"
+        },
+        "problems": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "problem"
+            ]
+          }
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "declarations": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        },
+        "claims_of": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "left_out": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "star": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      }
+    },
+    "chain": {
+      "type": "array",
+      "items": {
+        "type": "integer"
+      }
+    },
+    "kinds": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "theorem",
+          "def",
+          "abbrev",
+          "instance",
+          "structure",
+          "class",
+          "inductive",
+          "opaque",
+          "axiom"
+        ]
+      }
+    },
+    "modules": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "clusters": {
+      "type": "object",
+      "required": [
+        "source",
+        "rule",
+        "unmatched_modules",
+        "list"
+      ],
+      "properties": {
+        "source": {
+          "enum": [
+            "modules",
+            "configured"
+          ]
+        },
+        "rule": {
+          "type": "string"
+        },
+        "unmatched_modules": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "list": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "label",
+              "size",
+              "used",
+              "x",
+              "y",
+              "r",
+              "prefixes"
+            ],
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "size": {
+                "type": "integer"
+              },
+              "used": {
+                "type": "integer"
+              },
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              },
+              "r": {
+                "type": "number"
+              },
+              "prefixes": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "declarations": {
+      "type": "object",
+      "required": [
+        "name",
+        "private",
+        "kind",
+        "module",
+        "line",
+        "end_line",
+        "cluster",
+        "x",
+        "y",
+        "tree",
+        "depth",
+        "steps",
+        "depends_on",
+        "depended_on_by",
+        "external",
+        "folded",
+        "sorry"
+      ],
+      "properties": {
+        "name": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "private": {
+          "type": "array",
+          "items": {
+            "enum": [
+              0,
+              1
+            ]
+          }
+        },
+        "kind": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        },
+        "module": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        },
+        "line": {
+          "type": "array",
+          "items": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "end_line": {
+          "type": "array",
+          "items": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "cluster": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        },
+        "x": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          }
+        },
+        "y": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          }
+        },
+        "tree": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        },
+        "depth": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "depends_on": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        },
+        "depended_on_by": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        },
+        "external": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        },
+        "folded": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        },
+        "sorry": {
+          "type": "array",
+          "items": {
+            "enum": [
+              0,
+              1
+            ]
+          }
+        }
+      }
+    },
+    "edges": {
+      "type": "object",
+      "required": [
+        "uses",
+        "used_by"
+      ],
+      "properties": {
+        "uses": {
+          "type": "object",
+          "required": [
+            "offsets",
+            "targets",
+            "statement"
+          ],
+          "properties": {
+            "offsets": {
+              "type": "array",
+              "items": {
+                "type": "integer"
+              }
+            },
+            "targets": {
+              "type": "array",
+              "items": {
+                "type": "integer"
+              }
+            },
+            "statement": {
+              "type": "array",
+              "items": {
+                "enum": [
+                  0,
+                  1
+                ]
+              }
+            }
+          }
+        },
+        "used_by": {
+          "type": "object",
+          "required": [
+            "offsets",
+            "targets"
+          ],
+          "properties": {
+            "offsets": {
+              "type": "array",
+              "items": {
+                "type": "integer"
+              }
+            },
+            "targets": {
+              "type": "array",
+              "items": {
+                "type": "integer"
+              }
+            }
+          }
+        }
+      }
+    },
+    "claims": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "declarations"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "declarations": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "enum": [
+                    "link",
+                    "spec",
+                    "accept",
+                    "refute",
+                    "witness",
+                    "accept_from",
+                    "def"
+                  ]
+                }
+              ],
+              "minItems": 2,
+              "maxItems": 2
+            }
+          }
+        }
+      }
+    }
+  }
+}
