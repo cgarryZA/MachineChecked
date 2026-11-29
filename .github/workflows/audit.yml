@@ -2,8 +2,10 @@ name: MachineChecked audit
 
 # A reusable workflow for your own repository: builds your Lean project on your Actions minutes
 # (restoring a saved build when there is one, see `machinechecked cache`), writes the audit with
-# `machinechecked build --site`, and uploads it as the artifact `machinechecked-audit`, ready to
-# publish (for example on GitHub Pages). It runs only your own code; nothing is sent anywhere.
+# `machinechecked build --site`, with the map of your formalisation (`data/atlas.json`), and
+# uploads it as the artifact `machinechecked-audit`, ready to publish (for example on GitHub
+# Pages). A repository with no paper gets the map alone. It runs only your own code; nothing is
+# sent anywhere.
 #
 # In your repository, .github/workflows/machinechecked.yml:
 #

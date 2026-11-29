@@ -35,7 +35,7 @@ from .simple import ViewError, built_modules, module_failed_detail
 
 SCHEMA = "machinechecked/atlas@1"
 TEXT_SCHEMA = "machinechecked/atlas-text@1"
-LAYOUT_VERSION = "atlas-layout@1"
+LAYOUT_VERSION = "atlas-layout@3"
 # Up to this many declarations the closures are counted with one bit set per strongly connected
 # component; above it, for BATCH declarations at a time, and no set per declaration is kept.
 BITSET_LIMIT = 20000
@@ -52,7 +52,8 @@ RULES = {
     "tool": TOOL_RULE,
 }
 CLUSTER_RULE = ("from module names: directories first, then the words of a file name, cutting the "
-                "largest cluster until there are about thirty")
+                "largest cluster until there are about thirty; a small family of files joins the "
+                "cluster it shares the most uses with")
 CONFIGURED_RULE = "the module prefixes the configuration names, each with its label"
 
 
@@ -241,17 +242,21 @@ def module_levels(module: str, strip: str | None) -> list[str]:
     return parts[:-1] + (WORD.findall(parts[-1]) or [parts[-1]])
 
 
-def _cut(levels: list[list[str]], target: int, smallest: int) -> dict[tuple, list[int]]:
-    """Start from the first level and keep cutting the largest cluster at its next level, until
-    there are `target` and none holds more than a twelfth of the declarations (or there are a
-    third as many again); what a cut leaves too small to stand stays with its parent."""
+def _cut(levels: list[list[str]], links: list[list[int]], target: int, smallest: int
+         ) -> dict[tuple, list[int]]:
+    """Start from the whole project and keep cutting the largest cluster at its next level,
+    until there are `target` and none holds more than a twelfth of the declarations (or there
+    are a third as many again); what a cut leaves too small to stand stays with its parent. The
+    first cut keeps at most two thirds of `target` families, the largest, so that the rest of
+    the number is left for cutting what is too large; each family it leaves (by the first level
+    of its names) joins the cluster it shares the most uses with (`links`, in either direction,
+    counted against the clusters as they stand after all cutting), and the families tied to no
+    cluster make one cluster, `Other` (key `("…",)`)."""
     n = len(levels)
-    groups: dict[tuple, list[int]] = defaultdict(list)
-    for i, w in enumerate(levels):
-        groups[tuple(w[:1])].append(i)
+    groups: dict[tuple, list[int]] = {(): list(range(n))}
     done: set[tuple] = set()
     while True:
-        open_ = [k for k in groups if k not in done]
+        open_ = sorted(k for k in groups if k not in done)
         if not open_ or len(groups) >= target * 4 // 3:
             break
         key = max(open_, key=lambda k: (len(groups[k]), k))
@@ -274,57 +279,111 @@ def _cut(levels: list[list[str]], target: int, smallest: int) -> dict[tuple, lis
                 groups[only] = members
             continue
         big = {k: v for k, v in parts.items() if len(v) >= smallest and k != key}
+        if not key:
+            keep = sorted(big, key=lambda k: (-len(big[k]), k))[:target * 2 // 3]
+            big = {k: big[k] for k in keep}
         if not big:
             done.add(key)
             continue
-        rest = [i for k, v in parts.items() if k not in big for i in v]
+        rest = [i for k, v in sorted(parts.items()) if k not in big for i in v]
         del groups[key]
         groups.update(big)
         if rest:
             groups[key + ("…",)] = rest
             done.add(key + ("…",))
+    left = groups.pop(("…",), [])
+    home = {i: k for k, ms in groups.items() for i in ms}
+    families: dict[str, list[int]] = defaultdict(list)
+    for i in left:
+        families[levels[i][0]].append(i)
+    for _, ms in sorted(families.items()):
+        ties: Counter = Counter(home[j] for i in ms for j in links[i] if j in home)
+        best = max(sorted(ties), key=lambda k: (ties[k], k)) if ties else ("…",)
+        groups.setdefault(best, []).extend(ms)
     return groups
 
 
-def _label(key: tuple, members: list[int], levels: list[list[str]], dirs: list[int]) -> str:
+def _label(key: tuple, own: list[int], levels: list[list[str]], dirs: list[int]) -> str:
     """Directories apart and the words the members' file names share joined (`Ito · JumpFormula`),
-    `· other` for what a cut left of its parent."""
+    `· other` for what a cut left of its parent, `Other` for families tied to no cluster. It is
+    computed from the members the cluster was cut as (`own`), not from families that joined."""
     rest = key[-1:] == ("…",)
     lv = list(key[:-1] if rest else key)
     if not rest:
         shared = []
-        for level in zip(*(levels[i] for i in members)):
+        for level in zip(*(levels[i] for i in own)):
             if len(set(level)) != 1:
                 break
             shared.append(level[0])
         lv = shared if len(shared) > len(lv) else lv
-    d = min(min(dirs[i] for i in members), len(lv))
+    d = min(min(dirs[i] for i in own), len(lv))
     head, tail = lv[:d], "".join(lv[d:])
     if tail and head and tail == head[-1]:
         tail += "…"
-    label = " · ".join(head + ([tail] if tail else [])) or "(top level)"
-    return label + (" · other" if rest else "")
+    label = " · ".join(head + ([tail] if tail else []))
+    if rest:
+        return f"{label} · other" if label else "Other"
+    return label or "(top level)"
 
 
-def computed_clusters(modules: list[str], target: int = CLUSTER_TARGET):
-    """A cluster for each declaration (by its module), with each cluster's label and module
-    prefixes, from module names alone (`module_levels`, `_cut`). Deterministic."""
+def _families(clusters: list[dict], dirs_of) -> list[dict]:
+    """The families of #817's colours, each cluster's `family` set: a first-level directory, or,
+    where one first-level directory holds more than half the clusters, a second-level one inside
+    it; files directly at the top level make "(top level)". A cluster's family is that of the
+    members it was cut as (`dirs_of(cluster)`: their directory paths). In palette order: by
+    declarations, largest first, then name."""
+    def first(c):
+        paths = dirs_of(c)
+        heads = sorted({p[0] for p in paths if p}) if all(paths) else []
+        return heads[0] if len(heads) == 1 else "(top level)"
+
+    one = [first(c) for c in clusters]
+    count = Counter(one)
+    crowded = {f for f, k in count.items() if f != "(top level)" and k * 2 > len(clusters)}
+    names = []
+    for c, f in zip(clusters, one):
+        if f in crowded:
+            paths = dirs_of(c)
+            seconds = sorted({p[1] for p in paths if len(p) > 1}) if all(len(p) > 1 for p in paths) \
+                else []
+            f = f"{f} · {seconds[0]}" if len(seconds) == 1 else f
+        names.append(f)
+    size: Counter = Counter()
+    for c, f in zip(clusters, names):
+        size[f] += c["size"]
+    order = sorted(size, key=lambda f: (-size[f], f))
+    index = {f: k for k, f in enumerate(order)}
+    fams = [{"name": f, "size": size[f], "clusters": []} for f in order]
+    for k, (c, f) in enumerate(zip(clusters, names)):
+        c["family"] = index[f]
+        fams[index[f]]["clusters"].append(k)
+    return fams
+
+
+def computed_clusters(modules: list[str], links: list[list[int]] | None = None,
+                      target: int = CLUSTER_TARGET):
+    """A cluster for each declaration (by its module, and for the smallest families by what
+    uses what, `links`), with each cluster's label, module prefixes (every module it holds),
+    size and the members it was cut as (`own`), from `_cut`. Deterministic."""
+    links = links if links is not None else [[] for _ in modules]
     firsts = {m.split(".")[0] for m in modules}
     strip = next(iter(firsts)) if len(firsts) == 1 else None
     levels = [module_levels(m, strip) for m in modules]
     dirs = [len(m.split(".")) - 1 - (1 if strip and len(m.split(".")) > 1 else 0)
             for m in modules]
     smallest = max(12, len(modules) // 140)
-    groups = _cut(levels, target, smallest)
+    groups = {k: v for k, v in _cut(levels, links, target, smallest).items() if v}
     keys = sorted(groups, key=lambda k: (-len(groups[k]), k))
     cluster = [0] * len(modules)
     out = []
     for c, key in enumerate(keys):
         for i in groups[key]:
             cluster[i] = c
-        mods = sorted({modules[i] for i in groups[key]})
-        out.append({"label": _label(key, groups[key], levels, dirs), "prefixes": mods})
-    return cluster, out
+        cut = list(key[:-1] if key[-1:] == ("…",) else key)
+        own = [i for i in groups[key] if levels[i][:len(cut)] == cut] or groups[key]
+        out.append({"label": _label(key, own, levels, dirs), "size": len(groups[key]),
+                    "prefixes": sorted({modules[i] for i in groups[key]}), "own": own})
+    return cluster, out, strip
 
 
 def configured_clusters(modules: list[str], spec: list[dict]):
@@ -371,10 +430,19 @@ def read_cluster_config(raw) -> list[dict] | None:
 
 # -- positions ---------------------------------------------------------------------------------
 
-ROOT_STEP, CHAIN_STEP, BRANCH_STEP, BRANCH_GROW, CONE_MAX = 0.62, 0.5, 0.7, 0.42, 2.1
-SPREAD, GRAVITY_X, GRAVITY_Y = 0.98, 0.006, 0.011
-STEPS = 600
-
+# A burst (#815): the head's step, a chain's step, a branch's length and growth, the widest cone.
+ROOT_STEP, CHAIN_STEP, BRANCH_STEP, BRANCH_GROW, CONE_MAX = 0.42, 0.55, 0.75, 0.5, 1.3
+# How much of the circle a cluster's trees fan over (1 is all of it): less leans the burst.
+FAN = 0.5
+# Two arrangements of the same rigid bursts, each (how far apart clusters stand as a multiple of
+# the sum of their extents, the pull to the middle across and down the page, the pull between
+# clusters that use one another, the steps of the settling). Together: clusters that use one
+# another are close and their outer branches cross. Apart: every cluster has room.
+TOGETHER = (1.3, 0.003, 0.0055, 0.02, 700)
+APART = (1.5, 0.0025, 0.0045, 0.006, 500)
+APART_FROM_TOGETHER = 1.35
+# The gap kept between two clusters' discs when apart is separated.
+GAP = 0.05
 
 # The layout uses only + - * / and square roots, which IEEE 754 rounds correctly on every
 # machine, so that the same project gives bit for bit the same positions everywhere; directions
@@ -404,6 +472,44 @@ def _ln1p(x: float) -> float:
     return 1048576.0 * t * (1.0 - t * (0.5 - t * (1.0 / 3.0 - t / 4.0)))
 
 
+def _atan2(y: float, x: float) -> float:
+    """The angle of (x, y) in (-pi, pi]: the arctangent of the smaller over the larger
+    coordinate, its argument halved four times (t / (1 + sqrt(1 + t*t))), a series there, then
+    placed in its octant."""
+    ax, ay = abs(x), abs(y)
+    if ax == 0.0 and ay == 0.0:
+        return 0.0
+    t = min(ax, ay) / max(ax, ay)
+    for _ in range(4):
+        t = t / (1.0 + math.sqrt(1.0 + t * t))
+    t2 = t * t
+    a = 16.0 * t * (1.0 - t2 * (1.0 / 3.0 - t2 * (1.0 / 5.0 - t2 * (1.0 / 7.0 - t2 * (
+        1.0 / 9.0 - t2 * (1.0 / 11.0 - t2 / 13.0))))))
+    if ay > ax:
+        a = TAU / 4.0 - a
+    if x < 0.0:
+        a = TAU / 2.0 - a
+    return -a if y < 0.0 else a
+
+
+def _remainder(a: float) -> float:
+    """`a` less the nearest whole number of turns: in [-pi, pi]."""
+    return a - TAU * math.floor(a / TAU + 0.5)
+
+
+EXTENT_STEP = 1.125
+
+
+def _extent(p95: float) -> float:
+    """A cluster's extent: the 95th percentile of its declarations' distances from its centre,
+    rounded up to the next of 1.5, 1.5 * 1.125, 1.5 * 1.125**2, …, so that one more lemma seldom
+    changes it."""
+    r = 1.5
+    while r < p95:
+        r *= EXTENT_STEP
+    return r
+
+
 def _norm(dx: float, dy: float) -> float:
     return math.sqrt(dx * dx + dy * dy)
 
@@ -414,16 +520,135 @@ def unit(name: str, salt: str = "") -> float:
     return int.from_bytes(h[:6], "big") / 2 ** 48
 
 
+def _burst(members: list[int], parent: list[int], children: list[list[int]], size: list[int],
+           names: list[str], spin: float, x: list[float], y: list[float]) -> None:
+    """One cluster's burst around its own origin (#815). The declarations nothing in the
+    cluster uses make the head: sorted by the size of their trees, single declarations in the
+    core and large trees at the rim, the k-th at radius 0.42 sqrt(k + 0.35) and k golden angles
+    on from `spin`. Every tree leans to one side: a root's direction is its angle round the head
+    scaled by FAN. What a declaration rests on fans out from it: several children over a cone of
+    at most 1.3 radians (0.22 + 0.2 sqrt(children)), the largest subtrees in its middle, each
+    0.75 + 0.5 log(1 + its subtree) long; an only child continues the line, 0.55 on, with a
+    small wobble, so a chain of lemmas is a ray."""
+    golden = TAU / 2.0 * (3.0 - math.sqrt(5.0))
+    roots = sorted((v for v in members if parent[v] == -1), key=lambda v: (size[v], names[v]))
+    stack = []
+    for k, r in enumerate(roots):
+        rad = ROOT_STEP * math.sqrt(k + 0.35)
+        ang = spin + k * golden
+        co, si = _cos_sin(ang)
+        x[r], y[r] = rad * co, rad * si
+        stack.append((r, FAN * _remainder(ang)))
+    while stack:
+        p, direction = stack.pop()
+        kids = sorted(children[p], key=lambda v: (-size[v], names[v]))
+        k = len(kids)
+        if not k:
+            continue
+        cone = 0.0 if k == 1 else min(CONE_MAX, 0.22 + 0.2 * math.sqrt(k))
+        # The largest subtrees take the middle of the cone, smaller ones alternate outwards.
+        slots = sorted(range(k), key=lambda s: (abs(s - (k - 1) / 2.0), s))
+        for rank, v in enumerate(kids):
+            off = 0.0 if k == 1 else cone * (slots[rank] / (k - 1) - 0.5)
+            wobble = (unit(names[v], "angle") - 0.5) * (0.4 if k == 1 else 0.5 * cone / k)
+            a = direction + off + wobble
+            reach = CHAIN_STEP if k == 1 else BRANCH_STEP + BRANCH_GROW * _ln1p(size[v])
+            length = reach * (0.75 + 0.5 * unit(names[v], "len"))
+            co, si = _cos_sin(a)
+            x[v], y[v] = x[p] + length * co, y[p] + length * si
+            stack.append((v, a))
+
+
+def _settle(cx: list[float], cy: list[float], radius: list[float],
+            weight: list[tuple[tuple[int, int], int]], params) -> tuple[list[float], list[float]]:
+    """Cluster centres settled by a small force simulation: clusters that use one another
+    attract, their extents repel, and a pull to the middle is stronger down the page than
+    across it."""
+    spread, gravity_x, gravity_y, pull_by, steps = params
+    k = len(cx)
+    cx, cy = list(cx), list(cy)
+    top = max((w for _, w in weight), default=1)
+    for step in range(steps):
+        cool = 1.0 - step / steps
+        fx, fy = [0.0] * k, [0.0] * k
+        for (a, b), wt in weight:
+            dx, dy = cx[b] - cx[a], cy[b] - cy[a]
+            d = _norm(dx, dy) or 1e-9
+            pull = pull_by * math.sqrt(wt / top) * max(0.0, d - spread * (radius[a] + radius[b]))
+            fx[a] += pull * dx / d
+            fy[a] += pull * dy / d
+            fx[b] -= pull * dx / d
+            fy[b] -= pull * dy / d
+        for a in range(k):
+            fx[a] -= gravity_x * cx[a]
+            fy[a] -= gravity_y * cy[a]
+            for b in range(a + 1, k):
+                dx, dy = cx[b] - cx[a], cy[b] - cy[a]
+                d = _norm(dx, dy) or 1e-9
+                gap = spread * (radius[a] + radius[b]) - d
+                if gap > 0:
+                    push = 0.5 * gap
+                    fx[a] -= push * dx / d
+                    fy[a] -= push * dy / d
+                    fx[b] += push * dx / d
+                    fy[b] += push * dy / d
+        for c in range(k):
+            cx[c] += fx[c] * (0.35 + 0.65 * cool)
+            cy[c] += fy[c] * (0.35 + 0.65 * cool)
+    return cx, cy
+
+
+def _separate(cx: list[float], cy: list[float], radius: list[float]) -> None:
+    """Move cluster centres apart until no two discs overlap (with GAP between them), keeping
+    each cluster's neighbours: pairs pushed apart in a fixed order, then, if any still overlap,
+    every centre moved out from the middle by the least factor that separates them all."""
+    k = len(cx)
+    for _ in range(200):
+        moved = False
+        for a in range(k):
+            for b in range(a + 1, k):
+                dx, dy = cx[b] - cx[a], cy[b] - cy[a]
+                d = _norm(dx, dy)
+                need = radius[a] + radius[b] + GAP
+                if d >= need:
+                    continue
+                if d == 0.0:
+                    dx, dy, d = 1.0, 0.0, 1.0
+                push = (need - d) / 2.0 + 1e-9
+                cx[a] -= push * dx / d
+                cy[a] -= push * dy / d
+                cx[b] += push * dx / d
+                cy[b] += push * dy / d
+                moved = True
+        if not moved:
+            return
+    factor = 1.0
+    for a in range(k):
+        for b in range(a + 1, k):
+            d = _norm(cx[b] - cx[a], cy[b] - cy[a])
+            need = radius[a] + radius[b] + GAP
+            if d < need:
+                factor = max(factor, need / d if d > 0.0 else need)
+    if factor > 1.0:
+        for c in range(k):
+            cx[c], cy[c] = cx[c] * factor, cy[c] * factor
+
+
 def layout(n: int, names: list[str], uses: list[list[int]], users: list[list[int]],
-           cluster: list[int], n_clusters: int, depth: list[int]):
-    """Each cluster is a burst. A declaration hangs from the declaration of its own cluster that
-    uses it most immediately (the shallowest user deeper than it); those nothing in the cluster
-    uses fill a disc around its centre, single declarations in the core and large trees at the
-    rim, each at a place in its ring and an angle its name fixes; what a tree's root rests on
-    fans outwards from it,
-    an only child continuing the line. Cluster centres come from a small force simulation over
-    the clusters (those that use one another attract, discs repel). Returns the positions, each
-    declaration's tree link, and each cluster's centre and radius."""
+           cluster: list[int], n_clusters: int, depth: list[int], keys: list[str]):
+    """The positions of every declaration in two arrangements (#815). Each cluster is a burst
+    (`_burst`), centred on its centre of mass, with its extent the 95th percentile of its
+    declarations' distances from it (at least 1.5, rounded up to a quarter, so that one more
+    lemma seldom changes it). Cluster centres are settled twice (`_settle`): *together*, then
+    *apart*, starting from together pushed outwards, so each cluster keeps its neighbours, and
+    then separated so that no two discs overlap (`_separate`). Each cluster is turned to point
+    away from the middle of the map, with a lean of its own, by the same angle in both, so it
+    keeps its shape and its turn and the move between the two is one translation. Clusters are
+    ordered, spun and leant by `keys` (their labels) and their sizes in powers of two, and the
+    pull between two clusters grows with their uses in powers of two, so that one new lemma
+    leaves every other cluster where it was unless its own cluster's extent crosses a step.
+    Returns each declaration's position together and apart, its tree link, and each cluster's
+    centres, extent and turn."""
     parent = [-1] * n
     for v in range(n):
         same = [u for u in users[v] if cluster[u] == cluster[v] and depth[u] > depth[v]]
@@ -437,98 +662,55 @@ def layout(n: int, names: list[str], uses: list[list[int]], users: list[list[int
     for v in sorted(range(n), key=lambda v: (depth[v], names[v])):
         if parent[v] != -1:
             size[parent[v]] += size[v]
-    x, y = [0.0] * n, [0.0] * n
     members: list[list[int]] = [[] for _ in range(n_clusters)]
     for v in range(n):
         members[cluster[v]].append(v)
-    for c in range(n_clusters):
-        # The roots fill a disc: a ring for each size of tree (by powers of two), single
-        # declarations in the core and large trees at the rim. Within its ring a root's place
-        # and its angle are fixed by its name, so that one root more moves the others little.
-        bands: dict[int, list[int]] = defaultdict(list)
-        for v in members[c]:
-            if parent[v] == -1:
-                bands[size[v].bit_length()].append(v)
-        stack, inner = [], 0
-        for b in sorted(bands):
-            # A ring's room is its count rounded up to a multiple of four.
-            room = -(-len(bands[b]) // 4) * 4
-            for r in sorted(bands[b], key=lambda v: names[v]):
-                rad = ROOT_STEP * math.sqrt(inner + 0.35 + unit(names[r], "ring") * room)
-                ang = TAU * unit(names[r], "root")
-                co, si = _cos_sin(ang)
-                x[r], y[r] = rad * co, rad * si
-                stack.append((r, ang))
-            inner += room
-        while stack:
-            p, direction = stack.pop()
-            kids = sorted(children[p], key=lambda v: (-size[v], names[v]))
-            k = len(kids)
-            if not k:
-                continue
-            cone = 0.0 if k == 1 else min(CONE_MAX, 0.45 + 0.3 * math.sqrt(k))
-            slots = sorted(range(k), key=lambda s: (abs(s - (k - 1) / 2), s))
-            for rank, v in enumerate(kids):
-                s = slots[rank]
-                off = 0.0 if k == 1 else cone * (s / (k - 1) - 0.5)
-                wobble = (unit(names[v], "angle") - 0.5) * (0.5 if k == 1 else 0.5 * cone / k)
-                a = direction + off + wobble
-                reach = CHAIN_STEP if k == 1 else BRANCH_STEP + BRANCH_GROW * _ln1p(size[v])
-                length = reach * (0.75 + 0.5 * unit(names[v], "len"))
-                co, si = _cos_sin(a)
-                x[v] = x[p] + length * co
-                y[v] = y[p] + length * si
-                stack.append((v, a))
+    x, y = [0.0] * n, [0.0] * n
     radius = []
     for c in range(n_clusters):
-        rs = sorted(_norm(x[v], y[v]) for v in members[c]) or [1.0]
-        # Rounded up to a quarter, so that a small change in a cluster moves no centre.
-        radius.append(max(1.5, math.ceil(rs[int(0.8 * (len(rs) - 1))] * 4) / 4))
-    weight: Counter = Counter()
+        ms = members[c]
+        _burst(ms, parent, children, size, names, TAU * unit(keys[c], "spin"), x, y)
+        if not ms:
+            radius.append(1.5)
+            continue
+        mx = sum(x[v] for v in ms) / len(ms)
+        my = sum(y[v] for v in ms) / len(ms)
+        for v in ms:
+            x[v], y[v] = x[v] - mx, y[v] - my
+        rs = sorted(_norm(x[v], y[v]) for v in ms)
+        radius.append(_extent(rs[int(0.95 * (len(rs) - 1))]))
+    count: Counter = Counter()
     for v in range(n):
         for w in uses[v]:
             if cluster[v] != cluster[w]:
-                weight[tuple(sorted((cluster[v], cluster[w])))] += 1
-    # The pull between two clusters grows with the uses between them in powers of two.
-    weight = Counter({k: 1 << (w.bit_length() - 1) for k, w in weight.items()})
+                count[tuple(sorted((cluster[v], cluster[w])))] += 1
+    weight = sorted((k, 1 << (w.bit_length() - 1)) for k, w in count.items())
+    # The clusters start on a spiral, the largest (by powers of two) first.
     golden = TAU / 2.0 * (3.0 - math.sqrt(5.0))
+    order = sorted(range(n_clusters), key=lambda c: (-len(members[c]).bit_length(), keys[c]))
     scale = sum(radius) / max(1, n_clusters)
-    turn = [_cos_sin(c * golden) for c in range(n_clusters)]
-    cx = [1.9 * scale * math.sqrt(c) * turn[c][0] for c in range(n_clusters)]
-    cy = [1.9 * scale * math.sqrt(c) * turn[c][1] for c in range(n_clusters)]
-    top = max(weight.values(), default=1)
-    pairs = sorted(weight.items())
-    for step in range(STEPS):
-        cool = 1 - step / STEPS
-        fx, fy = [0.0] * n_clusters, [0.0] * n_clusters
-        for (a, b), wt in pairs:
-            dx, dy = cx[b] - cx[a], cy[b] - cy[a]
-            d = _norm(dx, dy) or 1e-9
-            pull = 0.02 * math.sqrt(wt / top) * max(0.0, d - (radius[a] + radius[b]))
-            fx[a] += pull * dx / d
-            fy[a] += pull * dy / d
-            fx[b] -= pull * dx / d
-            fy[b] -= pull * dy / d
-        for a in range(n_clusters):
-            fx[a] -= GRAVITY_X * cx[a]
-            fy[a] -= GRAVITY_Y * cy[a]
-            for b in range(a + 1, n_clusters):
-                dx, dy = cx[b] - cx[a], cy[b] - cy[a]
-                d = _norm(dx, dy) or 1e-9
-                gap = SPREAD * (radius[a] + radius[b]) - d
-                if gap > 0:
-                    push = 0.5 * gap
-                    fx[a] -= push * dx / d
-                    fy[a] -= push * dy / d
-                    fx[b] += push * dx / d
-                    fy[b] += push * dy / d
-        for c in range(n_clusters):
-            cx[c] += fx[c] * (0.35 + 0.65 * cool)
-            cy[c] += fy[c] * (0.35 + 0.65 * cool)
-    for v in range(n):
-        x[v] += cx[cluster[v]]
-        y[v] += cy[cluster[v]]
-    return x, y, parent, cx, cy, radius
+    sx, sy = [0.0] * n_clusters, [0.0] * n_clusters
+    for slot, c in enumerate(order):
+        co, si = _cos_sin(slot * golden)
+        sx[c] = 1.9 * scale * math.sqrt(slot) * co
+        sy[c] = 1.9 * scale * math.sqrt(slot) * si
+    near_x, near_y = _settle(sx, sy, radius, weight, TOGETHER)
+    far_x, far_y = _settle([APART_FROM_TOGETHER * v for v in near_x],
+                           [APART_FROM_TOGETHER * v for v in near_y], radius, weight, APART)
+    _separate(far_x, far_y, radius)
+    ax, ay = [0.0] * n, [0.0] * n
+    turns = []
+    for c in range(n_clusters):
+        turn = _atan2(near_y[c], near_x[c]) + (unit(keys[c], "lean") - 0.5) * 1.5
+        turns.append(turn)
+        co, si = _cos_sin(turn)
+        for v in members[c]:
+            rx, ry = x[v] * co - y[v] * si, x[v] * si + y[v] * co
+            x[v], y[v] = near_x[c] + rx, near_y[c] + ry
+            ax[v], ay[v] = far_x[c] + rx, far_y[c] + ry
+    return {"x": x, "y": y, "apart_x": ax, "apart_y": ay, "tree": parent,
+            "cx": near_x, "cy": near_y, "apart_cx": far_x, "apart_cy": far_y, "r": radius,
+            "turn": turns}
 
 
 # -- the document ------------------------------------------------------------------------------
@@ -654,15 +836,41 @@ def document(records: list[dict], *, release: str | None, project: dict, tool: d
     decl_mods = [r.get("module") or "" for r in rs]
     if clusters:
         cluster, cl_list, unmatched = configured_clusters(decl_mods, clusters)
+        firsts = {m.split(".")[0] for m in decl_mods}
+        strip = next(iter(firsts)) if len(firsts) == 1 else None
+        for c, cl in enumerate(cl_list):
+            cl["own"] = [i for i in range(n) if cluster[i] == c]
+            cl["size"] = len(cl["own"])
         source, rule = "configured", CONFIGURED_RULE
     else:
-        cluster, cl_list = computed_clusters(decl_mods)
+        cluster, cl_list, strip = computed_clusters(decl_mods, [u + b for u, b in zip(uses, users)])
         unmatched, source, rule = [], "modules", CLUSTER_RULE
+
+    def dirs_of(cl):
+        out = []
+        for i in cl["own"]:
+            parts = decl_mods[i].split(".")
+            if strip and parts[0] == strip and len(parts) > 1:
+                parts = parts[1:]
+            out.append(tuple(parts[:-1]))
+        return out
+
+    families = _families(cl_list, dirs_of)
     mr = main_results(g, main or [])
     steps = steps_from(n, uses, mr["declarations"])
     chain = longest_chain(mr["star"], uses, meas["depth"], meas["comp"], names)
-    x, y, tree, cx, cy, radius = layout(n, names, uses, users, cluster, len(cl_list),
-                                        meas["depth"])
+    pos = layout(n, names, uses, users, cluster, len(cl_list), meas["depth"],
+                 [cl["label"] for cl in cl_list])
+    # Stored to 0.01, apart as together moved by its cluster's stored move, so that the two
+    # stored arrangements differ by exactly one translation per cluster.
+    cx = [round(v, 2) for v in pos["cx"]]
+    cy = [round(v, 2) for v in pos["cy"]]
+    dx = [round(a - b, 2) for a, b in zip(pos["apart_cx"], pos["cx"])]
+    dy = [round(a - b, 2) for a, b in zip(pos["apart_cy"], pos["cy"])]
+    x = [round(v, 2) for v in pos["x"]]
+    y = [round(v, 2) for v in pos["y"]]
+    ax = [round(x[i] + dx[cluster[i]], 2) for i in range(n)]
+    ay = [round(y[i] + dy[cluster[i]], 2) for i in range(n)]
     sizes, used_in = Counter(cluster), Counter(c for c, s in zip(cluster, steps) if s is not None)
     kinds = sorted({kind_code(r) for r in rs})
     kind_ix = {k: i for i, k in enumerate(kinds)}
@@ -682,7 +890,8 @@ def document(records: list[dict], *, release: str | None, project: dict, tool: d
     doc = {
         "schema": SCHEMA, "form": "single", "release": release, "project": project,
         "tool": tool, "lean": {"version": (lean or {}).get("version"), "text": True},
-        "text": "data/atlas-text.json", "layout": {"version": LAYOUT_VERSION},
+        "text": "data/atlas-text.json",
+        "layout": {"version": LAYOUT_VERSION, "arrangements": ["together", "apart"]},
         "closures": meas["method"],
         "counts": {"constants": constants if constants is not None else len(records),
                    "generated": len(records) - n, "declarations": n,
@@ -693,9 +902,14 @@ def document(records: list[dict], *, release: str | None, project: dict, tool: d
         "main_results": mr, "chain": chain, "kinds": kinds, "modules": mods,
         "clusters": {"source": source, "rule": rule, "unmatched_modules": unmatched,
                      "list": [{"label": cl["label"], "size": sizes[c], "used": used_in[c],
-                               "x": round(cx[c], 2), "y": round(cy[c], 2),
-                               "r": round(radius[c], 2), "prefixes": cl["prefixes"]}
-                              for c, cl in enumerate(cl_list)]},
+                               "x": cx[c], "y": cy[c],
+                               "apart_x": round(cx[c] + dx[c], 2),
+                               "apart_y": round(cy[c] + dy[c], 2),
+                               "r": round(pos["r"][c], 2), "family": cl["family"],
+                               "turn": round(_remainder(pos["turn"][c]), 4),
+                               "prefixes": cl["prefixes"]}
+                              for c, cl in enumerate(cl_list)],
+                     "families": families},
         "declarations": {
             "name": names,
             "private": [0 if s == nm else 1 for s, nm in zip(names, f.names)],
@@ -703,8 +917,8 @@ def document(records: list[dict], *, release: str | None, project: dict, tool: d
             "module": [mod_ix[r.get("module") or ""] for r in rs],
             "line": [(r.get("range") or {}).get("line") for r in rs],
             "end_line": [(r.get("range") or {}).get("end_line") for r in rs],
-            "cluster": cluster, "x": [round(v, 2) for v in x], "y": [round(v, 2) for v in y],
-            "tree": tree, "depth": meas["depth"], "steps": steps,
+            "cluster": cluster, "x": x, "y": y, "apart_x": ax, "apart_y": ay,
+            "tree": pos["tree"], "depth": meas["depth"], "steps": steps,
             "depends_on": meas["depends_on"], "depended_on_by": meas["depended_on_by"],
             "external": [int(r.get("statement_external") or 0)
                          + int(r.get("value_external") or 0) for r in rs],
@@ -858,3 +1072,154 @@ def site_facts(root: Path | None, work: Path, lake: str = "lake", log=None,
     except ViewError as e:
         first = str(e).strip().splitlines()[0] if str(e).strip() else "the Lean facts are missing"
         return {"unavailable": f"The map was not computed: {first}"}
+
+
+# -- the measures for agents (`inspect --all`) -------------------------------------------------
+
+MEASURES_SCHEMA = "machinechecked/atlas-measures@1"
+MEASURES_NOTE = ("An edge means that Lean's term for one declaration mentions the other; it does "
+                 "not show that a declaration states what the paper states. Steps and 'used by "
+                 "no main result' are relative to the main results named here. 'Depended on by' "
+                 "is what a change could affect, not what would break.")
+TOP = {"depended-on": "depended_on_by", "depends-on": "depends_on", "depth": "depth"}
+TOP_WORDS = {"depended-on": "declarations most others rest on",
+             "depends-on": "declarations that rest on the most others",
+             "depth": "deepest declarations"}
+
+
+class AtlasMissing(RuntimeError):
+    """The build has no map: why, in a sentence."""
+
+
+def _walk(start: int, offsets: list[int], targets: list[int]) -> list[int]:
+    seen, stack = {start}, [start]
+    while stack:
+        v = stack.pop()
+        for w in targets[offsets[v]:offsets[v + 1]]:
+            if w not in seen:
+                seen.add(w)
+                stack.append(w)
+    seen.discard(start)
+    return sorted(seen)
+
+
+def measures(data: Path, name: str | None = None, unused: bool = False, top: str | None = None,
+             limit: int = 10, chain: bool = False) -> dict:
+    """The map of the build whose site data is `data`, for agents: one row per declaration with
+    its measures and the claims that name it (with the status the claim's page shows, from
+    `index.json`), narrowed to what no main result uses (`unused`), the `limit` declarations
+    with the most of a measure (`top`, a key of TOP), or the longest chain (`chain`); with
+    `name`, that declaration's row with what it uses and what uses it, everything it depends on,
+    everything that depends on it, and the claims whose declarations are among those. Reads the
+    site data only. Raises AtlasMissing when the build wrote no map."""
+    from .util import read_json
+    try:
+        index = read_json(data / "index.json")
+    except (OSError, ValueError):
+        raise AtlasMissing("no build here: run `machinechecked build` first") from None
+    if not index.get("atlas"):
+        raise AtlasMissing(index.get("atlas_unavailable") or
+                           "the last build wrote no map: run `machinechecked build` again")
+    doc = read_json(data / Path(index["atlas"]).relative_to("data"))
+    d = doc["declarations"]
+    names = d["name"]
+    n = len(names)
+    eu, eb = doc["edges"]["uses"], doc["edges"]["used_by"]
+    clusters = [c["label"] for c in doc["clusters"]["list"]]
+    rows_of = {c["id"]: c for c in index.get("claims") or []}
+    claims_of: dict[int, list[dict]] = defaultdict(list)
+    for c in doc.get("claims") or []:
+        row = rows_of.get(c["id"], {})
+        for i, role in c["declarations"]:
+            claims_of[i].append({"id": c["id"], "number": row.get("number"), "role": role,
+                                 "status": row.get("status"),
+                                 "status_code": row.get("status_code")})
+
+    def row(i: int) -> dict:
+        return {"name": names[i], "kind": doc["kinds"][d["kind"][i]],
+                "module": doc["modules"][d["module"][i]], "line": d["line"][i],
+                "cluster": clusters[d["cluster"][i]] if clusters else None,
+                "uses": eu["offsets"][i + 1] - eu["offsets"][i],
+                "used_by": eb["offsets"][i + 1] - eb["offsets"][i],
+                "depth": d["depth"][i], "steps": d["steps"][i],
+                "depends_on": d["depends_on"][i], "depended_on_by": d["depended_on_by"][i],
+                "claims": claims_of.get(i, [])}
+
+    mr = doc["main_results"]
+    out = {"schema": MEASURES_SCHEMA, "ok": True, "release": doc["release"],
+           "project": doc["project"],
+           "main_results": {**{k: mr[k] for k in ("basis", "rule", "workspace", "by", "at",
+                                                   "note", "left_out") if mr.get(k) is not None},
+                            "names": [names[i] for i in mr["declarations"]]},
+           "counts": doc["counts"], "note": MEASURES_NOTE}
+    if name is not None:
+        hits = [i for i in range(n) if names[i] == name]
+        if len(hits) != 1:
+            return {**out, "ok": False, "status": "ambiguous" if hits else "not found",
+                    "name": name}
+        (i,) = hits
+        below = _walk(i, eu["offsets"], eu["targets"])
+        above = _walk(i, eb["offsets"], eb["targets"])
+        reached = sorted({c["id"]: c for j in [i, *above] for c in claims_of.get(j, [])}.values(),
+                         key=lambda c: c["id"])
+        out["declaration"] = {
+            **row(i),
+            "uses_names": [names[j] for j in eu["targets"][eu["offsets"][i]:eu["offsets"][i + 1]]],
+            "used_by_names": [names[j] for j in eb["targets"][eb["offsets"][i]:eb["offsets"][i + 1]]],
+            "depends_on_names": [names[j] for j in below],
+            "depended_on_by_names": [names[j] for j in above],
+            "claims_reached": [{k: c[k] for k in ("id", "number", "status", "status_code")}
+                               for c in reached]}
+        return out
+    if chain:
+        out["chain"] = [row(i) for i in doc["chain"]]
+        return out
+    ixs = list(range(n))
+    if unused:
+        ixs = [i for i in ixs if d["steps"][i] is None]
+        out["selection"] = "used by no main result"
+    if top:
+        key = TOP[top]
+        ixs = sorted(ixs, key=lambda i: (-d[key][i], names[i]))[:max(0, limit)]
+        out["selection"] = f"the {limit} {TOP_WORDS[top]}" + (
+            " among those used by no main result" if unused else "")
+    out["declarations"] = [row(i) for i in ixs]
+    return out
+
+
+def measures_text(doc: dict) -> str:
+    """`inspect --all` for a person."""
+    if not doc.get("ok"):
+        return f"{doc.get('name')}: {doc.get('status')}"
+    mr = doc["main_results"]
+    who = f"saved by {mr['by']}" if mr.get("basis") == "saved" and mr.get("by") else \
+        mr.get("rule") or mr.get("basis")
+    lines = [f"map of {doc['project'].get('name')} (release {doc['release']}): "
+             f"{doc['counts']['declarations']} declarations, {doc['counts']['dependencies']} uses",
+             f"main results ({who}): " + (", ".join(mr["names"]) or "none")]
+
+    def line(r):
+        steps = "–" if r["steps"] is None else r["steps"]
+        claims = "; ".join(f"{c['number'] or c['id']} {c['role']}: {c['status']}"
+                           for c in r["claims"])
+        return (f"  {r['name']}  ({r['kind']}, {r['cluster']})  depth {r['depth']}, steps {steps}, "
+                f"rests on {r['depends_on']}, rested on by {r['depended_on_by']}"
+                + (f"  [{claims}]" if claims else ""))
+
+    if "declaration" in doc:
+        r = doc["declaration"]
+        lines.append(line(r))
+        lines.append(f"  everything that depends on it ({len(r['depended_on_by_names'])}): "
+                     + (", ".join(r["depended_on_by_names"]) or "nothing"))
+        lines.append(f"  claims reached ({len(r['claims_reached'])}): "
+                     + (", ".join(f"{c['number'] or c['id']} ({c['status']})"
+                                  for c in r["claims_reached"]) or "none"))
+    elif "chain" in doc:
+        lines.append(f"longest chain ({len(doc['chain'])}):")
+        lines += [line(r) for r in doc["chain"]]
+    else:
+        if doc.get("selection"):
+            lines.append(f"{doc['selection']} ({len(doc['declarations'])}):")
+        lines += [line(r) for r in doc["declarations"]]
+    lines.append(doc["note"])
+    return "\n".join(lines)

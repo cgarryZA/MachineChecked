@@ -421,3 +421,71 @@ def test_an_unbuilt_project_says_why_it_has_no_map(tmp_path):
     index = write_view_site(view, site, None, plain, site.parent)
     assert "atlas" not in index and index["atlas_unavailable"].startswith("The map was not")
     assert not (site / "data" / "atlas.json").exists()
+
+
+# The map for agents and for a project with no paper (#823).
+
+def run_cli(monkeypatch, capsys, cwd, *args):
+    from prooflens import cli
+    monkeypatch.chdir(cwd)
+    code = 0
+    try:
+        cli.main(list(args))
+    except SystemExit as e:
+        code = e.code if isinstance(e.code, int) else 1
+    return code, capsys.readouterr()
+
+
+@needs_lean
+def test_inspect_all_reads_the_map_with_the_statuses_the_claims_pages_show(toy_built,
+                                                                           monkeypatch, capsys):
+    import json
+    root, _, cfg = toy_built
+    code, out = run_cli(monkeypatch, capsys, root, "inspect", "--all", "--json")
+    assert code == 0, out.err
+    doc = json.loads(out.out)
+    assert doc["schema"] == "machinechecked/atlas-measures@1" and doc["ok"]
+    index = site_json(cfg, "index.json")
+    status = {c["id"]: (c["status"], c["status_code"]) for c in index["claims"]}
+    shown = [(c["id"], c["status"], c["status_code"]) for r in doc["declarations"]
+             for c in r["claims"]]
+    assert shown and all(status[i] == (s, code_) for i, s, code_ in shown)
+    # What a change to `Toy.triangle` could reach, and the claims among it.
+    code, out = run_cli(monkeypatch, capsys, root, "inspect", "Toy.triangle", "--all", "--json")
+    d = json.loads(out.out)["declaration"]
+    assert {"Toy.Acceptance.thm_bound", "Toy.PaperSpec.thm_triangle"} <= \
+        set(d["depended_on_by_names"])
+    assert {"T:thm:bound", "T:thm:triangle"} <= {c["id"] for c in d["claims_reached"]}
+    code, out = run_cli(monkeypatch, capsys, root, "inspect", "--all", "--unused", "--json")
+    rows = json.loads(out.out)["declarations"]
+    assert rows and all(r["steps"] is None for r in rows) and UNUSED in {r["name"] for r in rows}
+    code, out = run_cli(monkeypatch, capsys, root, "inspect", "--all", "--top", "depended-on",
+                        "--limit", "2")
+    assert code == 0 and "Toy.triangle" in out.out.splitlines()[3]
+    code, out = run_cli(monkeypatch, capsys, root, "inspect", "Toy.nothing", "--all", "--json")
+    assert code == 1 and json.loads(out.out)["status"] == "not found"
+
+
+def test_inspect_all_without_a_map_could_not_run(tmp_path, monkeypatch, capsys):
+    import json
+    (tmp_path / "lakefile.toml").write_text('name = "p"\n\n[[lean_lib]]\nname = "P"\n')
+    code, out = run_cli(monkeypatch, capsys, tmp_path, "inspect", "--all", "--json")
+    assert code == 2 and json.loads(out.out)["error"]["kind"] == "no-map"
+
+
+@needs_lean
+def test_a_lake_project_with_no_paper_gets_the_map_alone(tmp_path, monkeypatch, capsys):
+    import json
+    root = tmp_path / "nopaper"
+    shutil.copytree(TOY.parent / "plain-paper", root, symlinks=True, ignore=shutil.ignore_patterns(
+        "paper", "formalization.yaml", ".prooflens", ".machinechecked", "*.links.json"))
+    code, out = run_cli(monkeypatch, capsys, root, "build")
+    assert code == 0, out.err
+    assert "no paper" in out.out and (root / ".machinechecked" / "MachineChecked.html").exists()
+    data = root / ".machinechecked" / "site" / "data"
+    index = json.loads((data / "index.json").read_text(encoding="utf-8"))
+    assert index["papers"] == [] and index["claims"] == [] and index["atlas"] == "data/atlas.json"
+    doc = json.loads((data / "atlas.json").read_text(encoding="utf-8"))
+    assert doc["main_results"]["basis"] == "tool"
+    assert {"Plain.odd_add_odd", "Plain.oddSum_eq_sq"} <= set(doc["declarations"]["name"])
+    assert (root / ".machinechecked" / "site" / "audit.json").exists()

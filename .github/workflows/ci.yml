@@ -322,3 +322,9 @@ jobs:
           test "$SUBPATH_ARTIFACT" = machinechecked-audit-v1
           test -f site/audit.json && test -f site/v1/audit.json
           test -f site/v1/data/index.json && test -f site/v1/index.html
+      - name: The published audit opens with its map
+        run: |
+          for d in site site/v1; do
+            test -f "$d/data/atlas.json" && test -f "$d/data/atlas-text.json"
+            grep -q '"atlas": *"data/atlas.json"' "$d/data/index.json"
+          done

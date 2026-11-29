@@ -174,9 +174,10 @@ def _require(root: Path, paper_kind: str) -> None:
             raise FileNotFoundError(2, "not found", tool)
 
 
-def _simple_target(a):
+def _simple_target(a, map_only: bool = False):
     """The Lean project here and the paper of a zero-configuration command: the one given, else
-    the one found in the project, else one its formalization.yaml names by URL."""
+    the one found in the project, else one its formalization.yaml names by URL. With
+    `map_only`, a project with none gives no paper (None): its reader is the map alone."""
     from .simple import find_papers
     root = _lean_root()
     if a.paper and re.match(r"https?://", a.paper):
@@ -198,6 +199,8 @@ def _simple_target(a):
             urls = [s for s in fz.formalized_sources(fy) if "error" not in fy
                     and re.match(r"https?://", str(s.get("id") or ""))]
             if not urls:
+                if map_only:
+                    return root, None
                 sys.exit("no paper found (no .tex with \\documentclass, no .pdf): pass its path "
                          "or URL")
             print("The paper is not in the repository; its formalization.yaml names:")
@@ -435,8 +438,12 @@ def _view_simple(a):
     from .server import serve
     from .targets import Snapshot
     from .workspace import api
-    root, paper = _simple_target(a)
+    root, paper = _simple_target(a, map_only=True)
     _settings(a, root)
+    if paper is None:
+        site, _ = _map_site(a, root)
+        serve(site, a.port, None, not a.no_browser)
+        return
     print(f"MachineChecked: {paper.relative_to(root)} in {root.name}")
     site, index, view = _simple_site(root, paper, a.web)
     _print_simple(view["body"], index.get("semantic"))
@@ -861,8 +868,10 @@ def _build_simple(a):
     """`build` in zero configuration: the reader as one HTML file, or with --site a directory to
     publish."""
     from .bundle import bundle
-    root, paper = _simple_target(a)
+    root, paper = _simple_target(a, map_only=True)
     _settings(a, root)
+    if paper is None:
+        return _build_map(a, root)
     site, index, view = _simple_site(root, paper, a.web, a.reuse_lean, a.refresh)
     _print_simple(view["body"], index.get("semantic"))
     if a.site:
@@ -895,6 +904,42 @@ def _build_simple(a):
     print(f"wrote {res['out']} ({res['size'] / 1e6:.1f} MB): open it in a browser")
     for o in res["omitted"]:
         print(f"note: left out {o}")
+
+
+def _map_site(a, root: Path, reuse_lean: bool = False, refresh: bool = False):
+    """The reader of a Lake project with no paper: the map alone (`simple.write_map_site`)."""
+    from .simple import ViewError, write_map_site
+    site = root / cfgmod.work_dir_name(root) / "site"
+    print(f"MachineChecked: no paper in {root.name}; the reader shows the map of its "
+          "formalisation")
+    try:
+        index = write_map_site(root, site, _web_dist(a.web), log=lambda m: print("  " + m,
+                                                                                   file=sys.stderr),
+                               reuse_only=reuse_lean, refresh=refresh)
+    except ViewError as e:
+        sys.exit(f"machinechecked: {e}")
+    if index.get("atlas_unavailable"):
+        print(f"note: {index['atlas_unavailable']}")
+    return site, index
+
+
+def _build_map(a, root: Path) -> None:
+    """`build` in a Lake project with no paper: the map as one HTML file, or with --site a
+    directory to publish."""
+    import shutil
+    from .bundle import bundle
+    site, index = _map_site(a, root, a.reuse_lean, a.refresh)
+    if a.site:
+        dest = _site_dest(a.site, root)
+        if dest.exists():
+            shutil.rmtree(dest)
+        shutil.copytree(site, dest)
+        print(f"wrote the reader to {dest}: publish this directory as it is "
+              "(audit.json describes it)")
+        return
+    out = Path(a.out or (root / cfgmod.work_dir_name(root) / "MachineChecked.html")).resolve()
+    res = bundle(site, out, f"MachineChecked — the map of {root.name}")
+    print(f"wrote {res['out']} ({res['size'] / 1e6:.1f} MB): open it in a browser")
 
 
 def cmd_check(a):
@@ -2023,8 +2068,43 @@ def cmd_replay(a):
         sys.exit(1)
 
 
+def atlas_top():
+    from .atlas import TOP
+    return TOP
+
+
+def _inspect_all(a) -> None:
+    """`inspect --all`: the last build's map, read from its site data (no Lean)."""
+    from .atlas import AtlasMissing, measures, measures_text
+    if a.used_by or a.dependencies:
+        sys.exit("--all reads the map: it goes with NAME, --unused, --top or --chain")
+    if a.name and (a.unused or a.top or a.chain):
+        sys.exit("--unused, --top and --chain list the whole map: leave NAME out")
+    if a.project:
+        root = _lean_root(a.project)
+        work = root / cfgmod.work_dir_name(root)
+    else:
+        work, _ = _built_work(a)
+    try:
+        out = measures(work / "site" / "data", a.name, a.unused, a.top, a.limit, a.chain)
+    except AtlasMissing as e:
+        _could_not_run(a, "no-map", str(e))
+    if a.json:
+        _print_json(out)
+    else:
+        print(measures_text(out))
+    if not out["ok"]:
+        sys.exit(1)
+
+
 def cmd_inspect(a):
     from .deps import inspect
+    if a.all:
+        return _inspect_all(a)
+    if a.unused or a.top or a.chain:
+        sys.exit("--unused, --top and --chain read the map: add --all")
+    if not a.name:
+        sys.exit("name the declaration to inspect, or pass --all for the whole map")
     root = _lean_root(a.project)
     log = (lambda m: print(m, file=sys.stderr))
     if a.within and not a.used_by:
@@ -3455,7 +3535,8 @@ def _add_compare(sub) -> None:
 
 def _add_inspect(sub) -> None:
     ins = _command(sub, "inspect")
-    ins.add_argument("name", help="the declaration's full name, e.g. Foo.main_theorem")
+    ins.add_argument("name", nargs="?",
+                     help="the declaration's full name, e.g. Foo.main_theorem")
     ins.add_argument("--module", help="the module that declares it, when several declare the name")
     ins.add_argument("--dependencies", action="store_true",
                      help="list every declaration of the project it depends on")
@@ -3468,6 +3549,16 @@ def _add_inspect(sub) -> None:
                           "local of its context")
     ins.add_argument("--json", action="store_true",
                      help="print one JSON document (for scripts and agents)")
+    ins.add_argument("--all", action="store_true",
+                     help="the map of the last build instead: every declaration's measures, or, "
+                          "with NAME, everything that depends on it and the claims it reaches")
+    ins.add_argument("--unused", action="store_true",
+                     help="with --all: only the declarations no main result uses")
+    ins.add_argument("--top", choices=sorted(atlas_top()),
+                     help="with --all: the declarations with the most of a measure")
+    ins.add_argument("--limit", type=int, default=10, help="with --top: how many (default 10)")
+    ins.add_argument("--chain", action="store_true",
+                     help="with --all: the longest chain of uses from the first main result")
     ins.add_argument("--project", help="the Lean project (default: the one here)")
     ins.add_argument("--refresh", action="store_true", help=argparse.SUPPRESS)
     ins.set_defaults(func=cmd_inspect)
