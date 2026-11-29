@@ -726,17 +726,21 @@ inside its cluster, a new lemma that nothing there uses joins the head and can r
 
 | Declarations | Map built in | Memory | Stored as | Loaded first | In all | Opens in the reader | Reader's memory |
 |---|---|---|---|---|---|---|---|
-| 5,000 | under 1 s | 50 MB | one file | 1.3 MB | 1.4 MB | 2.2 s | 13 MB |
-| 100,000 | 17 s | 580 MB | parts | 5.6 MB | 30 MB | 1.4 s | 49 MB |
-| 250,000 | 100 s | 1.4 GB | parts | 14 MB | 80 MB | not measured | not measured |
-| 500,000 | 7 min | 2.7 GB | parts | 29 MB | 163 MB | no map: above the limit | |
-| 1,000,000 | not measured | | | | | no map: above the limit | |
+| 5,000 | under 1 s | 50 MB | one file | 1.3 MB | 1.4 MB | 2.5 s | 26 MB |
+| 100,000 | 19 s | 580 MB | parts | 5.9 MB | 31 MB | 1.5 s | 48 MB |
+| 250,000 | 2 min | 1.4 GB | parts | 15 MB | 82 MB | 3.3 s | 140 MB |
+| 500,000 | 9 min | 2.7 GB | parts | 31 MB | 167 MB | no map: above the limit | |
+| 1,000,000 | 39 min | 5.5 GB | parts | 62 MB | 339 MB | no map: above the limit | |
 
 The reader's times are from opening the Map view to its first drawing, in a headless Chromium
 drawing in software (no graphics card), at 1300 × 860; its memory is the page's JavaScript heap
 with its arrays once the map is open. At 5,000 the map draws every use; at 100,000 its
 million uses are above the budget, so it draws the tree links only, which is why it opens
 sooner. A graphics card draws far faster.
+
+The rows above the limit were made with the limit lifted, to measure them. At 1,000,000
+declarations, counting what each declaration rests on is 38 of the 39 minutes. The reader opens
+that map in 14 s with 375 MB, having loaded its first 62 MB.
 
 A map of more than 20,000 declarations is stored in parts: the reader loads the positions and
 the numbers it colours by first, a chunk of names or of statements when a card needs it, and
