@@ -590,6 +590,18 @@ panel at a time, and <kbd>Esc</kbd> closes it:
   chain** are on request.
 - **Clusters** lists the clusters and their sizes, and what is unused by the main results it
   names; choose a cluster to bring it forward.
+- **What changed**, in a full assessment with earlier releases, compares the map with one of
+  them, the release before first. Each mark has its own shape as well as its colour, and the
+  legend names them: a ring for a declaration added, a diamond for one changed, a square for one
+  moved to another module, a cross where a removed one was, and a faint small ring for what
+  depends on a change. A changed declaration's card says what changed in the change report's
+  words ("only its proof changed") or, where the report does not list it, as the two maps differ
+  ("only its source text changed"), and names the claims whose evidence the change reopens; the
+  panel lists them all, the removed declarations and a count per cluster, a cluster the map no
+  longer has among them. A dependency is what a
+  change could affect, not what it broke, and nothing of the comparison changes a status. A
+  release the map cannot be compared with is listed with the reason. `&since=<release>` in the
+  address keeps the comparison, in the table, the presentation view and the PDF too.
 - **Spread the clusters apart** (or <kbd>E</kbd>) moves the map from its picture, where clusters
   that use one another sit close and their branches cross, to an arrangement where every cluster
   has room; each cluster moves as one piece, and a chosen declaration stays in the middle.
@@ -670,8 +682,10 @@ machinechecked build
 machinechecked image --out map.png                      # 3200 × 1800, dark
 machinechecked image --out map.png --theme light --bare --width 1200 --height 675 --scale 1
 machinechecked image --out map.png --view apart          # the clusters spread apart
+machinechecked image --out map.png --since r-…           # marked since an earlier release
 ```
 
+`--since R` marks what changed since release R, as **What changed** does in the Map view.
 `image` opens the last build's map in a headless Chrome or Chromium already on the machine (set
 `CHROMIUM` to choose one; it says so when it finds none) and installs nothing. The picture names
 the release, the project and its commit in its PNG text, and holds no button or panel. The

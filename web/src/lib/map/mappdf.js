@@ -7,6 +7,7 @@
 // Latin characters only: any other character is written as "?" (the guide says so).
 
 import { picture } from "./picture.js";
+import { markShape } from "./changemarks.js";
 
 const n = (v) => +v.toFixed(2);
 const rgb = (c) => `${n(c[0] / 255)} ${n(c[1] / 255)} ${n(c[2] / 255)}`;
@@ -43,6 +44,16 @@ export async function mapPdf(scene, meta) {
     return `/${states.get(key).name} gs\n`;
   };
   const shapes = {
+    // A comparison's mark: its outline, stroked.
+    mark: ([kind, x, y0]) => {
+      const y = up(y0), sh = markShape(kind, x, y);
+      if (sh.circle) {
+        const r = sh.circle, k = 0.5523 * r;
+        return `${n(x + r)} ${n(y)} m ${n(x + r)} ${n(y + k)} ${n(x + k)} ${n(y + r)} ${n(x)} ${n(y + r)} c ${n(x - k)} ${n(y + r)} ${n(x - r)} ${n(y + k)} ${n(x - r)} ${n(y)} c ` +
+          `${n(x - r)} ${n(y - k)} ${n(x - k)} ${n(y - r)} ${n(x)} ${n(y - r)} c ${n(x + k)} ${n(y - r)} ${n(x + r)} ${n(y - k)} ${n(x + r)} ${n(y)} c S\n`;
+      }
+      return sh.lines.map((pl) => pl.map((p, k) => `${n(p[0])} ${n(p[1])} ${k ? "l" : "m"}`).join(" ") + " S\n").join("");
+    },
     line: (q) => `${n(q[0])} ${n(up(q[1]))} m ${n(q[2])} ${n(up(q[3]))} l S\n`,
     disc: ([x, y0, r]) => {
       const k = 0.5523 * r, y = up(y0);
@@ -57,8 +68,9 @@ export async function mapPdf(scene, meta) {
   };
   let c = `${rgb(P.ground)} rg 0 0 ${W} ${H} re f\n/Bg sh\n1 J 1 j\n`;
   for (const L of P.layers) {
-    if (L.shape === "line") c += `${L.width} w\n`;
-    for (const g of L.groups) c += state(g.a, L.glow) + rgb(g.col) + (L.shape === "line" ? " RG\n" : " rg\n") + g.items.map(shapes[L.shape]).join("");
+    const stroked = L.shape === "line" || L.shape === "mark";
+    if (stroked) c += `${L.width} w\n`;
+    for (const g of L.groups) c += state(g.a, L.glow) + rgb(g.col) + (stroked ? " RG\n" : " rg\n") + g.items.map(shapes[L.shape]).join("");
   }
   // Type in the standard faces, each label on a thin edge of the ground's colour.
   const font = { label: "Fh", mono: "Fh", serif: "Fr", bold: "Fb" };
