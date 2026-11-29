@@ -47,6 +47,11 @@ export class Changes {
     // a changed one names its own.
     this.reached = new Set((doc.reached || []).filter((i) => ok(i) && !this.marks.has(i)));
     this.byCluster = new Map((doc.clusters || []).map((c) => [c.label, c]));
+    // Each cluster something changed in, in the comparison's order (the later map's clusters,
+    // then those only the earlier map had), with whether the later map still has it.
+    const later = new Set(A.clusters.map((c) => c.label));
+    this.clusterRows = (doc.clusters || []).map((c) => ({ label: c.label, gone: !later.has(c.label), words: this.clusterWords(c.label) }))
+      .filter((r) => r.words);
   }
 
   of(i) {

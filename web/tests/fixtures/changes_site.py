@@ -73,8 +73,9 @@ def main() -> None:
     proj = index.get("project") or {}
     claims = [c["id"] for c in index.get("claims") or []]
     earlier, later = "r-earlier-0001", index["release"]
-    old_names = [(MODULES[k % 4], f"d{k}") for k in range(48)]
-    gone = {"d5", "d17", "d30"}
+    # The earlier release also has a whole module, `Syn.Epsilon`, that the later one removed.
+    old_names = [(MODULES[k % 4], f"d{k}") for k in range(48)] + [("Syn.Epsilon", f"e{k}") for k in range(12)]
+    gone = {"d5", "d17", "d30"} | {f"e{k}" for k in range(12)}
     new_names = [(("Syn.Delta" if s == "d9" else m), s) for m, s in old_names if s not in gone]
     new_names += [("Syn.Beta", "d48"), ("Syn.Gamma", "d49")]
     stated = {f"Syn.{s}": f"{s} : True" for _, s in old_names + new_names}

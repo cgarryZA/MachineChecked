@@ -992,7 +992,16 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
     assert.deepEqual(claimLinks, CH.cmp.claims_reopened.map((id) => { const c = CH.index.claims.find((x) => x.id === id); return `#/r/${release}/read/${encodeURIComponent(c.paper)}/${encodeURIComponent(id)}`; }));
     // Removed declarations are listed by their own names.
     assert.deepEqual(await pg.locator("[data-changes-removed] code").allTextContents(), CH.cmp.removed.map((r) => r.name));
-    // A count per cluster.
+    // A count per cluster in the comparison's own order, a cluster only the earlier map had
+    // among them, marked as no longer in the map.
+    const later = new Set((await scene(pg, (s) => s.A.clusters.map((c) => c.label))));
+    const rows = await pg.locator("[data-changes-clusters] li").evaluateAll((ls) => ls.map((l) => [l.querySelector("span").textContent, l.hasAttribute("data-gone"), l.textContent]));
+    assert.deepEqual(rows.map(([label, gone]) => [label, gone]), CH.cmp.clusters.map((c) => [c.label, !later.has(c.label)]));
+    assert.ok(rows.some(([, gone]) => gone), "the fixture removes a whole cluster");
+    for (const [, gone, t] of rows) assert.equal(t.includes("(no longer in the map)"), gone);
+    const goneRow = CH.cmp.clusters.find((c) => !later.has(c.label));
+    assert.ok(rows.find(([l]) => l === goneRow.label)[2].includes(`${goneRow.removed} removed`));
+    // And in the map's clusters panel, for the clusters it has.
     await panel(pg, "Clusters");
     const per = await pg.locator(".clusters li").evaluateAll((ls) => ls.map((l) => [l.querySelector("button > span").textContent, l.querySelector("[data-cluster-changes]")?.textContent ?? null]));
     for (const c of CH.cmp.clusters) {

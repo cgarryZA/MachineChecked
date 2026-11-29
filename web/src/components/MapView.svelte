@@ -600,6 +600,12 @@
                   <span>{MARK_WORDS[kind]}</span><em>{fmt(kind === "reached" ? cmp.counts.reached || 0 : cmp.counts[kind] || 0)}</em></li>
               {/each}
             </ul>
+            {#if cmp.clusterRows.length}
+              <p class="small">Where it changed, by cluster:</p>
+              <ul class="small" data-changes-clusters>
+                {#each cmp.clusterRows as r (r.label)}<li data-gone={r.gone ? "" : null}><span>{r.label}</span>{#if r.gone}<span class="muted"> (no longer in the map)</span>{/if}: {r.words}</li>{/each}
+              </ul>
+            {/if}
             {#if cmp.claims.length}
               <p class="small">The claims whose evidence a change reopens:</p>
               <ul class="small" data-changes-claims>
