@@ -205,7 +205,10 @@ machinechecked inspect --all --top depended-on --limit 5 --json
 machinechecked inspect --all --chain --json
 ```
 
-read the map the last `build` or `view` wrote (`data/atlas.json`) and start no Lean session:
+read the map the last `build` or `view` wrote (`data/atlas.json`, derived from the reference map
+tool's data, so they say what the map's page shows) and start no Lean session. The tool maps a
+project that imports Lean, itself or through a dependency such as Mathlib; for one that does not
+(the examples as they ship), `build` writes no map and `inspect --all` says why. They give
 one JSON document (`machinechecked/atlas-measures@1`) with the `release`, the `project` and
 its commit, the `main_results` the map measures from (`basis`: `saved` with who saved them
 (`by`, `workspace`), else the `rule` that chose them), the map's `counts`, a `note` and

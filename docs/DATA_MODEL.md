@@ -502,30 +502,33 @@ with the reviews.
 
 `data/atlas.json` and `data/atlas-text.json` of a site, which `build` and `view` write in both
 modes and the index names as `atlas` (`atlas.schema.json`, `atlas-text.schema.json`; written by
-`atlas.py`). They are derived from the Lean facts the build's index keeps (the probe's `atlas`
-request, asked in the same sessions as the index) and from the site data written before them;
-no status, fingerprint or gate reads them. When the build has no map, the index gives the reason
-as `atlas_unavailable` (the project is not built, a module could not be loaded, or the stored
-facts predate the map, or the project is larger than a map is made for).
+`atlas.py`). They are derived from the data the reference map tool writes
+(`map/atlas-data.json`, beside its page `map/index.html`; `atlas_ref.py`, and
+[the guide](GETTING_STARTED.md#how-the-map-is-made)), column for column, and from the site data
+written before them; no status, fingerprint or gate reads them. When the build has no map, the
+index gives the reason as `atlas_unavailable` (the project has no `lakefile.toml`, a library does
+not build, the tool's probe or script fails, with its first error line, a neighbour's address
+does not name its map data, or the project is larger than a map is made for), and neither
+`map/` nor these files are written.
 
 Declarations are numbered from 0; each per-declaration field is an array with one entry per
-declaration, and a declaration is referred to by its number. They are the declarations someone
-wrote, with what Lean generated folded into them (`folding.py`), in order of module, line and
-name.
+declaration, and a declaration is referred to by its number. They are the declarations of the
+tool's data, in its order: those someone wrote, with what Lean generated folded into them.
 
 | Field | Content |
 |---|---|
 | `release`, `project` | the release of the site data, and the project's `name`, `commit`, `dirty` and `repository` |
 | `form` | `single`: everything in these two files; `split`: stored in parts (below) |
 | `text` | the path of the text document |
-| `layout` | `version`, the version of the layout rule (positions change only with it, or with the project), and `arrangements`, `together` and `apart` |
-| `closures` | how `depends_on` and `depended_on_by` were counted: `bitsets`, one set per strongly connected component (up to 20,000 declarations), or `batched` with its `batch`, 4,096 declarations at a time with no set per declaration kept; the counts are exact either way |
-| `counts` | `constants` (what the probe returned), `generated` (folded or looked through), `declarations`, `dependencies` (uses, each pair once), `statement_dependencies`, `used` and `unused` (reached from the main results or not), `max_depth`, `max_steps` |
+| `reference` | the reference map tool the map was made with: its `repository`, the `commit` of the copied files, and the site paths of the `page` and the `data` it wrote |
+| `layout` | `version`, `reference@<commit>` (the tool's arrangement at that commit; `atlas-layout@3` in maps of earlier versions), and `arrangements`, `together` and `apart` |
+| `closures` | how `depends_on` and `depended_on_by` were counted: `reference` (by the tool; `bitsets` or `batched` in maps of earlier versions) |
+| `counts` | `constants` (what the tool's probe returned), `generated` (folded or looked through), `declarations`, `dependencies` (uses, each pair once), `statement_dependencies`, `used` and `unused` (reached from the main results or not), `max_depth`, `max_steps` |
 | `main_results` | `basis` (`saved`: an auditor's selection, with its `workspace`, `reviewer`, `by`, `at`, `pins` and `selected` as saved; `accepted-clauses`; `links`; `tool`), `rule` (the sentence of a basis other than `saved`), `problems` (as the saved selection reports them), `note`, `declarations`, `claims_of` (per main result, the claims it stands for), `left_out` (names the map has no declaration for), `star` |
 | `chain` | one longest chain of uses from `star` |
 | `kinds`, `modules` | the codes `declarations.kind` and `declarations.module` index |
-| `clusters` | `source` (`modules` or `configured`), `rule`, `unmatched_modules`, and `list`: each cluster's `label`, `size`, `used`, centre `x`, `y` together and `apart_x`, `apart_y` apart, extent `r` (95 in 100 of its declarations lie within it of its centre; no two extents overlap apart), `family`, `turn` (the angle its burst is turned by, the same in both) and module `prefixes` (every module it holds, small families that joined it included); and `families`, the families of the reader's colours (a first-level directory, or a second-level one where one directory holds more than half the clusters), each with its `name`, `size` and `clusters`, largest first, then by name |
-| `declarations` | `name` (as its author wrote it), `private`, `kind`, `module`, `line`, `end_line`, `cluster`, `x`, `y` (together), `apart_x`, `apart_y` (apart: together moved by its cluster's move, one translation per cluster), `tree` (the declaration it hangs from in the layout, or -1), `depth` (the longest chain beneath it, a cycle counting as one step), `steps` (from the nearest main result; null when none reaches it), `depends_on`, `depended_on_by`, `external` (constants outside the project its own terms mention), `folded`, `sorry` |
+| `clusters` | `source` (`modules`), `rule`, `unmatched_modules` (empty), and `list`: each cluster's `label`, `size`, `used`, centre `x`, `y` together and `apart_x`, `apart_y` apart, and its radius `r`, as the tool gives them (`lx`, `ly`, `lx2`, `ly2`, `r`). Maps of earlier versions also give each cluster's `family`, `turn` and `prefixes`, and the `families` |
+| `declarations` | `name` (as its author wrote it), `private`, `kind`, `module`, `line`, `end_line` (the tool's `end`), `cluster`, `x`, `y` (together), `apart_x`, `apart_y` (apart; the tool's `x2`, `y2`), `tree` (the declaration it hangs from in the layout, or -1), `depth` (the tool's `height`: the longest chain beneath it, a cycle counting as one step), `steps` (the tool's `dist`: from the nearest main result; null when none reaches it), `depends_on` (`needs`), `depended_on_by` (`breaks`), `external` (constants outside the project its own terms mention), `sorry`; maps of earlier versions also give `folded` |
 | `edges` | `uses` (`offsets`, `targets`, and `statement`: 1 for a use in the declaration's statement) and `used_by` (`offsets`, `targets`): what declaration `i` uses is `targets[offsets[i]]` to `targets[offsets[i+1] - 1]` |
 | `claims` | per claim that names a mapped declaration, in the index's order: `id` and `declarations`, each `[number, role]`, the role the field that names it (`spec`, `accept`, `refute`, `witness`, `accept_from`, `def`, `link`); statuses are the index's |
 

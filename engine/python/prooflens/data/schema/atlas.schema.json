@@ -112,7 +112,9 @@
       ],
       "properties": {
         "version": {
-          "const": "atlas-layout@3"
+          "type": "string",
+          "pattern": "^(atlas-layout@3|reference@[0-9a-f]{40})$",
+          "description": "The arrangement's maker: the reference map tool at the commit named (reference@<commit>), or the engine's own layout of earlier versions (atlas-layout@3)."
         },
         "arrangements": {
           "const": [
@@ -131,7 +133,8 @@
         "method": {
           "enum": [
             "bitsets",
-            "batched"
+            "batched",
+            "reference"
           ]
         },
         "batch": {
@@ -271,7 +274,8 @@
           "class",
           "inductive",
           "opaque",
-          "axiom"
+          "axiom",
+          "quot"
         ]
       }
     },
@@ -287,8 +291,7 @@
         "source",
         "rule",
         "unmatched_modules",
-        "list",
-        "families"
+        "list"
       ],
       "properties": {
         "source": {
@@ -318,10 +321,7 @@
               "y",
               "apart_x",
               "apart_y",
-              "r",
-              "family",
-              "turn",
-              "prefixes"
+              "r"
             ],
             "properties": {
               "label": {
@@ -687,6 +687,31 @@
     "outside": {
       "type": "string",
       "description": "The map's outside part (machinechecked/atlas-outside@1), when the build wrote one; absent otherwise. In the split form, in the first part."
+    },
+    "reference": {
+      "type": "object",
+      "description": "The reference map tool the map was made with: its repository and the commit of its copied files, and the site paths of the page and the data it wrote, from which this document is derived.",
+      "required": [
+        "repository",
+        "commit",
+        "page",
+        "data"
+      ],
+      "properties": {
+        "repository": {
+          "type": "string"
+        },
+        "commit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "page": {
+          "type": "string"
+        },
+        "data": {
+          "type": "string"
+        }
+      }
     }
   },
   "allOf": [
@@ -736,7 +761,6 @@
               "depends_on",
               "depended_on_by",
               "external",
-              "folded",
               "sorry"
             ],
             "not": {

@@ -406,8 +406,9 @@ def chunks_ids(chunks: dict) -> list[str]:
 
 def public_map(cfg: Config, data: Path, release: str, paper: str | None,
                claims: set[str], with_changes: bool = False) -> dict:
-    """Write the map of the formalisation (`atlas.json`, `atlas-text.json`) into the export's
-    data `data`, and return the index's key for it: `atlas`, or why there is none
+    """Write the map of the formalisation (the reference tool's `map/index.html` and
+    `map/atlas-data.json`, and the atlas document `atlas.json`, `atlas-text.json` derived from
+    them) into the export beside its data `data`, and return the index's key for it: `atlas`, or why there is none
     (`atlas_unavailable`). A map prints every declaration's name, statement and docstring: it is
     published only when every paper publishes its Lean (a declaration's name is Lean text),
     and only in an export of the whole audit, or of its one paper. It is the map the build
@@ -451,6 +452,13 @@ def public_map(cfg: Config, data: Path, release: str, paper: str | None,
             write_json(data.parent / path, part, indent=None)
     write_json(data / "atlas.json", doc, indent=None)
     write_json(data / "atlas-text.json", text, indent=None)
+    # The reference tool's page and data, as the build wrote them beside the site data: the
+    # map the reader opens, and the data other maps fetch.
+    from .atlas_ref import DATA, PAGE
+    for rel in (PAGE, DATA):
+        if (site.parent / rel).is_file():
+            (data.parent / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(site.parent / rel, data.parent / rel)
     keys = {"atlas": "data/atlas.json"}
     # What the project uses outside it goes with the map, and only with it.
     try:

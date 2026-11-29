@@ -269,8 +269,10 @@ def build(cfg: Config, release: str | None = None, skip_lean: bool = False,
                   rq.prioritise(rq.assurance_queue(index, chunks, store, cfg.statement_authors),
                                 changes, claims=index["claims"]),
                   changes=changes, content=found, work_dir=cfg.out_dir, root=cfg.lean_root,
-                  atlas=atlas_facts(cfg, lake, log), atlas_clusters=atlas_clusters(cfg),
-                  evidence=eid, atlas_outside=outside_facts(cfg, lake, log, reuse_only=True))
+                  atlas=atlas_facts(cfg, lake, log,
+                                    reuse_only=reuse_lean or skip_lean or not lean_build),
+                  evidence=eid, atlas_outside=outside_facts(cfg, lake, log, reuse_only=True),
+                  log=log)
     for n in (found or {}).get("notes", []):
         log(f"note: {n}")
     log(f"evidence {eid[:12]}  release {rel}  site {site}")
@@ -679,17 +681,24 @@ def rebuild_site(cfg: Config, web_dist: Path | None = None, release: str | None 
                   rq.prioritise(rq.assurance_queue(index, chunks, store, cfg.statement_authors),
                                 changes, claims=index["claims"]),
                   changes=changes, content=found, work_dir=cfg.out_dir, root=cfg.lean_root,
-                  atlas=atlas_facts(cfg), atlas_clusters=atlas_clusters(cfg),
-                  atlas_outside=outside_facts(cfg, reuse_only=True))
+                  atlas=atlas_facts(cfg), atlas_outside=outside_facts(cfg, reuse_only=True))
     return {"release": rel["release"], "evidence": rel["evidence"], "site": site,
             "index": index, "content": found}
 
 
-def atlas_facts(cfg: Config, lake: str = "lake", log=None) -> dict:
-    """The map's facts from the facts store the content index reads and writes
-    (`content.build`), with no Lean session of its own, or why there are none."""
+def atlas_facts(cfg: Config, lake: str = "lake", log=None, reuse_only: bool = True) -> dict:
+    """How the build runs the reference map tool (`atlas.site_facts`): on the project's Lean
+    root, keeping its answer in the build's working directory, with the configured neighbours
+    (`[[atlas.neighbours]]`); with `reuse_only`, from the answer an earlier build kept, with no
+    Lean."""
     from . import atlas as atlas_mod
-    return atlas_mod.site_facts(cfg.lean_root, cfg.out_dir / "build", lake, log, reuse_only=True)
+    from . import atlas_outside
+    _, neighbours, problems = atlas_outside.read_config(_atlas_config(cfg))
+    for p in problems:
+        if log:
+            log(f"warning: [atlas] {p}")
+    return atlas_mod.site_facts(cfg.lean_root, cfg.out_dir / "build", lake, reuse_only,
+                                neighbours)
 
 
 def _atlas_config(cfg: Config) -> dict:
@@ -701,12 +710,6 @@ def _atlas_config(cfg: Config) -> dict:
         return {}
     out = raw.get("atlas")
     return out if isinstance(out, dict) else {}
-
-
-def atlas_clusters(cfg: Config) -> list[dict] | None:
-    """The clusters the configuration names (`[[atlas.clusters]]`), if any."""
-    from . import atlas as atlas_mod
-    return atlas_mod.read_cluster_config(_atlas_config(cfg).get("clusters"))
 
 
 def outside_wanted(cfg: Config) -> bool:
@@ -770,8 +773,7 @@ def write_preview(site: Path, index: dict, chunks: dict, store: dict, pdfs: dict
                   expansions: dict | None = None, changes: dict | None = None,
                   content: dict | None = None, work_dir: Path | None = None,
                   root: Path | None = None, atlas: dict | None = None,
-                  atlas_clusters: list[dict] | None = None, evidence: str | None = None,
-                  atlas_outside: dict | None = None):
+                  evidence: str | None = None, atlas_outside: dict | None = None, log=None):
     """Write the reader and its data to `site`. Definitions expanded at their applications, and
     a declaration's equations after its first 64, are written on their own
     (`data/expansions/<key>.json`, `mf.split_expansions`), together with `expansions` already
@@ -780,9 +782,10 @@ def write_preview(site: Path, index: dict, chunks: dict, store: dict, pdfs: dict
     the paper-number check (`content.py`), as `data/retrieval.json` and `data/numbering.json`.
     An audit's index (not a paper page's) gets its semantic summary (`semantic.py`), computed from
     these records and the findings in force of the workspaces in `work_dir`, checked against
-    the data written (`with_workspace_findings`). `atlas`, the map's facts (`atlas.extract`) or
-    why there are none, is written last as `data/atlas.json` (`atlas.write_site`): its main
-    results are read from the data written. With `evidence`, the build's evidence id, the
+    the data written (`with_workspace_findings`). `atlas`, how the reference map tool is run
+    (`atlas.site_facts`) or why there is no map, is used last: its page and data are written
+    into `map/` and the atlas document derived from them as `data/atlas.json`
+    (`atlas.write_site`); its main results are read from the data written. With `evidence`, the build's evidence id, the
     map's facts are kept beside it, for a later release's comparison (`atlas_changes.py`).
     `atlas_outside`, what the project uses outside it when that was asked for, is written
     beside the map."""
@@ -839,8 +842,8 @@ def write_preview(site: Path, index: dict, chunks: dict, store: dict, pdfs: dict
         with_workspace_findings(data, index, given, summarised, work_dir, root)
     if atlas is not None and index.get("mode") != "paper":
         from . import atlas as atlas_mod
-        atlas_mod.write_site(data, index, chunks, atlas, work_dir, root, atlas_clusters, given,
-                             changes=changes, evidence=evidence, outside=atlas_outside)
+        atlas_mod.write_site(data, index, chunks, atlas, work_dir, root, given,
+                             changes=changes, evidence=evidence, outside=atlas_outside, log=log)
 
 
 def with_workspace_findings(data: Path, written: dict, given: dict, chunks: dict,

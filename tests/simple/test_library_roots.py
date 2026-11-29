@@ -72,8 +72,9 @@ def project(tmp_path_factory):
 
 @needs_lean
 def test_the_examples_library_is_indexed_inspected_and_mapped(project):
-    from prooflens import atlas
+    from prooflens import atlas_ref
     from prooflens.deps import inspect
+    from prooflens.layout import libraries
     from prooflens.simple import built_modules, project_index
     built, unbuilt = built_modules(project, lib_names(project))
     assert "Demo.Basic" in built and not unbuilt
@@ -82,8 +83,9 @@ def test_the_examples_library_is_indexed_inspected_and_mapped(project):
     doc = inspect(project, "Demo.Basic.small_case")
     assert doc["ok"] and doc["statement_dependencies"] == [] \
         and doc["proof_dependencies"] == ["Toy.two"]
-    names = {r["name"] for r in atlas.extract(project)["records"]}
-    assert {"Demo.Basic.small_case", "Toy.two"} <= names
+    # The map is made by the reference tool with every library of the lakefile (`--lib`).
+    assert atlas_ref.libraries(project) == [name for name, _, _ in libraries(project)]
+    assert len(atlas_ref.libraries(project)) == 2
 
 
 @needs_lean

@@ -725,87 +725,44 @@ on recent Ubuntu), it runs without it and the command says so.
 
 ### How the map is made
 
-`view` and `build` write the map (`data/atlas.json`) with the rest of the site: every declaration
-of the project's built modules is a point, and every use of one declaration in another's
-statement or proof is a dependency. The constants Lean generates (`_proof_1`, equation lemmas, a
-structure's constructor and fields) count as the declaration they belong to. For each
-declaration the map gives what it uses and what uses it, its depth (the longest chain of uses
-beneath it), how many declarations it rests on and how many rest on it, and its steps from the
-main results.
+The map is made by the reference map tool of
+[cgarryZA/LevyStochCalc](https://github.com/cgarryZA/LevyStochCalc) (`tools/atlas/`), whose
+files MachineChecked carries unchanged at a pinned commit (`docs/DEVELOPMENT.md`). `view` and
+`build` run its `atlas.py` on the built project, as its README says:
+
+```sh
+python3 atlas.py --project LEAN_ROOT --lib LIB … --title "PAPER TITLE" \
+  --headline MAIN_RESULT … --neighbour ROOT=URL … --out map/index.html --data map/atlas-data.json
+```
+
+with `--lib` for each `lean_lib` of `lakefile.toml` (each is built first, those Lake's default
+targets leave out included), the paper's title, a `--headline` for each main result by its full
+name (the first is starred) and a `--neighbour` for each configured neighbour. What it writes
+goes into the site unchanged: the page `map/index.html`, the map the reader opens, and its data
+`map/atlas-data.json`, which other maps fetch. Its README describes the declarations (what Lean
+generates counts as the declaration it belongs to), the clusters, the measures, the two
+arrangements and the look. The atlas document `data/atlas.json`, which `inspect --all`, the
+export, the website's paper pages and the audit's descriptor read, is derived from that data:
+the same declarations, clusters, positions and measures, with each claim's declarations.
 
 **Main results.** Steps, and "used by none of the main results", are relative to the main
 results the map names: those you save with `machinechecked workspace main`, else the proofs of
 the accepted claims (a full assessment) or the declarations your links name (zero
-configuration), else the theorems nothing uses that rest on the most, which the map says the
-tool chose. A declaration no main result uses may be a library's other result, an example or
-an interface lemma.
+configuration), each given to the tool as a headline theorem; with none it finds, the tool
+takes the theorems nothing uses that rest on the most, and the map says the tool chose them. A
+declaration no main result uses may be a library's other result, an example or an interface
+lemma.
 
-**Clusters** come from module names. Directories are the first levels, and the words of a file
-name further ones (`Ito/JumpFormulaClosure.lean` has the levels `Ito`, `Jump`, `Formula`,
-`Closure`; `C12Mollify` is `C12`, `Mollify`). Starting from the whole project, the largest
-cluster is cut at its next level until there are about thirty and none holds more than a
-twelfth of the declarations; what a cut leaves too small to stand stays with its parent, as
-`Ito · other`. The first cut keeps at most two thirds of the clusters, the largest families, so
-that a directory of many small files still leaves clusters to spend on its large ones; each
-small family it leaves joins the cluster it shares the most uses with, in either direction, and
-families tied to no cluster make one cluster, `Other`. A label keeps directories apart and joins
-the words the members share (`Ito · JumpFormula`); it names the members the cluster was cut as,
-not the small families that joined it, so a declaration's card gives its own module. The rule
-depends only on the module names and the uses, so the same project gets the same clusters. To name them yourself, list module prefixes in `machinechecked.toml`:
-
-```toml
-[[atlas.clusters]]
-label = "Bounds"
-prefixes = ["Toy.Bounds"]
-```
-
-Each declaration then goes to the longest prefix of its module; modules no prefix covers are
-listed as such and drawn as one cluster of their own.
-
-**Positions** are computed by the build, in two arrangements, with no randomness but a hash of
-each declaration's name and arithmetic that gives the same bits on every machine, so the same
-project gives the same picture. Each cluster is a burst: a declaration hangs from the
-declaration of its cluster that uses it most immediately; those nothing in the cluster uses make
-its head, single declarations in the core and large trees at its rim, at the golden angle; what
-each rests on fans out from it over a cone, the largest branches in the middle, a chain of lemmas
-in a line, and every tree leans to the same side, so the cluster reads as a head with a spray.
-A cluster is centred on its centre of mass, and its extent is the distance within which 95 in
-100 of its declarations lie (rounded up a step). *Together*, the normal view, draws clusters
-that use one another close, their outer branches crossing; *apart* starts from it pushed
-outwards, so every cluster keeps its neighbours, and gives each room: no two clusters' extents
-overlap. Each cluster is turned to point away from the middle of the map by the same angle in
-both, so going from one to the other moves it without changing its shape. One new lemma leaves
-every other cluster where it was, in both, unless its own cluster's extent crosses a step;
-inside its cluster, a new lemma that nothing there uses joins the head and can reshuffle it.
-**Size.** Measured on synthetic projects with ten uses per declaration, on one core:
-
-| Declarations | Map built in | Memory | Stored as | Loaded first | In all | Opens in the reader | Reader's memory |
-|---|---|---|---|---|---|---|---|
-| 5,000 | under 1 s | 50 MB | one file | 1.3 MB | 1.4 MB | 2.5 s | 26 MB |
-| 100,000 | 19 s | 580 MB | parts | 5.9 MB | 31 MB | 1.5 s | 48 MB |
-| 250,000 | 2 min | 1.4 GB | parts | 15 MB | 82 MB | 3.3 s | 140 MB |
-| 500,000 | 9 min | 2.7 GB | parts | 31 MB | 167 MB | no map: above the limit | |
-| 1,000,000 | 39 min | 5.5 GB | parts | 62 MB | 339 MB | no map: above the limit | |
-
-The reader's times are from opening the Map view to its first drawing, in a headless Chromium
-drawing in software (no graphics card), at 1300 × 860; its memory is the page's JavaScript heap
-with its arrays once the map is open. At 5,000 the map draws every use; at 100,000 its
-million uses are above the budget, so it draws the tree links only, which is why it opens
-sooner. A graphics card draws far faster.
-
-The rows above the limit were made with the limit lifted, to measure them. At 1,000,000
-declarations, counting what each declaration rests on is 38 of the 39 minutes. The reader opens
-that map in 14 s with 375 MB, having loaded its first 62 MB.
-
-A map of more than 20,000 declarations is stored in parts: the reader loads the positions and
-the numbers it colours by first, a chunk of names or of statements when a card needs it, and
-each half of the dependencies when a list on a card or a highlight first needs it; above
-200,000 dependencies it draws the tree links and the selection's dependencies, not all of them
-at once. Above 250,000
-declarations `view` and `build` write no map, and the index says why (`atlas_unavailable`):
-the exact counts of what each declaration rests on and of what rests on it take time that
-grows with the square of the project's size (n²), while every other step of the map grows in
-proportion to it.
+**When there is no map.** The build writes no map, says why in the index
+(`atlas_unavailable`) and is otherwise unchanged when the tool cannot run: the project's Lake
+file is `lakefile.lean` (the tool reads `lakefile.toml` only), a library does not build, or the
+tool's probe or script fails, with its first error line. At the pinned commit the probe compiles
+only in a project that imports Lean itself or through a dependency (Mathlib does); a project that
+imports nothing, such as the examples, gets no map until the reference imports Lean. With
+`--reuse-lean` the map is made from the probe's answer the last build kept, with no Lean. The
+tool sends everything to the browser in one file: thousands of declarations, not hundreds of
+thousands. The map does not yet show claims or statuses on its declarations, or what changed
+between releases.
 
 **What the project uses outside it.** The map shows the project's own libraries; for each
 declaration it counts the constants outside them that its terms mention. Two settings say
@@ -814,13 +771,18 @@ only when it is asked for, and which the map names; every number, cluster and po
 project's declarations is the same with it or without it.
 
 *Neighbouring libraries.* Name a library the project builds on, and the address its own map's
-atlas document is published at:
+data is published at (the `atlas-data.json` the reference tool writes beside its page; for a
+MachineChecked audit, its `map/atlas-data.json`):
 
 ```toml
 [[atlas.neighbours]]
 library = "ToyBase"     # the first component of its module names
-atlas = "https://example.org/toybase/data/atlas.json"
+atlas = "https://example.org/toybase/map/atlas-data.json"
 ```
+
+An address that names anything else, such as a MachineChecked atlas document
+(`data/atlas.json`, which earlier versions took), is refused: the build writes no map and says
+what to give instead.
 
 The build then records, for each declaration, the declarations of `ToyBase` its statement and
 its value mention. The reader can show that library's map beside this one, joined by every use

@@ -34,7 +34,8 @@ The agent guides' commands are tested: `tests/simple/test_agent_guide.py` runs e
 | `engine/python/prooflens/data/ProofLensProbe.lean` | Elaborated Lean declarations and dependency data |
 | `engine/python/prooflens/deps.py` | `inspect`: a declaration's statement and proof dependencies |
 | `engine/python/prooflens/folding.py` | The declarations someone wrote, from the constants Lean holds: compiler-generated constants folded into the declarations they belong to (the map and `inspect`) |
-| `engine/python/prooflens/atlas.py` | The map of a formalisation: every declaration of the project's libraries and what it uses (the probe's `atlas` request), kept in the facts store |
+| `engine/python/prooflens/atlas_ref.py`, `data/atlas_ref/` | The reference map tool (`AtlasProbe.lean`, `atlas.py`, `viewer.html`, `poster.cjs` of `cgarryZA/LevyStochCalc`), copied unchanged at the commit `PIN.json` names with each file's size and SHA-256, and how a build runs it (below) |
+| `engine/python/prooflens/atlas.py` | The atlas document, derived from the reference tool's data; `inspect --all` |
 | `engine/python/prooflens/uses.py` | `inspect --used-by` and `compare --query uses`: reverse references and applications with the source of each premise |
 | `engine/python/prooflens/facts.py` | The facts store: extracted Lean facts kept between builds, `inspect` and `check` |
 | `engine/python/prooflens/proof_facts.py` | `compare --query proof-facts`: the typed facts inside one proof (the probe's `proof-facts` request), kept in the facts store |
@@ -50,6 +51,17 @@ The agent guides' commands are tested: `tests/simple/test_agent_guide.py` runs e
 | `.github/actions/browser/` | CI's Chromium: the browser of the pinned Playwright version and the system packages it needs, with bounded, retried downloads kept in caches |
 | `.github/workflows/pages.yml` | Publishes the toy audit CI built (its data only) for machinechecked.org's demo; the site itself is the `cgarryZA/machinechecked.org` repository |
 | `.github/workflows/paper-a.yml` | The status regression on the public Paper A (below) |
+
+## The reference map tool
+
+The map is the reference map tool's, byte for byte: its four files are in
+`engine/python/prooflens/data/atlas_ref/`, with the reference's commit and each file's size and
+SHA-256 in `PIN.json`. They are never edited here, not even their white space: a change the map
+needs is made in the reference (`tools/atlas/` of `cgarryZA/LevyStochCalc`) and arrives with the
+next pin. `python3 scripts/vendor_atlas.py COMMIT` is the only way they change: it fetches the
+four files at that commit and writes them and `PIN.json`. `tests/contracts/test_atlas_reference.py`
+fails when a file's hash is not the recorded one, and checks that a build writes the tool's page
+byte for byte as `atlas.py` writes it by hand.
 
 ## How a full assessment flows
 

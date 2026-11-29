@@ -37,30 +37,40 @@ def _statuses(index):
 
 @needs_lean
 @needs_tex
-def test_map_is_a_display(toy, monkeypatch):
-    """Building with the map, with clusters named by hand, and with no map gives the same
-    assessment and statuses: no status is derived from the map."""
+def test_map_is_a_display(toy_mapped, monkeypatch):
+    """Building with the map, with the map the toy as it is gets at the pinned reference (none,
+    #883), and with no map gives the same assessment and statuses: no status is derived from
+    the map."""
     from prooflens import pipeline
-    before, body0, cfg = build(toy)
+    before, body0, cfg = build(toy_mapped)
     data = cfg.out_dir / "site" / "data"
-    assert (data / "atlas.json").is_file()
+    assert (data / "atlas.json").is_file() and (data.parent / "map" / "index.html").is_file()
     doc = json.loads((data / "atlas.json").read_text())
-    assert doc["declarations"]
-
-    with open(toy / "machinechecked.toml", "a") as f:
-        f.write('\n[[atlas.clusters]]\nlabel = "Everything"\nprefixes = ["Toy"]\n')
-    clustered, body1, cfg = build(toy)
-    assert body1["assessment"] == body0["assessment"]
-    assert _statuses(clustered) == _statuses(before)
-    assert [c["label"] for c in json.loads((data / "atlas.json").read_text())["clusters"]
-            ["list"]][:1] == ["Everything"]
+    assert doc["declarations"]["name"]
 
     monkeypatch.setattr(pipeline, "atlas_facts",
                         lambda *a, **k: {"unavailable": "No map, for the test."})
-    without, body2, cfg = build(toy)
+    without, body2, cfg = build(toy_mapped)
     assert body2["assessment"] == body0["assessment"]
     assert _statuses(without) == _statuses(before)
-    assert not (data / "atlas.json").exists()
+    assert not (data / "atlas.json").exists() and not (data.parent / "map").exists()
     site_index = json.loads((data / "index.json").read_text())
     assert site_index.get("atlas_unavailable") == "No map, for the test."
     assert "atlas" not in site_index
+
+
+@needs_lean
+@needs_tex
+def test_a_map_that_cannot_be_made_changes_no_status(toy_mapped, tmp_path):
+    """The toy as it is gets no map at the pinned reference (#883) and the same statuses as with
+    one."""
+    import shutil
+    plain = tmp_path / "plain"
+    shutil.copytree(toy_mapped, plain, symlinks=True)
+    defs = plain / "lean" / "Toy" / "Defs.lean"
+    defs.write_text(defs.read_text().replace("import Lean\n", "", 1))
+    mapped, body0, _ = build(toy_mapped)
+    unmapped, body1, cfg = build(plain)
+    assert json.loads((cfg.out_dir / "site" / "data" / "index.json").read_text()).get(
+        "atlas_unavailable")
+    assert _statuses(unmapped) == _statuses(mapped)

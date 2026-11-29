@@ -53,6 +53,25 @@ def too_large(n: int, uses: int = 0) -> str:
             f"of them, more than the {LIMIT:,} this part of the map is made for.")
 
 
+# The ring's places use only + - * / and square roots, which IEEE 754 rounds correctly on every
+# machine, so that the same project gives bit for bit the same places everywhere; directions
+# come from `_cos_sin`, not from the platform's mathematical library.
+TAU = 6.283185307179586
+
+
+def _cos_sin(a: float) -> tuple[float, float]:
+    """The cosine and sine of `a`: the angle reduced to a turn, divided by 2**10, a Taylor
+    series there, then doubled back ten times."""
+    a = a - TAU * math.floor(a / TAU)
+    h = a / 1024.0
+    h2 = h * h
+    c = 1.0 - h2 / 2.0 * (1.0 - h2 / 12.0 * (1.0 - h2 / 30.0 * (1.0 - h2 / 56.0)))
+    s = h * (1.0 - h2 / 6.0 * (1.0 - h2 / 20.0 * (1.0 - h2 / 42.0 * (1.0 - h2 / 72.0))))
+    for _ in range(10):
+        c, s = c * c - s * s, 2.0 * s * c
+    return c, s
+
+
 def read_config(raw) -> tuple[bool, list[dict], list[str]]:
     """From a configuration's `[atlas]` table, whether the ring is asked for (`outside`), the
     neighbouring libraries (`[[atlas.neighbours]]`: `library`, `atlas`) and what is wrong with
@@ -193,7 +212,6 @@ def _place(libs: list[dict], clusters: list[dict], x, y, ax, ay) -> None:
     largest cluster's extent, one arc per library and per top-level module in the document's
     order from START, with gaps between them, each arc in proportion to its size; inside an
     arc, rows of declarations STEP apart, outwards."""
-    from .atlas import TAU, _cos_sin
     rs = [c["r"] for c in clusters]
     margin = max(rs, default=1.0)
     r_near = _extent([c["x"] for c in clusters], [c["y"] for c in clusters], rs) + margin
@@ -228,7 +246,6 @@ def _xy(r: float, c: float, s: float) -> tuple[float, float]:
 
 
 def _mark(g: dict, angle: float, r_near: float, r_far: float) -> None:
-    from .atlas import _cos_sin
     c, s = _cos_sin(angle)
     g["x"], g["y"] = _xy(r_near, c, s)
     g["apart_x"], g["apart_y"] = _xy(r_far, c, s)

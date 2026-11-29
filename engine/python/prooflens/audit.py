@@ -111,7 +111,8 @@ def descriptor(index: dict, lean_root: Path | None, author: str | None = None,
 
 def map_entry(index: dict, data: Path | None) -> dict | None:
     """The descriptor's entry for the map (`atlas.json`) the site data at `data` carries, with
-    its release, layout and counts; None when the index names no map."""
+    its release, layout and counts, and the reference tool's page and data beside the site data
+    (`page`, `page_data`) when they are there; None when the index names no map."""
     import json
     if not index.get("atlas") or data is None:
         return None
@@ -120,10 +121,13 @@ def map_entry(index: dict, data: Path | None) -> dict | None:
             encoding="utf-8"))
     except (OSError, ValueError):
         return None
+    ref = doc.get("reference") or {}
+    pages = {k: ref[f] for k, f in (("page", "page"), ("page_data", "data"))
+             if ref.get(f) and (data.parent / ref[f]).is_file()}
     return {"data": index["atlas"], "text": doc.get("text"), "release": doc.get("release"),
             "layout": (doc.get("layout") or {}).get("version"),
             "declarations": doc["counts"]["declarations"],
-            "dependencies": doc["counts"]["dependencies"]}
+            "dependencies": doc["counts"]["dependencies"], **pages}
 
 
 @functools.lru_cache(maxsize=None)
