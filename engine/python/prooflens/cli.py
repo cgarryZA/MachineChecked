@@ -245,15 +245,17 @@ def _settings(a, root: Path | None):
     issues, url = getattr(a, "issues", None), getattr(a, "site_url", None)
     author = getattr(a, "author", None)
     private = getattr(a, "private_repository", None)
-    if not issues and not url and not author and private is None:
+    outside = getattr(a, "outside", None)
+    if not issues and not url and not author and private is None and outside is None:
         return
     if root is None:
-        sys.exit("set `issues`, `site_url`, `author` and `repository_private` under [project] in "
-                 "machinechecked.toml")
+        sys.exit("set `issues`, `site_url`, `author` and `repository_private` under [project] "
+                 "and `outside` under [atlas] in machinechecked.toml")
     from .simple import save_settings
     try:
         save_settings(root, issues=cfgmod.issue_repo(issues, "--issues") if issues else None,
-                      site_url=url, author=author, repository_private=private)
+                      site_url=url, author=author, repository_private=private,
+                      atlas_outside=outside)
     except cfgmod.ConfigError as e:
         sys.exit(str(e))
 
@@ -296,8 +298,11 @@ def _simple_view(root: Path, paper: Path, reuse_lean: bool = False,
 
 def _simple_site(root: Path, paper: Path, web: str | None, reuse_lean: bool = False,
                  refresh: bool = False):
-    from .simple import write_view_site
+    from .simple import outside_facts, write_view_site
     view = _simple_view(root, paper, reuse_lean, refresh)
+    work = root / cfgmod.work_dir_name(root)
+    view["atlas_outside"] = outside_facts(
+        root, work / "build", log=lambda m: print("  " + m, file=sys.stderr), reuse_only=True)
     site = root / cfgmod.work_dir_name(root) / "site"
     index = write_view_site(view, site, _web_dist(web), root, site.parent)
     return site, index, view
@@ -3064,6 +3069,10 @@ def _reader_options(p) -> None:
     p.add_argument("--private-repository", action=argparse.BooleanOptionalAction, default=None,
                    help="the Lean repository is private: the reader does not show its name "
                    "(its source links still name it, and open only for people with access)")
+    p.add_argument("--outside", action=argparse.BooleanOptionalAction, default=None,
+                   help="add to the map an outer ring of the declarations outside the project "
+                   "that its declarations use (kept for later runs; [atlas] outside = true in "
+                   "machinechecked.toml)")
 
 
 def _add_view(sub) -> None:

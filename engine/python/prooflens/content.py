@@ -141,7 +141,9 @@ def build(cfg, tex: dict, inv_claims: list[dict], auxes: dict, lake: str = "lake
     built, unbuilt = built_modules(root, libs) if libs else ([], [])
     if not built:
         return None
-    lean = LeanFacts(root, libs, built, unbuilt, cfg.out_dir / "build", lake, log, reuse_only)
+    from .pipeline import outside_wanted
+    lean = LeanFacts(root, libs, built, unbuilt, cfg.out_dir / "build", lake, log, reuse_only,
+                     outside=outside_wanted(cfg))
     try:
         with lean.store.lock(log):
             full, failed = lean.index(set())
