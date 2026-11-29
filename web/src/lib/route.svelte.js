@@ -9,14 +9,15 @@
 //                            choose the readings shown and filter the claims
 //   #/claim/<claim>          the passport alone
 //   #/changes                what changed between releases
-//   #/map                    the map of the formalisation; `?decl=<name>` (with `&mod=<module>`
-//                            when several modules declare the name) chooses a declaration,
-//                            `&color=steps|depth` a colouring and `&hl=<action>` its card's
-//                            highlight (lib/map/atlas.js `highlight`); `&as=table` lists the
-//                            declarations in a table instead of drawing them; `&for=<claim>`
-//                            highlights a claim's declarations and everything they depend on;
-//                            `&present` shows only the map and a caption, `&present=bare` only the map;
-//                            `&theme=dark|light` chooses its look; `&view=apart` spreads the clusters apart; `&since=<release>` marks what changed since that release; `&with=<libraries>` shows their maps beside it
+//   #/map                    the map of the formalisation, the reference map tool's page; for
+//                            it, `&star` opens the starred main result's card, `&with=<libraries>`
+//                            shows their maps beside it (a `@release` after a name is dropped),
+//                            `&view=apart` spreads the clusters apart, `&theme=dark|light` chooses
+//                            its look and `&present` (`=bare`) shows only the map. `&as=table`
+//                            lists the declarations in a table instead, where `?decl=<name>`
+//                            (with `&mod=<module>` when several modules declare the name) opens a
+//                            declaration's card and `&hl=<action>` its list (lib/map/atlas.js
+//                            `highlight`)
 //   #/review                 the review queue; `?unit=<unit id>` or `?claim=<claim>` opens it at
 //                            that unit, or at the first unit of that claim
 //
@@ -31,8 +32,8 @@ function parse(hash) {
   const [path, query = ""] = hash.split("?");
   const params = new URLSearchParams(query);
   const state = { inspection: params.getAll("inspect"), at: params.get("at"), target: params.get("claim"), unit: params.get("unit"), show: params.get("show"), readerSeen: params.get("seen") === "lean",
-    decl: params.get("decl"), mod: params.get("mod"), color: params.get("color"), hl: params.get("hl"), as: params.get("as"), forClaim: params.get("for"),
-    look: ["dark", "light"].includes(params.get("theme")) ? params.get("theme") : null, apart: params.get("view") === "apart", since: params.get("since"), with: (params.get("with") || "").split(",").filter(Boolean),
+    decl: params.get("decl"), mod: params.get("mod"), hl: params.get("hl"), as: params.get("as"), star: params.has("star"),
+    look: ["dark", "light"].includes(params.get("theme")) ? params.get("theme") : null, apart: params.get("view") === "apart", with: (params.get("with") || "").split(",").filter(Boolean),
     present: params.has("present") ? (params.get("present") === "bare" ? "bare" : "caption") : null,
     filters: Object.fromEntries(OVERVIEW_FILTERS.map((k) => [k, params.get(k)])) };
   let parts = path.replace(/^#\/?/, "").split("/").map((s) => { try { return decodeURIComponent(s); } catch { return s; } });

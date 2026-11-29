@@ -8,21 +8,19 @@ The queue supports two settings: ordinary projects with linked statements, and p
 
 The queue prefers smaller review units and takes shared definitions into account. Choose a paper or section to avoid jumping between unrelated mathematics. You can skip a unit, undo the last decision and return to skipped units. **Review it**, in a claim's ⋯ menu, starts with that claim and records that its Lean was already shown.
 
-**The map during a review.** The map shows every declaration's statement and the claims that name
-it, with their statuses and roles, which a review sees only after its verdict. So while the
+**The map during a review.** The map shows every declaration's Lean statement, which a review
+sees only after its verdict. So while the
 browser holds an independent review (a reviewer is set on the review page, or under `view` the
 reviewer's workspace is independent) and any unit of its whole queue has no recorded verdict
 (whatever section the review page shows; a skipped unit has none, so skipping does not open the
 map), the
-reader offers no Map view and fetches none of the map: the header has no **Map**, a claim's menu
-no **Show on the map**, and a link to the map says it opens when the review is done. A unit has
+reader offers no Map view and fetches none of the map (its page, its data or its table): the
+header has no **Map**, and a link to the map says it opens when the review is done. A unit has
 a recorded verdict when its report is saved for its current Lean, its draft is past the verdict,
 or the queue marks it reviewed. When the review work cannot be read, the map stays closed. The
 gate is this browser's, like the reader's other records of what you have seen: it knows the review
 this browser holds, not one kept in another browser or only in a terminal. Once
-the queue is done the map opens in full, and opening a declaration's card records that you saw the
-Lean of the claims that name it (`how: map`), so that a later report lists it with the other
-exposures.
+the queue is done the map opens in full.
 
 Each review has three stages:
 

@@ -571,157 +571,60 @@ With submitted findings in a workspace, each unit also has a line counted in fin
 
 ## See the formalisation as a map
 
-When the build has mapped the Lean project, the header offers **Map**: a night sky in which every
-declaration of the project is a point of light, placed in a burst with the others of its module,
-and every use a thread; the threads that hang each burst together are the brighter ones. Light
-adds up where the map is dense, and its brightness follows the zoom, so that a small screen is not
-washed out. **Light** draws the same map on paper; the choice is kept in this browser, and
-`&theme=dark` or `&theme=light` in the address chooses it. Drag to move, scroll or pinch to zoom;
-names appear once you zoom in.
+When the build has mapped the Lean project, the header offers **Map**. It opens the map page the
+reference map tool wrote for the build (`map/index.html`, [How the map is made](#how-the-map-is-made)):
+every declaration of the project a point, placed with the others of its module, every use a
+thread, the main results as stars. The page's own controls, card, keys, libraries panel and
+saved files are the reference's, and its README describes them.
 
-The map fills the window under its title and counts. A row of tools beside the title opens one
-panel at a time, and <kbd>Esc</kbd> closes it:
+The reader shows the page in a frame, in a sandbox: its scripts run, without the reader's
+origin, so they cannot reach the reader's page, its data or what this browser keeps for it.
+**Open the map on its own page** opens it outside the frame, where its PDF and image buttons,
+which the page hides in a frame of another site, are offered. A one-file bundle carries the page
+and frames it from its text.
 
-- **Find a declaration** (or <kbd>/</kbd>) searches names, the most used first, and flies to the
-  one chosen.
-- **Colours and layers**: colour by cluster, by **steps** from the nearest main result, or by
-  **depth** (the longest chain of uses beneath a declaration). The main results are gold stars;
-  **Every use** is on by default, and **Grey what the main results do not use** and **Longest
-  chain** are on request.
-- **Clusters** lists the clusters and their sizes, and what is unused by the main results it
-  names; choose a cluster to bring it forward.
-- **Libraries**, where the map names what its project uses outside it, lists this map and the
-  libraries it builds on whose maps are published (`[[atlas.neighbours]]`). Choosing one fetches
-  its map from its own site as untrusted data (without credentials; checked against the atlas
-  document's shape before any of it is used; every string of it shown as text) and draws it
-  whole beside this one, which stays where it is, every map fitted in the room the title, the tools
-  and an open panel leave, with a faint thread for every use from one
-  library to the other, joined by name. A neighbour stored in parts downloads its first part,
-  every names chunk, its columns and both halves of its dependencies when it is shown. A neighbour may
-  name neighbours of its own, which are offered too; `&with=` keeps the maps shown, each with the
-  release of its map (`&with=ToyBase@r-1`); a link opened after the library has published another
-  release shows that one and says so. What a
-  declaration uses and what uses it, everything it depends on and that depends on it, and the
-  steps from this audit's main results are counted across the maps shown; each map's points
-  keep their sizes. The header, the caption and the files keep this audit's own counts, release
-  and commit, and name each other map with its own counts and commit; the panel counts the
-  threads between each pair. A neighbour's declarations carry none of this audit's claims or statuses;
-  its card names its library, repository and commit, and whether that is the revision this
-  project was built against. A name this map uses that the neighbour's map does not have gets no
-  thread and is listed, with how many times this map uses such names and both commits. A map that cannot be fetched or does not match is
-  said, and nothing of it is drawn. In an independent review the neighbours' maps, like this
-  one, wait until every unit has a verdict.
-- **Outside the project** (in Colours and layers), off by default, draws the outer ring: the
-  declarations outside the project that its declarations use, of the libraries not shown as
-  maps, as small points that grow quieter as they crowd, so that the ring stays dimmer than the
-  project's own at any scale. Every library is named outside the ring, and each top-level module
-  whose name fits its arc; the links of the declaration chosen are drawn. The PDF and the image
-  show the ring and its names as the screen does. The layer's row says how many declarations of
-  how many libraries it shows. A point of the
-  ring opens a card saying it is outside the project and not part of this audit, with the
-  project's declarations that use it. Nothing of either is fetched before it is asked for.
-- **What changed**, in a full assessment with earlier releases, compares the map with one of
-  them, the release before first. Each mark has its own shape as well as its colour, and the
-  legend names them: a ring for a declaration added, a diamond for one changed, a square for one
-  moved to another module, a cross where a removed one was, and a faint small ring for what
-  depends on a change. A changed declaration's card says what changed in the change report's
-  words ("only its proof changed") or, where the report does not list it, as the two maps differ
-  ("only its source text changed"), and names the claims whose evidence the change reopens; the
-  panel lists them all, the removed declarations and a count per cluster, a cluster the map no
-  longer has among them. A dependency is what a
-  change could affect, not what it broke, and nothing of the comparison changes a status. A
-  release the map cannot be compared with is listed with the reason. `&since=<release>` in the
-  address keeps the comparison, in the table, the presentation view and the PDF too.
-- **Spread the clusters apart** (or <kbd>E</kbd>) moves the map from its picture, where clusters
-  that use one another sit close and their branches cross, to an arrangement where every cluster
-  has room; each cluster moves as one piece, and a chosen declaration stays in the middle.
-  Apart, a long thread, or one that ends at a much-used declaration, is fainter. `&view=apart`
-  in the address opens the map apart.
-- **Save the map as a PDF** writes the map as it is now (arrangement, colouring, look and what
-  is highlighted) as a one-page PDF drawn as lines and discs, sharp at any size, with the caption
-  of the presentation view. Its type is in the standard Helvetica and Times faces, which hold
-  Latin characters only: any other character in a name is written as "?". The PDF names the
-  release and the project's commit in its document information. It is not offered where the
-  map is shown inside another page.
-- **Save the map as an image** writes the same page as a PNG: the PDF and the image are drawn
-  from one description of it, so they show the same marks, the same labels in the same places
-  and the same caption. The image is three pixels to a point of the PDF, or fewer so that it
-  stays under nine million pixels, which a phone can make: a map of 5,000 declarations is about
-  2,600 by 3,000 pixels and 10 to 13 MB, made in 3 to 8 seconds in a headless browser drawing
-  in software. In the dark look light adds up in it as on the screen, and its type is in the
-  reader's own faces, so any character the reader shows is written. A mark fainter than a file
-  can hold (one part in eighty in an image, in 250 in a PDF) is drawn at that faintest or left
-  out, by a fixed rule, so that as many are drawn as give the same light. The image names the
-  release and the project's commit in its text chunks, as `machinechecked image` does. It is
-  not offered where the map is shown inside another page.
-- The last two tools are **Present** and the choice between the night sky and paper.
-- Choose a point to open its card: its docstring and statement, its kind, length, module and
-  source at the commit the map was computed from, and what it uses (marking the uses in its
-  statement) and what uses it. Each list, the shortest chain from a main result, everything it
-  depends on and everything that depends on it can be drawn on the map.
-- The address names the declaration, the colouring and the highlight, pinned to the release, so
-  a link opens the same view.
-- **Claim** colours the declarations the audit's claims name (a statement, a proof, a witness,
-  a refutation, a definition mapped to the paper) with each claim's status, exactly as the
-  claim's page shows it; a declaration two claims name is drawn as such, and its card shows both.
-  What those declarations rest on is marked as used by them, which is a use in Lean, not a
-  status. The card names each claim with its status chip and links to its comparison, and each
-  cluster says how many claims have declarations in it.
-- From a claim's comparison, **Show on the map** (in its ⋯ menu) opens the map on the claim's
-  declarations and everything they depend on.
-- **Show as a table** lists the same declarations with their kind, cluster, uses, users, depth,
-  steps from a main result, and what they depend on and what depends on them; sort by any
-  column, filter by name or cluster, and choose a row to open its card. In the card, what a
-  declaration uses and what uses it are links, so the graph can be walked without the picture.
-  Where the browser cannot draw the map (no WebGL), the table is the view.
-- With the map focused, the arrow keys move it, <kbd>+</kbd> and <kbd>−</kbd> zoom, <kbd>0</kbd>
-  shows it all, <kbd>N</kbd> chooses the next declaration in view (<kbd>Shift</kbd>+<kbd>N</kbd>
-  the one before) and <kbd>Esc</kbd> closes the card. With reduced motion set, the map jumps
-  instead of flying.
-- Clusters are named on the map, on the card and in the table, so colour is never the only sign
-  of one. The colours of steps and depth keep their order in lightness, which the tests check for
-  the common colour-vision deficiencies in both themes.
+The reader's address passes the page its own options: `&star` opens the starred main result's
+card, `&with=ToyBase` (or `&with=all`) shows the maps of the libraries named beside it,
+`&view=apart` spreads the clusters apart, `&theme=dark` or `&theme=light` chooses its look, and
+`&present` (`&present=bare` without the caption) shows only the map.
 
-The map's code is loaded only when the view opens; a one-file bundle carries it.
+**Show as a table** lists the same declarations, from the atlas document derived from the
+page's data, with their kind, cluster, uses, users, depth, steps from a main result, and what
+they depend on and what depends on them; sort by any column, filter by name or cluster, and
+choose a row to open its card: its docstring and statement, its module and source, and lists of
+what it uses, what uses it, the shortest chain from a main result and everything it depends on or
+that depends on it, each entry a link. `&as=table` in the address opens the table, `&decl=` a
+card and `&hl=` its list.
 
-The map is shown only with the audit it was built with: its release must be the audit's, and
-the project commit and repository it was made from the audit's (an audit read from elsewhere
-names them in its descriptor). Otherwise the Map view, its table, the presentation view, the PDF
-and `machinechecked image` show no map and say which of the three differs, with both values: a
-status is joined to a declaration by its claim, and a map of another build could put it on a
-declaration this audit never assessed. A map that names no commit, of a project outside Git, is
-shown.
+The page loads its drawing library and its three typefaces from other sites (a content delivery
+network and a font service), as the reference does; the table needs neither.
 
-A large map comes in parts. The reader draws it from its first part, which holds the positions
-and the numbers drawn; the names follow in chunks, and a card fetches its own chunk of
-statements; its counts of what a declaration uses and what uses it come from the map's columns.
-Each half of the dependencies is fetched when a list on the card, a highlight, the claim
-colouring or the table first needs it, and the list says so while it loads. Above the map's budget of dependencies, **Every use** is not offered,
-and the panel says why; the tree links and the chosen declaration's dependencies are still
-drawn. A part left from another build (of another release) is refused, and the map says which.
-A test writes a map of 100,000 declarations and a million uses with the engine's writer and
-opens it within 10 seconds.
+The map is shown only with the audit it was built with: its release must be the audit's, and the
+project commit and repository it was made from the audit's (an audit read from elsewhere names
+them in its descriptor). The reader reads them from the atlas document before the page opens;
+otherwise it opens neither the page nor the table and says which of the three differs, with both
+values. A map that names no commit, of a project outside Git, is shown.
 
-**Present** (or <kbd>P</kbd>) shows only the map and a caption: the project, its counts of
-declarations and dependencies, and its repository. <kbd>Esc</kbd> leaves. The address keeps it:
-`&present` with the caption, `&present=bare` without. To save that view as a picture for a paper,
-a talk or a README:
+In an independent review in this browser the map, which shows every declaration's Lean
+statement, opens once every unit of the queue has a verdict; until then the header offers no Map
+and nothing of the map is fetched.
+
+The map does not yet show the audit's claims and statuses on its declarations, what changed
+between releases, or projects of hundreds of thousands of declarations: the reference holds its
+data in one file. Those come with the reference (#884).
+
+To save the map as a picture for a paper, a talk or a README:
 
 ```sh
 machinechecked build
 machinechecked image --out map.png                      # 3200 × 1800, dark
 machinechecked image --out map.png --theme light --bare --width 1200 --height 675 --scale 1
-machinechecked image --out map.png --view apart          # the clusters spread apart
-machinechecked image --out map.png --since r-…           # marked since an earlier release
+machinechecked image --out map.png --view apart --with ToyBase
 ```
 
-`--since R` marks what changed since release R, as **What changed** does in the Map view.
-`image` opens the last build's map in a headless Chrome or Chromium already on the machine (set
-`CHROMIUM` to choose one; it says so when it finds none) and installs nothing. The picture names
-the release, the project and its commit in its PNG text, and holds no button or panel. The
-browser opens only the site the command serves on `127.0.0.1`, and runs with its sandbox; where
-the machine cannot run that sandbox (as root, or where unprivileged user namespaces are off, as
-on recent Ubuntu), it runs without it and the command says so.
+`image` runs the reference's `poster.cjs` on the last build's map page, served on `127.0.0.1`.
+It needs Node and Playwright (`npm install playwright`, then `npx playwright install chromium`),
+and says so when either is missing.
 
 ### How the map is made
 

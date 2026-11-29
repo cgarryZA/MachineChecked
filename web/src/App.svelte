@@ -57,7 +57,7 @@
 {:else if !index}
   <main class="state"><p class="muted">Loading…</p></main>
 {:else}
-  <div class="app-shell" class:reading={route.view === "read" || route.view === "map"} class:presenting={onMap && !!route.present && !mapGate.closed}>
+  <div class="app-shell" class:reading={route.view === "read" || route.view === "map"}>
   <div class="shell-top">
   <header class="top">
     <a class="brand" href={index.mode === "paper" ? "/" : href(index.release, "read", firstPaper)} aria-label={index.mode === "paper" ? "MachineChecked home" : "Back to the paper"}>
@@ -157,9 +157,9 @@
     <main class="page map-closed" data-map-closed>
       <h1>The map opens when your review is done</h1>
       {#if mapGate.error}
-        <p>The review work in this browser could not be read ({mapGate.error}), so the map stays closed: it shows every declaration's statement and the claims that name it, with their statuses.</p>
+        <p>The review work in this browser could not be read ({mapGate.error}), so the map stays closed: it shows every declaration's Lean statement.</p>
       {:else}
-        <p>This browser holds an independent review, and {mapGate.left} {mapGate.left === 1 ? "unit of its queue has" : "units of its queue have"} no verdict yet. The map shows every declaration's statement and the claims that name it, with their statuses, which a review sees only after its verdict.</p>
+        <p>This browser holds an independent review, and {mapGate.left} {mapGate.left === 1 ? "unit of its queue has" : "units of its queue have"} no verdict yet. The map shows every declaration's Lean statement, which a review sees only after its verdict.</p>
       {/if}
       <p><a href={href(index.release, "review")}>Continue the review</a></p>
     </main>
@@ -192,9 +192,6 @@
   .app-shell { min-height: 100dvh; display: grid; grid-template-rows: auto minmax(0, 1fr); }
   .app-shell.reading { height: 100dvh; }
   .shell-top { min-width: 0; z-index: 20; }
-  /* The map's presentation view: nothing but the map. */
-  .presenting { grid-template-rows: minmax(0, 1fr); }
-  .presenting .shell-top { display: none; }
   .workspace { min-width: 0; min-height: 0; }
   /* On a reader route nothing in the workspace lengthens the page or is scrolled into view by it. */
   .reading .workspace { position: relative; overflow: clip; }

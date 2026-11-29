@@ -196,7 +196,7 @@ Each clause reports a result for every evidence dimension.
   is a display: no status is computed from it, and building with or without it gives the same
   statuses. A dependency is not a review, "used by no main result" is relative to the main
   results named, and what depends on a declaration is what a change could affect, not what
-  would break. Its claim colouring shows each claim's status as the claim's page does.
+  would break. It shows no claim or status.
 - **Suggestions and paper numbers:** a suggestion, a content search result or a check of the
   Lean's references to the paper's numbers names a candidate to inspect and why. It
   establishes nothing about correspondence and never makes a link: a claim with suggestions

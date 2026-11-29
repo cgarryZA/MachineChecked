@@ -345,6 +345,20 @@ export function loadAtlas(index) {
   return getJson(index.atlas);
 }
 
+// The reference map tool's page the atlas names (`reference.page`, `map/index.html` by default),
+// to be framed: its address on a served site, or its text in a one-file bundle, which carries the
+// page in `window.__PROOFLENS_PAGES__` (`prooflens bundle`).
+export function mapPage(doc) {
+  const path = doc?.reference?.page || "map/index.html";
+  if (!inside(path)) throw new Error(`${path}: outside the audit's directory`);
+  const pages = window.__PROOFLENS_PAGES__;
+  if (window.__PROOFLENS__) {
+    if (!pages || typeof pages[path] !== "string") throw new Error(`${path}: not in this bundle`);
+    return { srcdoc: pages[path] };
+  }
+  return { src: resolve(path) };
+}
+
 // A file the atlas names: its Lean text (`text`, null when withheld), or a part of a map stored
 // in parts. Fetched only when the map needs it.
 export function loadAtlasPart(path) {

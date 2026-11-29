@@ -111,11 +111,18 @@ def bundle(site: Path, out: Path, title: str | None = None,
                                    if k != "retrieval"}
     pdfs = {str(f.relative_to(site)): base64.b64encode(f.read_bytes()).decode()
             for f in sorted((site / "data").rglob("*.pdf"))}
+    # The reference map tool's page, framed by the Map view from its text (`srcdoc`): its data is
+    # inline, so the page needs no file beside it.
+    from .atlas_ref import PAGE
+    pages = {PAGE: (site / PAGE).read_text(encoding="utf-8")} if (site / PAGE).is_file() else {}
 
     head = ["<script>window.__PROOFLENS__ = " +
             _script_safe(json.dumps(data, ensure_ascii=False, separators=(",", ":"))) +
             ";</script>",
             "<script>window.__PROOFLENS_PDF__ = " + json.dumps(pdfs) + ";</script>"]
+    if pages:
+        head.append("<script>window.__PROOFLENS_PAGES__ = " +
+                    _script_safe(json.dumps(pages, ensure_ascii=False)) + ";</script>")
     app_head, app = _app_script(js, js_src.group(1), _chunks(site, js_src.group(1)))
     head += app_head
     if worker:

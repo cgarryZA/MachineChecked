@@ -81,7 +81,7 @@ COMMANDS: list[tuple[str, str, str]] = [
                      "display only)"),
     (FULL, "replay", "run Comparator and record the replay for the assessment"),
     ("Sharing", "image", "save the map of the formalisation as a picture, for a paper, a talk "
-                         "or a README (needs Chrome or Chromium)"),
+                         "or a README (needs Node and Playwright)"),
     ("The Lean build", "cache", "save and restore the Lean build as release assets"),
     ("Development", "validate", "check a JSON file against one of the engine's schemas"),
 ]
@@ -2056,11 +2056,11 @@ def cmd_map_image(a):
                        "or give --site")
     try:
         res = map_image(site, Path(a.out).resolve(), a.width, a.height, a.scale, a.theme, a.bare,
-                        view=a.view, since=a.since)
+                        view=a.view, beside=[w for w in (a.with_ or "").split(",") if w])
     except MapImageError as e:
         _could_not_run(a, "image", str(e))
     print(f"wrote {res['out']}: {res['width']} × {res['height']}, the map of release "
-          f"{res['release']}" + (f" ({res['caption']})" if res["caption"] else ""))
+          f"{res['release']}")
 
 
 def cmd_export(a):
@@ -3882,8 +3882,8 @@ def _add_map_image(sub) -> None:
                    help="the night sky (dark) or paper (light)")
     m.add_argument("--view", choices=["together", "apart"], default="together",
                    help="the clusters together (the picture) or spread apart")
-    m.add_argument("--since", metavar="RELEASE",
-                   help="mark what changed since this earlier release (one the map is compared with)")
+    m.add_argument("--with", dest="with_", metavar="LIBRARIES",
+                   help="show these neighbours' maps beside it: names separated by commas, or all")
     m.add_argument("--bare", action="store_true", help="the map alone, without its caption")
     m.set_defaults(func=cmd_map_image)
 

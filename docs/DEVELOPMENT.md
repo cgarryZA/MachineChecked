@@ -44,10 +44,10 @@ The agent guides' commands are tested: `tests/simple/test_agent_guide.py` runs e
 | `engine/python/prooflens/promote.py` | Maintainer-controlled review promotion |
 | `engine/python/prooflens/manifest.py` | Data for the static reader |
 | `engine/python/prooflens/bundle.py` | Portable HTML |
-| `engine/python/prooflens/mapimage.py` | `image`: the Map view's presentation as a PNG, through a Chrome or Chromium found on the machine and driven over its DevTools pipe with the standard library |
+| `engine/python/prooflens/mapimage.py` | `image`: the reference map tool's `poster.cjs` run on the last build's map page, served on `127.0.0.1` (Node and Playwright) |
 | `engine/python/prooflens/export.py` | Explicitly approved public exports |
 | `web/src/` | Browser reader |
-| `web/src/components/Map*.svelte`, `web/src/lib/map/` | The Map view and its drawing (a hand-written WebGL layer and the atlas model): a chunk of its own with its styles, fetched when the view opens (`lib/mapload.js`). A one-file bundle carries every chunk as text and runs the reader's own script from a Blob URL, so that the chunk imports the same modules (`bundle.py`). The first load holds none of the view; what the map leaves there (its loader and the review gate, about 3,000 bytes) is held to `MAP_FIRST_LOAD`, 3,500 bytes of code, and the build fails otherwise (`web/vite.config.js`) |
+| `web/src/components/Map*.svelte`, `web/src/lib/map/` | The Map view: the reference map tool's page framed in a sandbox (`allow-scripts allow-popups allow-popups-to-escape-sandbox`, never `allow-same-origin`), after the atlas document is checked to be the audit's (`mapMismatch`), and the table and card read from the atlas model. A chunk of its own with its styles, fetched when the view opens (`lib/mapload.js`). A one-file bundle carries every chunk as text and runs the reader's own script from a Blob URL, so that the chunk imports the same modules, and carries the map page as text, framed with `srcdoc` (`bundle.py`). The first load holds none of the view; what the map leaves there (its loader and the review gate, about 2,500 bytes) is held to `MAP_FIRST_LOAD`, 3,500 bytes of code, and the build fails otherwise (`web/vite.config.js`) |
 | `.github/actions/browser/` | CI's Chromium: the browser of the pinned Playwright version and the system packages it needs, with bounded, retried downloads kept in caches |
 | `.github/workflows/pages.yml` | Publishes the toy audit CI built (its data only) for machinechecked.org's demo; the site itself is the `cgarryZA/machinechecked.org` repository |
 | `.github/workflows/paper-a.yml` | The status regression on the public Paper A (below) |
@@ -179,7 +179,7 @@ command, and its pages and README name `view`, `build`, `check` and `export`.
 | `bundle` | Full assessment (a private project's one-file audit) | a full assessment's reader as one HTML file | `help --all` |
 | `export` | CI (the demo, `--data-only`), Full assessment, Publication policy, the site's README | the approved public audit | `help --all` |
 | `serve` | Publication policy (an audit's local preview) | serve a built site or an export | `help --all` |
-| `image` | Getting started (the map) | the map of the last build as a picture, through a browser already installed | `help --all` |
+| `image` | Getting started (the map) | the map of the last build as a picture, by the reference's `poster.cjs` (Node and Playwright) | `help --all` |
 | `evidence` | Full assessment, Getting started, Data model | list and prune stored evidence | `help --all` |
 | `symbol` | Symbol links | link a symbol of the paper to a Lean object | `help --all` |
 | `replay` | Full assessment, Evidence policy | Comparator's replay record | `help --all` |
