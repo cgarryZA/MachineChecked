@@ -31,13 +31,17 @@
    Drafts, unaccepted suggestions, rejected candidates and working notes are never published.
    The published semantic summary names what the settings withhold, so a reader sees
    "withheld", never "not assessed", for it.
-   The map of the formalisation (`data/atlas.json` with its Lean text, `data/atlas-text.json`)
+   The map of the formalisation (`data/atlas.json` with its Lean text, `data/atlas-text.json`,
+   and, for a map stored in parts, every part under `data/atlas/`)
    prints every declaration's name, statement and docstring, and a declaration's name is Lean
    text: it is published only when every paper publishes its Lean (`lean = true`), and then
    whole, with only the claims the export publishes, and listed in `audit.json` (`map`). With
-   `lean = false` for any paper the export carries no map at all: neither file, no `atlas` in its
+   `lean = false` for any paper the export carries no map at all: no file of it, no `atlas` in its
    index, which says why (`atlas_unavailable`), and no `map` in `audit.json`. An export of one
-   paper of several carries no map, since the map covers the whole formalisation. What the
+   paper of several carries no map, since the map covers the whole formalisation. The map's
+   comparison with the release before (`data/atlas-changes/0.json`) goes with the map and only
+   with it, when the export also carries the change summary, and names only the claims the
+   export publishes; the map's comparisons with older releases stay out of an export. What the
    project uses outside it (`data/atlas-outside.json`: its neighbouring libraries and the outer
    ring), when the build wrote it, goes with the map and only with it.
 2. **Assemble, then scan.** The export is assembled from allowed fields. Every file is then

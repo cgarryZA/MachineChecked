@@ -485,7 +485,7 @@ modes and the index names as `atlas` (`atlas.schema.json`, `atlas-text.schema.js
 request, asked in the same sessions as the index) and from the site data written before them;
 no status, fingerprint or gate reads them. When the build has no map, the index gives the reason
 as `atlas_unavailable` (the project is not built, a module could not be loaded, or the stored
-facts predate the map).
+facts predate the map, or the project is larger than a map is made for).
 
 Declarations are numbered from 0; each per-declaration field is an array with one entry per
 declaration, and a declaration is referred to by its number. They are the declarations someone
@@ -495,7 +495,7 @@ name.
 | Field | Content |
 |---|---|
 | `release`, `project` | the release of the site data, and the project's `name`, `commit`, `dirty` and `repository` |
-| `form` | `single`: everything in these two files |
+| `form` | `single`: everything in these two files; `split`: stored in parts (below) |
 | `text` | the path of the text document |
 | `layout` | `version`, the version of the layout rule (positions change only with it, or with the project), and `arrangements`, `together` and `apart` |
 | `closures` | how `depends_on` and `depended_on_by` were counted: `bitsets`, one set per strongly connected component (up to 20,000 declarations), or `batched` with its `batch`, 4,096 declarations at a time with no set per declaration kept; the counts are exact either way |
@@ -521,6 +521,29 @@ The text document holds, per declaration, `statement` (as Lean prints it, cut af
 characters with ` …` as `inspect`'s are, `statement_cut` 1 then; null when the index prints
 none) and `doc`, the docstring.
 
+**The split form.** A map of more than 20,000 declarations is stored in parts, so that a reader
+loads what it draws first and the rest when asked; a smaller one is always a single file. Every
+array means what it means in the single form; only where it is stored changes. `atlas.json`
+then has `form: "split"`, keeps every field above except `edges`, and keeps of `declarations`
+only the columns drawn first: `x`, `y`, `apart_x`, `apart_y`, `cluster`, `kind`, `tree`,
+`depended_on_by`, `steps`, `depth` and `users` (how many declarations use it directly, the
+difference of the `used_by` offsets), so that points can be sized and a card can give its
+counts before the dependencies are fetched. It adds:
+
+| Field | Content |
+|---|---|
+| `parts` | `chunk` (4,096, declarations per file of names and of text), `columns` (`data/atlas/columns.json`: the other columns of `declarations` but `name` and `private`, and `direct_uses`, how many declarations it uses directly, the difference of the `uses` offsets), `names` (`data/atlas/names/k.json`, each `{release, from, name, private}` for declarations `from` to `from + chunk - 1`), `uses` (`data/atlas/uses.json`: `edges.uses`) and `used_by` (`data/atlas/used-by.json`: `edges.used_by`) |
+| `edge_budget` | `all_edges_limit` (200,000) and `reason`: above that many dependencies the reader draws the tree links and the selection's dependencies only |
+
+`atlas-text.json` is then `{schema, form: "split", release, chunk, files}`, each file
+`data/atlas/text/k.json` holding `{release, from, statement, statement_cut, doc}` for one chunk,
+so that opening a declaration's card fetches one chunk. Every part carries the map's `release`,
+and a reader refuses a part of another release. The single form has no `users` or
+`direct_uses`: its edges are in the document. An export that carries the map carries every
+part. A reader reads `form` first; one that reads only
+the single form says that the map needs a newer reader. `inspect --all` reads both forms. A
+project of more than 250,000 declarations gets no map; `atlas_unavailable` says so.
+
 **What the project uses outside it** (`machinechecked/atlas-outside@1`,
 `atlas-outside.schema.json`, written by `atlas_outside.py`): `data/atlas-outside.json`, written
 when the configuration names neighbouring libraries (`[[atlas.neighbours]]`, each `library`,
@@ -531,8 +554,9 @@ Lean request failed, its facts were not extracted, or it holds more than 20,000 
 2,000,000 uses, about four times what a public formalisation of 5,625 declarations on Mathlib
 has: 5,409 outside declarations used 515,461 times, 9.4 MB).
 Without either setting neither key is there; with one, the map's documents are the same as
-without. It is derived from the probe's `outside` request, asked in sessions of its own and
-kept per module in the facts store.
+without. It is derived from the probe's `outside` request, asked in the sessions that index the
+modules when the build asks for it (in sessions of its own only for modules whose index is
+already stored), and kept per module in the facts store.
 
 | Field | Content |
 |---|---|
@@ -542,7 +566,8 @@ kept per module in the facts store.
 | `counts` | `declarations`, `ring` (those on the ring: of libraries not named as neighbours), `uses` (pairs of a project declaration and an outside one), `using` (project declarations that use any) |
 | `kinds`, `modules` | the codes `declarations.kind` and `declarations.module` index |
 | `libraries` | in order, the neighbours first as named, then the others by name: each `name` (the first component of the modules, `Lean core` for `Init`, `Std`, `Lean` and `Lake`), `neighbour`, `size`, `from` (its first number here) and `modules`, each top-level module (two components) with its `name`, `size` and `from` |
-| `declarations` | `name`, `kind`, `module`, and for a ring declaration `x`, `y` (together) and `apart_x`, `apart_y` (apart), beyond every cluster's extent in that arrangement, one band per library and module; null for a neighbour's, which its own map places. Numbered from 0, ordered by library, top-level module, module and name |
+| `declarations` | `name`, `kind`, `module`, and for a ring declaration `x`, `y` (together) and `apart_x`, `apart_y` (apart), beyond every cluster's extent in that arrangement, one band per library and module; null for a neighbour's, which its own map places. With the map in parts (above) this part stays one file of its
+own. Numbered from 0, ordered by library, top-level module, module and name |
 | `used_by` | `offsets`, `targets`, `statement`: for outside declaration `j`, the map's declarations that use it, with 1 where the statement mentions it |
 | `uses` | `offsets`, `targets`, `statement`: for the map's declaration `i` (one entry per declaration of the map), the outside declarations it uses |
 
@@ -553,6 +578,49 @@ name (a `match_1`, a `_proof_1`) for its nearest prefix that is one. Its stateme
 and what it uses are not read. A project declaration's `external` count in the map counts the
 constants its own terms mention, so it can differ from its uses here, which count each folded
 declaration once. A neighbour's declarations carry no claim or status of this audit.
+
+## What changed on the map (`machinechecked/atlas-changes@1`), derived
+
+`data/atlas-changes/<k>.json` of a site (`atlas-changes.schema.json`, written by
+`atlas_changes.py`): the map's comparisons with earlier releases. The index lists them as
+`atlas_changes`, newest first, each `{from, path}` (the release compared with and its file) or
+`{from, unavailable}` (why that release cannot be compared, in a sentence: it kept no map facts,
+its evidence was pruned, or it is beyond the limit). The first is the release before, the pair
+of `data/changes.json` (`changes.previous_release`); the next is the release before that one,
+and so on, each once, never the release itself, at most 10. So the list is a function of the
+release and the record of builds up to it: a release made later, or a store that has grown
+since, does not change it, and a build that reproduces an earlier release is compared as that
+release. Each comparison draws on the change report of its own pair, the one `machinechecked
+changes --from RELEASE --to LATER --json` prints. Measured: a comparison takes about 13 ms for a
+synthetic project of 5,000 declarations and is about 50 KB there (most of it `reached`), and
+about 1 KB on the toy example. Each is written with the map, in either form of the map:
+declarations are referred to by the later map's numbers, and a removed one by its name. No
+status, fingerprint or gate reads them, and a review snapshot holds neither the files nor the
+list. An export carries only the first, the comparison whose change summary (`changes.json`) it
+publishes, with `claims_reopened` naming only claims the export publishes; the comparisons with
+older releases stay out of an export, and with `lean = false` for any paper it carries none of
+them.
+
+| Field | Content |
+|---|---|
+| `release`, `from`, `to` | the later release, and the two releases compared, each `{release, evidence}` as `changes --from --to` names them |
+| `counts` | `added`, `removed`, `moved`, `changed`, `reached`, `claims_reopened` |
+| `added` | the later map's declarations the earlier map has no declaration of that name for |
+| `changed` | each `{i, change, basis, depended_on_by, claims_reopened}`: `basis` `changes` when the change report lists the declaration (then `change` is its `statement` or `proof`), else `map`, when the two maps' digests of its printed statement (`statement`) or only of its source lines (`source`) differ; `claims_reopened` the claims whose reopened or dropped evidence the report gives this declaration for (the declaration reviewed, or the Lean dependency named) |
+| `moved` | each `{i, from_module, change, basis, claims_reopened}`: the same name in another module, with its change and the claims it reopens, attributed as for `changed`, if it also changed (null and empty otherwise); a moved declaration is not also added and removed |
+| `removed` | each `{name, kind, module, x, y, apart_x, apart_y, cluster}` as the earlier map placed it, `cluster` its label there |
+| `reached` | the declarations that depend on a changed or moved-and-changed declaration in the later map, the changed ones left out |
+| `claims_reopened` | every claim a `changed` or `moved` entry names |
+| `clusters` | per cluster label, `added`, `removed` (by the earlier map's label), `moved` and `changed` |
+
+A build keeps the map's facts of its release beside its evidence record:
+`maps/<evidence id>.json` in the work directory (`machinechecked/atlas-release@1`), with the
+`release`, the cluster labels and, per declaration, `name`, `kind`, `module`, `statement` and
+`source` (the first 16 hexadecimal digits of the SHA-256 of its statement as Lean prints it and
+of its source lines), `x`, `y`, `apart_x`, `apart_y` and `cluster`. The evidence record is
+unchanged by it, and `evidence prune` deletes it with the evidence. `site` writes the
+comparisons from the facts kept, and keeps none of its own; a release built before builds kept
+them has none, and its entry in `atlas_changes` says so.
 
 ## Version map (`prooflens/version-map@1`), derived
 

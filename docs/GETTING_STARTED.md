@@ -601,6 +601,17 @@ panel at a time, and <kbd>Esc</kbd> closes it:
   Latin characters only: any other character in a name is written as "?". The PDF names the
   release and the project's commit in its document information. It is not offered where the
   map is shown inside another page.
+- **Save the map as an image** writes the same page as a PNG: the PDF and the image are drawn
+  from one description of it, so they show the same marks, the same labels in the same places
+  and the same caption. The image is three pixels to a point of the PDF, or fewer so that it
+  stays under nine million pixels, which a phone can make: a map of 5,000 declarations is about
+  2,600 by 3,000 pixels and 10 to 13 MB, made in 3 to 8 seconds in a headless browser drawing
+  in software. In the dark look light adds up in it as on the screen, and its type is in the
+  reader's own faces, so any character the reader shows is written. A mark fainter than a file
+  can hold (one part in eighty in an image, in 250 in a PDF) is drawn at that faintest or left
+  out, by a fixed rule, so that as many are drawn as give the same light. The image names the
+  release and the project's commit in its text chunks, as `machinechecked image` does. It is
+  not offered where the map is shown inside another page.
 - The last two tools are **Present** and the choice between the night sky and paper.
 - Choose a point to open its card: its docstring and statement, its kind, length, module and
   source at the commit the map was computed from, and what it uses (marking the uses in its
@@ -630,6 +641,24 @@ panel at a time, and <kbd>Esc</kbd> closes it:
   the common colour-vision deficiencies in both themes.
 
 The map's code is loaded only when the view opens; a one-file bundle carries it.
+
+The map is shown only with the audit it was built with: its release must be the audit's, and
+the project commit and repository it was made from the audit's (an audit read from elsewhere
+names them in its descriptor). Otherwise the Map view, its table, the presentation view, the PDF
+and `machinechecked image` show no map and say which of the three differs, with both values: a
+status is joined to a declaration by its claim, and a map of another build could put it on a
+declaration this audit never assessed. A map that names no commit, of a project outside Git, is
+shown.
+
+A large map comes in parts. The reader draws it from its first part, which holds the positions
+and the numbers drawn; the names follow in chunks, and a card fetches its own chunk of
+statements; its counts of what a declaration uses and what uses it come from the map's columns.
+Each half of the dependencies is fetched when a list on the card, a highlight, the claim
+colouring or the table first needs it, and the list says so while it loads. Above the map's budget of dependencies, **Every use** is not offered,
+and the panel says why; the tree links and the chosen declaration's dependencies are still
+drawn. A part left from another build (of another release) is refused, and the map says which.
+A test writes a map of 100,000 declarations and a million uses with the engine's writer and
+opens it within 10 seconds.
 
 **Present** (or <kbd>P</kbd>) shows only the map and a caption: the project, its counts of
 declarations and dependencies, and its repository. <kbd>Esc</kbd> leaves. The address keeps it:
@@ -704,8 +733,35 @@ overlap. Each cluster is turned to point away from the middle of the map by the 
 both, so going from one to the other moves it without changing its shape. One new lemma leaves
 every other cluster where it was, in both, unless its own cluster's extent crosses a step;
 inside its cluster, a new lemma that nothing there uses joins the head and can reshuffle it.
-For 100,000 synthetic declarations with 600,000 uses the map takes about 11 seconds and
-480 MB on one core; for 5,000 declarations, under a second.
+**Size.** Measured on synthetic projects with ten uses per declaration, on one core:
+
+| Declarations | Map built in | Memory | Stored as | Loaded first | In all | Opens in the reader | Reader's memory |
+|---|---|---|---|---|---|---|---|
+| 5,000 | under 1 s | 50 MB | one file | 1.3 MB | 1.4 MB | 2.5 s | 26 MB |
+| 100,000 | 19 s | 580 MB | parts | 5.9 MB | 31 MB | 1.5 s | 48 MB |
+| 250,000 | 2 min | 1.4 GB | parts | 15 MB | 82 MB | 3.3 s | 140 MB |
+| 500,000 | 9 min | 2.7 GB | parts | 31 MB | 167 MB | no map: above the limit | |
+| 1,000,000 | 39 min | 5.5 GB | parts | 62 MB | 339 MB | no map: above the limit | |
+
+The reader's times are from opening the Map view to its first drawing, in a headless Chromium
+drawing in software (no graphics card), at 1300 × 860; its memory is the page's JavaScript heap
+with its arrays once the map is open. At 5,000 the map draws every use; at 100,000 its
+million uses are above the budget, so it draws the tree links only, which is why it opens
+sooner. A graphics card draws far faster.
+
+The rows above the limit were made with the limit lifted, to measure them. At 1,000,000
+declarations, counting what each declaration rests on is 38 of the 39 minutes. The reader opens
+that map in 14 s with 375 MB, having loaded its first 62 MB.
+
+A map of more than 20,000 declarations is stored in parts: the reader loads the positions and
+the numbers it colours by first, a chunk of names or of statements when a card needs it, and
+each half of the dependencies when a list on a card or a highlight first needs it; above
+200,000 dependencies it draws the tree links and the selection's dependencies, not all of them
+at once. Above 250,000
+declarations `view` and `build` write no map, and the index says why (`atlas_unavailable`):
+the exact counts of what each declaration rests on and of what rests on it take time that
+grows with the square of the project's size (n²), while every other step of the map grows in
+proportion to it.
 
 **What the project uses outside it.** The map shows the project's own libraries; for each
 declaration it counts the constants outside them that its terms mention. Two settings say

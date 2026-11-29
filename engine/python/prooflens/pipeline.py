@@ -251,7 +251,7 @@ def build(cfg: Config, release: str | None = None, skip_lean: bool = False,
                                 changes, claims=index["claims"]),
                   changes=changes, content=found, work_dir=cfg.out_dir, root=cfg.lean_root,
                   atlas=atlas_facts(cfg, lake, log), atlas_clusters=atlas_clusters(cfg),
-                  atlas_outside=outside_facts(cfg, lake, log))
+                  evidence=eid, atlas_outside=outside_facts(cfg, lake, log))
     for n in (found or {}).get("notes", []):
         log(f"note: {n}")
     log(f"evidence {eid[:12]}  release {rel}  site {site}")
@@ -747,7 +747,8 @@ def write_preview(site: Path, index: dict, chunks: dict, store: dict, pdfs: dict
                   expansions: dict | None = None, changes: dict | None = None,
                   content: dict | None = None, work_dir: Path | None = None,
                   root: Path | None = None, atlas: dict | None = None,
-                  atlas_clusters: list[dict] | None = None, atlas_outside: dict | None = None):
+                  atlas_clusters: list[dict] | None = None, evidence: str | None = None,
+                  atlas_outside: dict | None = None):
     """Write the reader and its data to `site`. Definitions expanded at their applications, and
     a declaration's equations after its first 64, are written on their own
     (`data/expansions/<key>.json`, `mf.split_expansions`), together with `expansions` already
@@ -758,8 +759,10 @@ def write_preview(site: Path, index: dict, chunks: dict, store: dict, pdfs: dict
     these records and the findings in force of the workspaces in `work_dir`, checked against
     the data written (`with_workspace_findings`). `atlas`, the map's facts (`atlas.extract`) or
     why there are none, is written last as `data/atlas.json` (`atlas.write_site`): its main
-    results are read from the data written. `atlas_outside`, the outer ring's facts when it
-    was asked for, is written beside it."""
+    results are read from the data written. With `evidence`, the build's evidence id, the
+    map's facts are kept beside it, for a later release's comparison (`atlas_changes.py`).
+    `atlas_outside`, what the project uses outside it when that was asked for, is written
+    beside the map."""
     given, summarised = index, chunks
     if index.get("mode") != "paper":
         from . import semantic
@@ -814,7 +817,7 @@ def write_preview(site: Path, index: dict, chunks: dict, store: dict, pdfs: dict
     if atlas is not None and index.get("mode") != "paper":
         from . import atlas as atlas_mod
         atlas_mod.write_site(data, index, chunks, atlas, work_dir, root, atlas_clusters, given,
-                             outside=atlas_outside)
+                             changes=changes, evidence=evidence, outside=atlas_outside)
 
 
 def with_workspace_findings(data: Path, written: dict, given: dict, chunks: dict,

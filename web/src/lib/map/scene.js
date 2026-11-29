@@ -109,23 +109,13 @@ class Scene {
     this.base_rgb = new Uint8Array(3 * n);
     // Each declaration's thread to the one it hangs from draws the bursts; every other use is a
     // fainter thread.
-    const tree = [], web = [];
-    for (let i = 0; i < n; i++) {
-      if (A.tree[i] >= 0) tree.push(i, A.tree[i]);
-      for (let e = A.usesOff[i]; e < A.usesOff[i + 1]; e++) { const j = A.usesTo[e]; if (A.tree[j] !== i) web.push(i, j); }
-    }
+    const tree = [];
+    for (let i = 0; i < n; i++) if (A.tree[i] >= 0) tree.push(i, A.tree[i]);
     this.treePairs = Uint32Array.from(tree);
     this.treePos = this.pairPositions(this.treePairs);
-    this.webPairs = Uint32Array.from(web);
-    this.webPos = this.pairPositions(this.webPairs);
-    // In *apart* a long thread, or one that ends at a much-used declaration, is fainter, so that
-    // hubs do not become searchlights.
-    const ap = A.at[1];
-    this.webFade = new Float32Array(web.length / 2);
-    for (let k = 0; k < web.length; k += 2) {
-      const i = web[k], j = web[k + 1];
-      this.webFade[k / 2] = Math.min(1, 9 / (Math.hypot(ap.x[i] - ap.x[j], ap.y[i] - ap.y[j]) + 3)) / (1 + 0.12 * Math.sqrt(A.usedByCount[j]));
-    }
+    this.webBuilt = false;
+    this.webPairs = new Uint32Array(0);
+    this.webFade = new Float32Array(0);
     this.gl.setPoints(this.pos, this.size, this.colors);
     // Spatial index for picking, one for each arrangement: a grid of cells holding the
     // declarations whose points lie in them.
@@ -144,6 +134,45 @@ class Scene {
     // The members of each small cluster, whose label must not hide them.
     this.small = A.clusters.map((c) => (c.size <= SMALL ? [] : null));
     for (let i = 0; i < n; i++) this.small[A.cluster[i]]?.push(i);
+  }
+
+  // Every use that is not a tree link: a thread each, once the map has its dependencies (a map
+  // in parts fetches them later, lib/map/parts.js).
+  webThreads() {
+    const A = this.A, web = [];
+    this.webBuilt = true;
+    if (A.hasUses) {
+      for (let i = 0; i < A.n; i++) {
+        for (let e = A.usesOff[i]; e < A.usesOff[i + 1]; e++) { const j = A.usesTo[e]; if (A.tree[j] !== i) web.push(i, j); }
+      }
+    }
+    this.webPairs = Uint32Array.from(web);
+    // In *apart* a long thread, or one that ends at a much-used declaration, is fainter, so that
+    // hubs do not become searchlights.
+    const ap = A.at[1];
+    this.webFade = new Float32Array(web.length / 2);
+    for (let k = 0; k < web.length; k += 2) {
+      const i = web[k], j = web[k + 1];
+      this.webFade[k / 2] = Math.min(1, 9 / (Math.hypot(ap.x[i] - ap.x[j], ap.y[i] - ap.y[j]) + 3)) / (1 + 0.12 * Math.sqrt(A.usedByCount[j]));
+    }
+  }
+
+  // What a map in parts has just received: its dependencies (which size the points and give the
+  // threads between them), or its names (which the labels show).
+  partArrived(what) {
+    if (what === "used_by") {
+      // The count of each declaration's users sizes its point (when the first part had none).
+      for (let i = 0; i < this.A.n; i++) this.size[i] = this.radius(i);
+      this.gl.setPoints(this.pos, this.size, this.colors);
+      this.webBuilt = false;
+      this.recolor();
+    } else if (what === "uses") {
+      this.webBuilt = false;
+      this.recolor();
+    } else if (what === "names") {
+      // Only the labels change: placed again, without drawing the map again.
+      if (!this.labelFrame && !this.frame) this.labelFrame = requestAnimationFrame(() => { this.labelFrame = 0; this.placeLabels(); });
+    }
   }
 
   // A point's radius in map units (the layout's units, #815): by how many declarations use it.
@@ -253,6 +282,7 @@ class Scene {
       const t = this.dark ? 58 : 70;
       this.gl.setLines("tree", this.pairPositions(this.treePairs), lines(this.treePairs, (i) => TREE_W * t * this.pres[i]));
     } else this.gl.clearLines("tree");
+    if (s.edges && !hl && this.A.hasUses && !this.webBuilt) this.webThreads();
     if (s.edges && !hl) {
       // Together, an even 3.5% (9 of 255 in the dark); apart, brighter but fading with length
       // and with how much the far end is used.
@@ -679,7 +709,7 @@ class Scene {
     if (s.labels) {
       // The starred main result, to the right of its star; on the left when the right would run
       // off the map or under a panel.
-      if (A.star != null) {
+      if (A.star != null && A.name[A.star] != null) {
         const i = A.star, [x, y] = this.toScreen(i), font = `600 13.5px ${this.fonts.serif}`;
         const w = this.measure(A.short[i], font) + 2, h = 16;
         const free = (l) => l >= 4 && l + w <= this.w - 4 &&
@@ -730,7 +760,7 @@ class Scene {
         const font = `400 9.5px ${this.fonts.mono}`;
         for (const i of seen) {
           if (names >= MAX_NAMES) break;
-          if (i === A.star) continue;
+          if (i === A.star || A.name[i] == null) continue;
           const [x, y] = this.toScreen(i), r = this.pxRadius(i) + 5, w = this.measure(A.short[i], font) + 2;
           // To the right of its point; on the left when that runs off the map or under a panel.
           const right = x + r + w <= this.w - 4 && !(this.obstacles || []).some((o) => x + r < o.r && x + r + w > o.l && y - 7 < o.b && y + 7 > o.t);
@@ -761,7 +791,7 @@ class Scene {
   }
 
   destroy() {
-    cancelAnimationFrame(this.frame); cancelAnimationFrame(this.anim);
+    cancelAnimationFrame(this.frame); cancelAnimationFrame(this.anim); cancelAnimationFrame(this.labelFrame);
     this.ro.disconnect();
     for (const off of this.offs || []) off();
     this.gl.destroy();

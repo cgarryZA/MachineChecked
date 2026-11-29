@@ -25,6 +25,7 @@ from __future__ import annotations
 import hashlib
 import math
 import re
+import shutil
 from collections import Counter, defaultdict, deque
 from pathlib import Path
 
@@ -755,8 +756,8 @@ class Graph:
     """The folded graph of the map's records, with its measures: what a document is computed
     from, and what the main results can be changed on without asking Lean again."""
 
-    def __init__(self, records: list[dict]):
-        f = fold(records)
+    def __init__(self, records: list[dict], folded=None):
+        f = folded if folded is not None else fold(records)
         self.fold = f
         self.n = n = len(f.names)
         self.uses = [sorted(f.statement[i] | f.value[i]) for i in range(n)]
@@ -942,6 +943,99 @@ def document(records: list[dict], *, release: str | None, project: dict, tool: d
 
 
 
+# -- the split form ----------------------------------------------------------------------------
+
+SPLIT_FROM = 20000
+CHUNK = 4096
+ALL_EDGES_LIMIT = 200000
+EDGE_BUDGET_REASON = ("Above 200,000 dependencies the reader draws the tree links and the "
+                      "selection's dependencies only: drawing every dependency at once would "
+                      "make the map too slow to move.")
+DRAWN = ("x", "y", "apart_x", "apart_y", "cluster", "kind", "tree", "depended_on_by", "steps",
+         "depth", "users")
+# Counts the split form adds, from the edges it moves out of the first part: `users` in the
+# first part, `direct_uses` with the other columns. The single form has the edges themselves.
+DERIVED = ("users", "direct_uses")
+PARTS = "data/atlas"
+MAP_LIMIT = 250000
+
+
+def too_large(n: int) -> str:
+    """Why a project of `n` declarations gets no map."""
+    return (f"The map was not computed: the project has {n:,} declarations, more than the "
+            f"{MAP_LIMIT:,} a map is made for. Counting what each declaration rests on takes "
+            "time that grows with the square of the project's size.")
+
+
+def split(doc: dict, text: dict, chunk: int = CHUNK) -> tuple[dict, dict, dict[str, dict]]:
+    """The split form of a single-form atlas document and its text document: the document a
+    reader loads first (the drawing columns, and everything of the single form but the other
+    columns, the names and the edges), the text document's index of its chunks, and the parts,
+    by published path. Every array keeps its meaning; only where it is stored changes."""
+    d = doc["declarations"]
+    n = len(d["name"])
+    rel = doc.get("release")
+    starts = range(0, n, chunk)
+    parts: dict[str, dict] = {}
+    names = []
+    for k, a in enumerate(starts):
+        path = f"{PARTS}/names/{k}.json"
+        parts[path] = {"release": rel, "from": a, "name": d["name"][a:a + chunk],
+                       "private": d["private"][a:a + chunk]}
+        names.append(path)
+    uo, bo = doc["edges"]["uses"]["offsets"], doc["edges"]["used_by"]["offsets"]
+    d = {**d, "users": [bo[i + 1] - bo[i] for i in range(n)],
+         "direct_uses": [uo[i + 1] - uo[i] for i in range(n)]}
+    parts[f"{PARTS}/columns.json"] = {"release": rel, **{
+        k: v for k, v in d.items() if k not in DRAWN and k not in ("name", "private")}}
+    parts[f"{PARTS}/uses.json"] = {"release": rel, **doc["edges"]["uses"]}
+    parts[f"{PARTS}/used-by.json"] = {"release": rel, **doc["edges"]["used_by"]}
+    first = {k: v for k, v in doc.items() if k != "edges"}
+    first.update(
+        form="split", declarations={k: d[k] for k in DRAWN},
+        parts={"chunk": chunk, "columns": f"{PARTS}/columns.json", "names": names,
+               "uses": f"{PARTS}/uses.json", "used_by": f"{PARTS}/used-by.json"},
+        edge_budget={"all_edges_limit": ALL_EDGES_LIMIT, "reason": EDGE_BUDGET_REASON})
+    files = []
+    for k, a in enumerate(starts):
+        path = f"{PARTS}/text/{k}.json"
+        parts[path] = {"release": rel, "from": a, **{f: text[f][a:a + chunk]
+                                     for f in ("statement", "statement_cut", "doc")}}
+        files.append(path)
+    text_index = {"schema": TEXT_SCHEMA, "form": "split", "release": text.get("release"),
+                  "chunk": chunk, "files": files}
+    return first, text_index, parts
+
+
+def joined(doc: dict, read) -> dict:
+    """The single form of an atlas document `doc` of either form; `read(path)` reads a part by
+    its published path. Raises ValueError for a part of another release."""
+    if doc.get("form") != "split":
+        return doc
+
+    def part(path: str) -> dict:
+        got = read(path)
+        if got.get("release") != doc.get("release"):
+            raise ValueError(f"{path} is of release {got.get('release')}, not of the map's "
+                             f"release {doc.get('release')}: build the site again")
+        return {k: v for k, v in got.items() if k != "release"}
+
+    p = doc["parts"]
+    decl = dict(doc["declarations"])
+    decl.update(part(p["columns"]))
+    decl["name"], decl["private"] = [], []
+    for path in p["names"]:
+        names = part(path)
+        decl["name"] += names["name"]
+        decl["private"] += names["private"]
+    for k in DERIVED:
+        decl.pop(k, None)
+    out = {k: v for k, v in doc.items() if k not in ("parts", "edge_budget")}
+    out.update(form="single", declarations=decl,
+               edges={"uses": part(p["uses"]), "used_by": part(p["used_by"])})
+    return out
+
+
 # -- the site data -----------------------------------------------------------------------------
 
 ACCEPTED = "formal.accepted"
@@ -1026,22 +1120,36 @@ def main_choices(data: Path, index: dict, chunks: dict[str, dict], work_dir: Pat
 def write_site(data: Path, index: dict, chunks: dict[str, dict], facts: dict | None,
                work_dir: Path | None = None, root: Path | None = None,
                clusters: list[dict] | None = None, given: dict | None = None,
+               changes: dict | None = None, evidence: str | None = None,
                outside: dict | None = None) -> None:
     """Write the map of the build into its site data `data` (`atlas.json`, `atlas-text.json`)
     and name it in `index.json` (`atlas`), or, when `facts` says why there is none
     (`unavailable`), say so there (`atlas_unavailable`). `index` is the index as written and
     `given` the caller's copy; both get the key. Nothing is written when `facts` is None.
-    `outside`, the facts of what the project uses outside it when neighbouring libraries are
-    named or the outer ring is asked for (`pipeline.outside_facts`), is written beside the map
-    (`atlas-outside.json`, listed as `atlas_outside`), or why there is none
-    (`atlas_outside_unavailable`); the map itself is the same either way."""
+    With `evidence`, the build's evidence id, the map's facts are kept beside it in `work_dir`
+    (`atlas_changes.save`); with `changes`, the change report of the release before, the map's
+    comparisons with that release and the earlier ones are written as well
+    (`atlas_changes.pairs`, `data/atlas-changes/<k>.json`), listed as `atlas_changes` with,
+    for a release that cannot be compared, why. `outside`, the facts of what the project uses
+    outside it when neighbouring libraries are named or the outer ring is asked for
+    (`pipeline.outside_facts`), is written beside the map (`atlas-outside.json`, listed as
+    `atlas_outside`), or why there is none (`atlas_outside_unavailable`); the map itself is the
+    same either way."""
+    from . import atlas_changes as ac
     from .schemas import validate
     from .util import write_json
     if facts is None:
         return
     keys: dict = {}
+    shutil.rmtree(data / "atlas", ignore_errors=True)
+    for stale in ("atlas.json", "atlas-text.json", "atlas-outside.json"):
+        (data / stale).unlink(missing_ok=True)
+    folded = None if facts.get("unavailable") else fold(facts["records"])
+    n = len(folded.names) if folded is not None else 0
     if facts.get("unavailable"):
         keys["atlas_unavailable"] = facts["unavailable"]
+    elif n > MAP_LIMIT:
+        keys["atlas_unavailable"] = too_large(n)
     else:
         from .deps import _tool_version
         proj = index.get("project") or {}
@@ -1050,7 +1158,7 @@ def write_site(data: Path, index: dict, chunks: dict[str, dict], facts: dict | N
                   if isinstance(c, dict) and c.get("id")]
         order = {c["id"]: i for i, c in enumerate(index.get("claims") or [])}
         claims.sort(key=lambda c: order.get(c["id"], len(order)))
-        g = Graph(facts["records"])
+        g = Graph(facts["records"], folded)
         doc, text = document(
             facts["records"], release=index.get("release"),
             project={"name": proj.get("name"), "commit": proj.get("commit"),
@@ -1062,23 +1170,54 @@ def write_site(data: Path, index: dict, chunks: dict[str, dict], facts: dict | N
             claims=claims, clusters=clusters, constants=facts.get("constants"), graph=g)
         validate(doc, "atlas")
         validate(text, "atlas-text")
+        # The kept facts and the comparisons read the single form, before any split: the split
+        # moves columns they read (`module`) out of the first part.
+        snap = ac.snapshot(doc, g.fold.names, g.fold.records, facts.get("statements"), root)
+        if evidence and work_dir is not None:
+            ac.save(work_dir, evidence, snap)
+        if changes is not None and work_dir is not None:
+            entries = []
+            for k, (rel, rep, why) in enumerate(ac.pairs(work_dir, index.get("release"),
+                                                         changes)):
+                old = ac.load(work_dir, (rep.get("from") or {}).get("evidence")) if rep else None
+                if why is None and old is None:
+                    why = ac.NO_MAP.format(release=rel)
+                if why is not None:
+                    entries.append({"from": rel, "unavailable": why})
+                    continue
+                cmp = ac.compare(old, snap, doc, g.find, g.users, rep)
+                validate(cmp, "atlas-changes")
+                write_json(data / "atlas-changes" / f"{k}.json", cmp, indent=None)
+                entries.append({"from": rel, "path": f"{ac.DIR}/{k}.json"})
+            if entries:
+                keys["atlas_changes"] = entries
+        if outside is not None:
+            # From the single form too: a map stored in parts leaves this part its own file.
+            from . import atlas_outside as ao
+            part = ({"unavailable": outside["unavailable"]} if outside.get("unavailable")
+                    else ao.document(outside["records"], g.find, g.n, doc,
+                                     outside.get("neighbours"), outside.get("ring", True)))
+            if part.get("unavailable"):
+                keys["atlas_outside_unavailable"] = part["unavailable"]
+            else:
+                validate(part, "atlas-outside")
+                write_json(data / "atlas-outside.json", part, indent=None)
+                keys["atlas_outside"] = ao.FILE
+        if n > SPLIT_FROM:
+            doc, text, parts = split(doc, text, CHUNK)
+            validate(doc, "atlas")
+            validate(text, "atlas-text")
+            for path, part in parts.items():
+                write_json(data / Path(path).relative_to("data"), part, indent=None)
         write_json(data / "atlas.json", doc, indent=None)
         write_json(data / "atlas-text.json", text, indent=None)
         keys["atlas"] = "data/atlas.json"
-        if outside is not None:
-            from . import atlas_outside as ao
-            ring = ({"unavailable": outside["unavailable"]} if outside.get("unavailable")
-                    else ao.document(outside["records"], g.find, g.n, doc,
-                                     outside.get("neighbours"), outside.get("ring", True)))
-            if ring.get("unavailable"):
-                keys["atlas_outside_unavailable"] = ring["unavailable"]
-            else:
-                validate(ring, "atlas-outside")
-                write_json(data / "atlas-outside.json", ring, indent=None)
-                keys["atlas_outside"] = ao.FILE
-    index.update(keys)
-    if given is not None:
-        given.update(keys)
+    for d in (index, given):
+        if d is not None:
+            for k in ("atlas", "atlas_unavailable", "atlas_changes", "atlas_outside",
+                      "atlas_outside_unavailable"):
+                d.pop(k, None)
+            d.update(keys)
     validate(index, "manifest-index")
     write_json(data / "index.json", index, indent=None)
 
@@ -1143,7 +1282,12 @@ def measures(data: Path, name: str | None = None, unused: bool = False, top: str
     if not index.get("atlas"):
         raise AtlasMissing(index.get("atlas_unavailable") or
                            "the last build wrote no map: run `machinechecked build` again")
-    doc = read_json(data / Path(index["atlas"]).relative_to("data"))
+    try:
+        doc = joined(read_json(data / Path(index["atlas"]).relative_to("data")),
+                     lambda path: read_json(data / Path(path).relative_to("data")))
+    except (OSError, ValueError) as e:
+        raise AtlasMissing(f"the map's files cannot be read ({e}): build the site again") \
+            from None
     d = doc["declarations"]
     names = d["name"]
     n = len(names)

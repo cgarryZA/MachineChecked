@@ -384,14 +384,18 @@ def chunks_ids(chunks: dict) -> list[str]:
 
 
 def public_map(cfg: Config, data: Path, release: str, paper: str | None,
-               claims: set[str]) -> dict:
+               claims: set[str], with_changes: bool = False) -> dict:
     """Write the map of the formalisation (`atlas.json`, `atlas-text.json`) into the export's
     data `data`, and return the index's key for it: `atlas`, or why there is none
     (`atlas_unavailable`). A map prints every declaration's name, statement and docstring: it is
     published only when every paper publishes its Lean (a declaration's name is Lean text),
     and only in an export of the whole audit, or of its one paper. It is the map the build
-    wrote for this release; its claims are those the export publishes. Its outer ring, when the
-    build wrote one, goes with it (`atlas-outside.json`)."""
+    wrote for this release, with every part of a map stored in parts; its claims are those the
+    export publishes. What the project uses outside it, when the build wrote it, goes with it
+    (`atlas-outside.json`). With `with_changes` (the export carries `changes.json`), the map's
+    comparison with the release before goes with it, naming only the claims the export
+    publishes, or the reason the build gave for having none; the comparisons with older
+    releases stay out of an export."""
     from .util import read_json
     if not all(p.publish.lean for p in cfg.papers):
         return {"atlas_unavailable": NO_LEAN_MAP}
@@ -411,10 +415,23 @@ def public_map(cfg: Config, data: Path, release: str, paper: str | None,
             f"The map of release {release} is not in the working directory: run "
             f"`machinechecked site --release {release}` or build again, then export.")}
     doc = {**doc, "claims": [c for c in doc.get("claims") or [] if c["id"] in claims]}
+    parts = []
+    if doc.get("form") == "split":
+        # A map stored in parts goes with every part, each as the build wrote it.
+        p = doc["parts"]
+        parts = [*p["names"], p["columns"], p["uses"], p["used_by"], *(text.get("files") or [])]
+        try:
+            copies = {path: read_json(site.parent / path) for path in parts}
+        except (OSError, ValueError):
+            return {"atlas_unavailable": (
+                f"The parts of the map of release {release} are not all in the working "
+                f"directory: run `machinechecked site --release {release}`, then export.")}
+        for path, part in copies.items():
+            write_json(data.parent / path, part, indent=None)
     write_json(data / "atlas.json", doc, indent=None)
     write_json(data / "atlas-text.json", text, indent=None)
     keys = {"atlas": "data/atlas.json"}
-    # The outer ring goes with the map, and only with it.
+    # What the project uses outside it goes with the map, and only with it.
     try:
         ring = read_json(site / "atlas-outside.json") if index.get("atlas_outside") else None
     except (OSError, ValueError):
@@ -424,6 +441,29 @@ def public_map(cfg: Config, data: Path, release: str, paper: str | None,
         keys["atlas_outside"] = index["atlas_outside"]
     elif index.get("atlas_outside_unavailable"):
         keys["atlas_outside_unavailable"] = index["atlas_outside_unavailable"]
+    if not with_changes:
+        return keys
+    # Only the comparison with the release before, whose change summary the export carries.
+    first = (index.get("atlas_changes") or [None])[0]
+    if not first:
+        return keys
+    if first.get("unavailable"):
+        keys["atlas_changes"] = [first]
+        return keys
+    try:
+        cmp = read_json(site.parent / first["path"])
+    except (OSError, ValueError, KeyError):
+        return keys
+    if cmp.get("release") != release:
+        return keys
+    cmp["changed"] = [{**c, "claims_reopened": [k for k in c["claims_reopened"] if k in claims]}
+                      for c in cmp["changed"]]
+    cmp["moved"] = [{**m, "claims_reopened": [k for k in m["claims_reopened"] if k in claims]}
+                    for m in cmp["moved"]]
+    cmp["claims_reopened"] = [k for k in cmp["claims_reopened"] if k in claims]
+    cmp["counts"]["claims_reopened"] = len(cmp["claims_reopened"])
+    write_json(data.parent / first["path"], cmp, indent=None)
+    keys["atlas_changes"] = [first]
     return keys
 
 
@@ -550,7 +590,8 @@ def export(cfg: Config, out: Path, release: str | None = None,
                                      "lean": c["lean"] if pub.lean else []})
     write_json(data / "search.json", pub_search, indent=None)
     # The map of the formalisation, as the build wrote it, within the publication settings.
-    pidx.update(public_map(cfg, data, relrec["release"], paper, set(chunks_ids(chunks))))
+    pidx.update(public_map(cfg, data, relrec["release"], paper, set(chunks_ids(chunks)),
+                           with_changes=doc is not None))
     write_json(data / "index.json", pidx, indent=None)
     if found:
         content_mod.write(data, found)

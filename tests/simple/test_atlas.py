@@ -489,3 +489,47 @@ def test_a_lake_project_with_no_paper_gets_the_map_alone(tmp_path, monkeypatch, 
     assert doc["main_results"]["basis"] == "tool"
     assert {"Plain.odd_add_odd", "Plain.oddSum_eq_sq"} <= set(doc["declarations"]["name"])
     assert (root / ".machinechecked" / "site" / "audit.json").exists()
+
+
+@needs_lean
+def test_a_large_map_is_written_in_parts_and_reads_the_same(toy_built, tmp_path, monkeypatch):
+    """Above the threshold the site's map is written in parts (here the threshold and the
+    chunk are lowered to the toy's size); `inspect --all` reads it as it reads the single form,
+    and writing a small map again removes the parts."""
+    import json
+    from prooflens import atlas
+    root, _, cfg = toy_built
+    data = cfg.out_dir / "site" / "data"
+    copy = tmp_path / "data"
+    shutil.copytree(data, copy)
+    index = json.loads((copy / "index.json").read_text())
+    chunks = {f.name: json.loads(f.read_text()) for f in (copy / "claims").glob("*.json")}
+    facts = atlas.site_facts(cfg.lean_root, cfg.out_dir / "build")
+    n = len(json.loads((data / "atlas.json").read_text())["declarations"]["name"])
+    atlas.write_site(copy, index, chunks, facts, cfg.out_dir, cfg.lean_root)
+    single, single_one = atlas.measures(copy), atlas.measures(copy, "Toy.triangle")
+    monkeypatch.setattr(atlas, "SPLIT_FROM", 2)
+    monkeypatch.setattr(atlas, "CHUNK", max(1, n // 3))
+    atlas.write_site(copy, index, chunks, facts, cfg.out_dir, cfg.lean_root)
+    first = json.loads((copy / "atlas.json").read_text())
+    assert first["form"] == "split" and "edges" not in first
+    assert set(first["declarations"]) == set(atlas.DRAWN)
+    assert len(first["parts"]["names"]) >= 3
+    assert all((copy.parent / p).is_file() for p in
+               [*first["parts"]["names"], first["parts"]["columns"], first["parts"]["uses"],
+                first["parts"]["used_by"]])
+    text = json.loads((copy / "atlas-text.json").read_text())
+    assert text["form"] == "split" and all((copy.parent / p).is_file() for p in text["files"])
+    assert json.loads((copy / "index.json").read_text())["atlas"] == "data/atlas.json"
+    assert atlas.measures(copy) == single
+    assert atlas.measures(copy, "Toy.triangle") == single_one
+    monkeypatch.undo()
+    atlas.write_site(copy, index, chunks, facts, cfg.out_dir, cfg.lean_root)
+    assert json.loads((copy / "atlas.json").read_text())["form"] == "single"
+    assert not (copy / "atlas").exists()
+    monkeypatch.setattr(atlas, "MAP_LIMIT", n - 1)
+    atlas.write_site(copy, index, chunks, facts, cfg.out_dir, cfg.lean_root)
+    why = json.loads((copy / "index.json").read_text())["atlas_unavailable"]
+    assert f"has {n:,} declarations" in why and not (copy / "atlas.json").exists()
+    with pytest.raises(atlas.AtlasMissing, match="more than"):
+        atlas.measures(copy)

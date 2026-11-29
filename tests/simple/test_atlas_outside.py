@@ -259,6 +259,15 @@ def test_the_ring_of_a_project_that_uses_a_library(tmp_path, monkeypatch, capsys
     assert json.loads((data / "index.json").read_text())["atlas_outside"]
     if toolchain != "leanprover/lean4:v4.32.0":
         return
+    # A map stored in parts leaves this part its own file, the same as with the single form.
+    from prooflens import atlas as atlas_mod
+    monkeypatch.setattr(atlas_mod, "SPLIT_FROM", 2)
+    monkeypatch.setattr(atlas_mod, "CHUNK", 8)
+    code, out = run_cli(monkeypatch, capsys, proj, "build")
+    assert code == 0, out.err
+    assert json.loads((data / "atlas.json").read_text())["form"] == "split"
+    assert json.loads((data / "atlas-outside.json").read_text()) == ring
+    monkeypatch.undo()
     # A request that fails gives the map without the ring, and says why.
     from prooflens import facts, simple
     real = simple.probe_modules
