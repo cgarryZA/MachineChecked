@@ -32,8 +32,11 @@ export function split(doc, text, chunk = 4096, { limit = ALL_EDGES_LIMIT } = {})
   parts[`${PARTS}/uses.json`] = { release: rel, ...doc.edges.uses };
   parts[`${PARTS}/used-by.json`] = { release: rel, ...doc.edges.used_by };
   const { edges, ...rest } = doc;
+  // How many declarations use each one directly, and how many it uses directly.
+  const count = (off) => Array.from({ length: n }, (_, i) => off[i + 1] - off[i]);
+  parts[`${PARTS}/columns.json`].direct_uses = count(doc.edges.uses.offsets);
   const first = {
-    ...rest, form: "split", declarations: Object.fromEntries(DRAWN.map((k) => [k, d[k]])),
+    ...rest, form: "split", declarations: { ...Object.fromEntries(DRAWN.map((k) => [k, d[k]])), users: count(doc.edges.used_by.offsets) },
     parts: { chunk, columns: `${PARTS}/columns.json`, names, uses: `${PARTS}/uses.json`, used_by: `${PARTS}/used-by.json` },
     edge_budget: { all_edges_limit: limit, reason: EDGE_BUDGET_REASON },
   };

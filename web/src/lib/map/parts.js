@@ -63,13 +63,16 @@ export class Parts {
     });
   }
 
-  edges() {
-    if (!this.split || this.A.hasEdges) return Promise.resolve();
-    const p = this.A.doc.parts;
-    return Promise.all([this.part(p.uses, "dependencies"), this.part(p.used_by, "dependencies")]).then(([u, b]) => {
-      if (!this.A.hasEdges) { this.A.setEdges(u, b); this.onChange("edges"); }
+  // One half of the dependencies (`uses` or `used_by`), or both.
+  half(which) {
+    const A = this.A;
+    if (!this.split || (which === "uses" ? A.hasUses : A.hasUsedBy)) return Promise.resolve();
+    return this.part(A.doc.parts[which], "dependencies").then((d) => {
+      if (which === "uses" && !A.hasUses) { A.setUses(d); this.onChange("uses"); }
+      if (which === "used_by" && !A.hasUsedBy) { A.setUsedBy(d); this.onChange("used_by"); }
     });
   }
+  edges() { return Promise.all([this.half("uses"), this.half("used_by")]); }
 
   // The Lean text of declaration `i`: one chunk of statements and docstrings.
   text(T, i) {

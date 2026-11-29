@@ -1011,7 +1011,7 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
   // refuses drawing every dependency at once.
   const BIG = splitSite("split-big", { declarations: 100000, seed: 11, limit: 150000 });
   const OPENS_WITHIN = 10000;
-  await check(`a map of 100,000 declarations in parts opens within ${OPENS_WITHIN / 1000} s, and a card fetches one chunk of statements`, 1300, async (pg) => {
+  await check(`a map of 100,000 declarations in parts opens within ${OPENS_WITHIN / 1000} s, and a card fetches one chunk of statements and no dependency`, 1300, async (pg) => {
     const asked = [];
     pg.on("request", (r) => asked.push(new URL(r.url()).pathname));
     const t0 = Date.now();
@@ -1028,7 +1028,7 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
     // Choosing a declaration fetches exactly one chunk of statements: its own.
     await pg.keyboard.press("Escape");
     const [i, x, y] = await scene(pg, (s) => {
-      const c = s.inView(), k = c[Math.floor(c.length / 2)], [px, py] = s.toScreen(k);
+      const c = s.inView().filter((j) => s.A.usedByCount[j] > 0 && s.A.usedByCount[j] < 400), k = c[Math.floor(c.length / 2)], [px, py] = s.toScreen(k);
       return [s.pick(px, py), px, py];
     });
     const before = asked.length, box = await pg.locator(".map-canvas").boundingBox();
@@ -1037,9 +1037,20 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
     assert.equal(await card(pg).getAttribute("data-decl"), BIG.atlas.declarations.name[i]);
     const texts = asked.slice(before).filter((u) => u.includes("/data/atlas/text/"));
     assert.deepEqual(texts.map((u) => u.split("/").pop()), [`${Math.floor(i / 4096)}.json`]);
-    // Its uses are a highlight of the selection only.
-    await card(pg).locator("[data-act=uses]").click();
-    await pg.waitForFunction(() => document.querySelector(".map-canvas").__scene.state.highlight);
+    // The card fetches no dependency: its counts come from the map's columns.
+    const deps = () => asked.filter((u) => /\/data\/atlas\/(uses|used-by)\.json$/.test(u)).map((u) => u.split("/").pop());
+    assert.deepEqual(deps(), []);
+    const users = BIG.first.declarations.users[i];
+    assert.equal((await card(pg).locator("[data-act=users] em").textContent()).trim(), users ? users.toLocaleString("en-US") : "none");
+    // Opening what uses it fetches that half of the dependencies, once, and lists them.
+    assert.ok(users > 0, "a declaration something uses");
+    {
+      await card(pg).locator("[data-act=users]").click();
+      await card(pg).locator("[data-list=users] li").first().waitFor({ timeout: 20000 });
+      assert.equal(await card(pg).locator("[data-list=users] li").count(), Math.min(users, 400));
+      assert.deepEqual(deps(), ["used-by.json"]);
+      await pg.waitForFunction(() => document.querySelector(".map-canvas").__scene.state.highlight?.nodes?.length);
+    }
   });
 }
 

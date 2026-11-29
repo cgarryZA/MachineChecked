@@ -101,14 +101,16 @@
   // A large map comes in parts (lib/map/parts.js): its first part is drawn at once; the names
   // follow in chunks, and the rest is fetched when first needed. `got` counts what has arrived.
   let parts = null, got = $state(0), gotEdges = $state(0), partError = $state(null);
+  const edgesGot = $derived(gotEdges);
   const partFailed = (e) => { partError = String(e.message || e); };
   loadAtlas(untrack(() => index)).then((doc) => {
     const a = new code.Atlas(doc);
     if (a.split) {
-      parts = new code.Parts(a, loadAtlasPart, (what) => { if (what === "edges") gotEdges++; else got++; scene?.partArrived(what); });
+      parts = new code.Parts(a, loadAtlasPart, (what) => { if (what === "uses" || what === "used_by") gotEdges++; else got++; scene?.partArrived(what); });
       parts.names().catch(partFailed);
+      // Within the budget every use is drawn, which needs the uses; above it they wait.
       if (!parts.edgeBudget.all) edges = false;
-      else parts.edges().catch(partFailed);
+      else parts.half("uses").catch(partFailed);
       loadAtlasPart(doc.text).then((t) => {
         if (t && t.release !== doc.release) throw new Error(`The map's Lean text belongs to release ${t.release}, not to this map's release ${doc.release}: it was left from another build. Build the site again.`);
         text = t ? new code.AtlasText(t, a.n) : null; textError = t ? null : "This map does not carry the Lean text.";
@@ -119,7 +121,7 @@
   // Everything a card shows about declaration `i`: in a map in parts, its chunk of names and of
   // Lean text, the other columns and the dependencies.
   const readyFor = (i) => (!parts || i < 0 ? Promise.resolve()
-    : Promise.all([parts.nameOf(i), parts.columns(), parts.edges(), text ? parts.text(text, i) : null]));
+    : Promise.all([parts.nameOf(i), parts.columns(), text ? parts.text(text, i) : null]));
   const budget = $derived(parts ? parts.edgeBudget : { all: true });
 
   // The colours follow the reader's theme and width.
@@ -155,7 +157,11 @@
   // it. With none, the claim colouring is not offered.
   // (A map in parts fetches its dependencies when the claim colouring or a claim is shown, to
   // mark what the claims' declarations rest on.)
-  $effect(() => { if (parts && (mode === "claim" || claimFor)) untrack(() => parts.edges().catch(partFailed)); });
+  $effect(() => {
+    if (!parts) return;
+    const want = act ? [code.Atlas.HALF[act]] : mode === "claim" || claimFor ? ["uses", "used_by"] : [];
+    untrack(() => Promise.all(want.map((h) => parts.half(h))).catch(partFailed));
+  });
   const join = $derived(A && gotEdges >= 0 ? new code.ClaimJoin(A, (id) => { const c = index.claims?.find((x) => x.id === id); return c ? shownClaim(c) : null; }) : null);
   const MODES = $derived(ALL_MODES.filter(([m]) => m !== "claim" || join?.any));
   $effect(() => { if (join && !join.any && mode === "claim") mode = "cluster"; });
@@ -301,7 +307,7 @@
   let asked = 0;
   function select(i, fly, focusCard = false) {
     // A map in parts first fetches what the card shows; the latest choice wins.
-    if (parts && i >= 0 && !(A.name[i] != null && A.hasColumns && A.hasEdges && (!text || text.has(i)))) {
+    if (parts && i >= 0 && !(A.name[i] != null && A.hasColumns && (!text || text.has(i)))) {
       const mine = ++asked;
       said = "Loading the declaration…";
       readyFor(i).then(() => { if (mine === asked) select(i, fly, focusCard); }, partFailed);
@@ -339,7 +345,9 @@
   function setAct(a) {
     act = act === a ? null : a;
     remember();
-    if (act && selected >= 0 && !table) tick().then(() => { if (highlight?.nodes?.length) scene?.fitTo([selected, ...highlight.nodes]); });
+    const fit = () => { if (act && highlight?.nodes?.length) scene?.fitTo([selected, ...highlight.nodes]); };
+    // (A map in parts fetches its dependencies first, and fits once they are here.)
+    if (act && selected >= 0 && !table) (parts ? parts.half(code.Atlas.HALF[act]) : Promise.resolve()).then(() => tick()).then(fit, partFailed);
   }
   const hrefOf = (j) => link(j, null);
 
@@ -558,7 +566,7 @@
 
     <div class="col right" class:gone={!!present} bind:this={right}>
       {#if selected >= 0}
-        <MapCard {A} {index} {text} {textError} i={selected} {act} {setAct} {hrefOf} {swatch} {basis} {join} {claimHref}
+        <MapCard {A} {index} {text} {textError} i={selected} {act} {setAct} {hrefOf} {swatch} {basis} {join} {claimHref} {edgesGot}
           {table} go={(j) => select(j, true, true)} close={() => select(-1, false)} />
       {:else if claimFor}
         <section class="card claim-focus" aria-label="Claim shown on the map" data-claim={claimFor}>

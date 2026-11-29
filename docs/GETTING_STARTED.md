@@ -631,6 +631,17 @@ panel at a time, and <kbd>Esc</kbd> closes it:
 
 The map's code is loaded only when the view opens; a one-file bundle carries it.
 
+A large map comes in parts. The reader draws it from its first part, which holds the positions
+and the numbers drawn; the names follow in chunks, and a card fetches its own chunk of
+statements; its counts of what a declaration uses and what uses it come from the map's columns.
+Each half of the dependencies is fetched when a list on the card, a highlight, the claim
+colouring or the table first needs it, and the list says so while it loads. Above the map's budget of dependencies, **Every use** is not offered,
+and the panel says why; the tree links and the chosen declaration's dependencies are still
+drawn. A part left from another build (of another release) is refused, and the map says which.
+A map of 100,000 declarations opens in about two seconds, and a test holds it to 10 seconds.
+These times were taken in a headless browser drawing in software, with no graphics card: there a
+frame of 100,000 points takes under a second, and a graphics card draws it far faster.
+
 **Present** (or <kbd>P</kbd>) shows only the map and a caption: the project, its counts of
 declarations and dependencies, and its repository. <kbd>Esc</kbd> leaves. The address keeps it:
 `&present` with the caption, `&present=bare` without. To save that view as a picture for a paper,

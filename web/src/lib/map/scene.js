@@ -113,7 +113,9 @@ class Scene {
     for (let i = 0; i < n; i++) if (A.tree[i] >= 0) tree.push(i, A.tree[i]);
     this.treePairs = Uint32Array.from(tree);
     this.treePos = this.pairPositions(this.treePairs);
-    this.webThreads();
+    this.webBuilt = false;
+    this.webPairs = new Uint32Array(0);
+    this.webFade = new Float32Array(0);
     this.gl.setPoints(this.pos, this.size, this.colors);
     // Spatial index for picking, one for each arrangement: a grid of cells holding the
     // declarations whose points lie in them.
@@ -138,7 +140,8 @@ class Scene {
   // in parts fetches them later, lib/map/parts.js).
   webThreads() {
     const A = this.A, web = [];
-    if (A.hasEdges) {
+    this.webBuilt = true;
+    if (A.hasUses) {
       for (let i = 0; i < A.n; i++) {
         for (let e = A.usesOff[i]; e < A.usesOff[i + 1]; e++) { const j = A.usesTo[e]; if (A.tree[j] !== i) web.push(i, j); }
       }
@@ -157,10 +160,14 @@ class Scene {
   // What a map in parts has just received: its dependencies (which size the points and give the
   // threads between them), or its names (which the labels show).
   partArrived(what) {
-    if (what === "edges") {
+    if (what === "used_by") {
+      // The count of each declaration's users sizes its point (when the first part had none).
       for (let i = 0; i < this.A.n; i++) this.size[i] = this.radius(i);
       this.gl.setPoints(this.pos, this.size, this.colors);
-      this.webThreads();
+      this.webBuilt = false;
+      this.recolor();
+    } else if (what === "uses") {
+      this.webBuilt = false;
       this.recolor();
     } else if (what === "names") {
       // Only the labels change: placed again, without drawing the map again.
@@ -275,6 +282,7 @@ class Scene {
       const t = this.dark ? 58 : 70;
       this.gl.setLines("tree", this.pairPositions(this.treePairs), lines(this.treePairs, (i) => TREE_W * t * this.pres[i]));
     } else this.gl.clearLines("tree");
+    if (s.edges && !hl && this.A.hasUses && !this.webBuilt) this.webThreads();
     if (s.edges && !hl) {
       // Together, an even 3.5% (9 of 255 in the dark); apart, brighter but fading with length
       // and with how much the far end is used.

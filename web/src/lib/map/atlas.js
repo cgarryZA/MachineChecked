@@ -43,9 +43,10 @@ export class Atlas {
     this.usedByCount = new Int32Array(this.n);
     // How many declarations use each one directly sizes its point; the split form's first part
     // may carry it (`users`), else it is known with the dependencies.
-    if (Array.isArray(d.users) && d.users.length === this.n) this.usedByCount.set(d.users);
+    if (Array.isArray(d.users) && d.users.length === this.n) { this.usedByCount.set(d.users); this.cols.users = d.users; }
     this.prev = new Int32Array(this.n).fill(-1);
-    this.hasEdges = false;
+    this.hasUses = false;
+    this.hasUsedBy = false;
     if (!this.split) {
       this.setNames(0, d.name);
       this.setEdges(doc.edges.uses, doc.edges.used_by);
@@ -88,14 +89,13 @@ export class Atlas {
   }
   get hasColumns() { return !!this.module; }
 
-  // The two halves of the dependencies, and what is read from them.
-  setEdges(u, b) {
+  // The two halves of the dependencies, and what is read from them; a map in parts may have one
+  // half before the other.
+  setEdges(u, b) { this.setUses(u); this.setUsedBy(b); }
+  setUses(u) {
     this.usesOff = Int32Array.from(u.offsets);
     this.usesTo = Int32Array.from(u.targets);
     this.inStmt = Uint8Array.from(u.statement);
-    this.byOff = Int32Array.from(b.offsets);
-    this.byTo = Int32Array.from(b.targets);
-    for (let i = 0; i < this.n; i++) this.usedByCount[i] = this.byOff[i + 1] - this.byOff[i];
     // Each declaration's predecessor on one shortest chain of uses from a main result.
     this.prev.fill(-1);
     const seen = new Uint8Array(this.n), q = [];
@@ -107,15 +107,24 @@ export class Atlas {
         if (!seen[w]) { seen[w] = 1; this.prev[w] = v; q.push(w); }
       }
     }
-    this.hasEdges = true;
+    this.hasUses = true;
   }
+  setUsedBy(b) {
+    this.byOff = Int32Array.from(b.offsets);
+    this.byTo = Int32Array.from(b.targets);
+    for (let i = 0; i < this.n; i++) this.usedByCount[i] = this.byOff[i + 1] - this.byOff[i];
+    this.hasUsedBy = true;
+  }
+  get hasEdges() { return this.hasUses && this.hasUsedBy; }
+  // The half of the dependencies a card's list or highlight walks.
+  static HALF = { uses: "uses", chain: "uses", depends: "uses", users: "used_by", dependents: "used_by" };
 
-  uses(i) { return this.hasEdges ? Array.from(this.usesTo.subarray(this.usesOff[i], this.usesOff[i + 1])) : []; }
-  usedBy(i) { return this.hasEdges ? Array.from(this.byTo.subarray(this.byOff[i], this.byOff[i + 1])) : []; }
+  uses(i) { return this.hasUses ? Array.from(this.usesTo.subarray(this.usesOff[i], this.usesOff[i + 1])) : []; }
+  usedBy(i) { return this.hasUsedBy ? Array.from(this.byTo.subarray(this.byOff[i], this.byOff[i + 1])) : []; }
   // The declarations `i` mentions in its statement (the others are in its value: a proof or a body).
   statementUses(i) {
     const out = new Set();
-    if (!this.hasEdges) return out;
+    if (!this.hasUses) return out;
     for (let e = this.usesOff[i]; e < this.usesOff[i + 1]; e++) if (this.inStmt[e]) out.add(this.usesTo[e]);
     return out;
   }
@@ -126,7 +135,10 @@ export class Atlas {
     const a = this.column("line", i), b = this.column("end_line", i);
     return a != null && b != null ? b - a + 1 : null;
   }
-  column(key, i) { return this.cols[key]?.[i] ?? null; }
+  column(key, i) {
+    if (key === "users" && !this.cols.users && (this.hasUsedBy || !this.split)) return this.usedByCount[i];
+    return this.cols[key]?.[i] ?? null;
+  }
 
   // The declaration a link names: by its name, and by its module when several share the name.
   find(name, module) {
