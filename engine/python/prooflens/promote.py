@@ -194,6 +194,7 @@ def check_report(r: dict, body: dict, cfg: Config, accept_same_family: bool,
                       "representation choices or instantiation") + ")")
     why += coverage_refusals(r)
     why += changed_refusals(r)
+    why += reading_refusals(r, reading_choices_now(cfg) if r.get("reading_choices") else {})
     if not r["reading"].get("text", "").strip():
         why.append("the report has no reading of the paper")
     t = [r["reading"].get("locked_at"), r["comparison"].get("decided_at"),
@@ -366,6 +367,55 @@ def coverage_text(r: dict) -> str | None:
     b = cor.get("bridge") if isinstance(cor.get("bridge"), dict) else {}
     if cor.get("basis") == "checked_bridge" and b:
         out += f" ({b.get('theorem')} for {b.get('target')}, as the reviewer records it)"
+    return out
+
+
+def reading_choices_now(cfg: Config) -> dict[tuple, dict]:
+    """The reading choices the working directory's workspaces record now, by (workspace, claim,
+    local id) (`reading_choice.views`)."""
+    from .reading_choice import current
+    return current(cfg.out_dir)
+
+
+def reading_refusals(r: dict, now: dict) -> list[str]:
+    """Why a report whose verdict rests on a reading choice (#673) is refused: the choice is
+    still open, or no workspace records it any more. The reviewer's comparison is quoted: it
+    says what the verdict would be under each reading, and the reading is settled first."""
+    from .reading_choice import is_open
+    why = []
+    comparison = ((r.get("comparison") or {}).get("text") or "").strip()
+    said = f" The reviewer's comparison: \u201c{comparison}\u201d" if comparison else ""
+    for c in r.get("reading_choices") or []:
+        v = now.get((c.get("workspace"), c.get("claim"), c.get("choice")))
+        name = f"the reading choice {c.get('choice')} of {c.get('claim')}"
+        if v is None:
+            why.append(f"the verdict rests on {name}, which no workspace here records: settle "
+                       f"the reading first.{said}")
+        elif is_open(v):
+            why.append(f"the verdict rests on {name}, which is still open: settle the reading "
+                       f"first.{said}")
+    return why
+
+
+def reading_lines(r: dict, now: dict) -> list[str]:
+    """For the maintainer's plan, each reading choice a report's verdict rests on (#673) as it
+    stands now: the reading chosen beside the reviewer's comparison, and plainly when the choice
+    changed since the reviewer linked it. Choosing a reading changes no verdict."""
+    from .reading_choice import chosen_text, since
+    out = []
+    for c in r.get("reading_choices") or []:
+        v = now.get((c.get("workspace"), c.get("claim"), c.get("choice")))
+        if v is None or not v.get("chosen"):
+            continue
+        out.append(f"rests on the reading choice {c['choice']} of {c['claim']}: now "
+                   f"{v['chosen']}, {chosen_text(v)}")
+        state = since(c, v)
+        if state == "changed":
+            out.append("the choice changed after the reviewer linked it: the reviewer judged "
+                       "it as it was then")
+        elif state == "settled":
+            out.append("the choice was open when the reviewer linked it: read the reviewer's "
+                       "comparison against the reading chosen since")
     return out
 
 

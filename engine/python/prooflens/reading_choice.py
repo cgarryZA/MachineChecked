@@ -5,7 +5,15 @@ A paper's "bounded" may mean uniformly or eventually bounded. The choice is a re
 definition's claim with the form `reading choice` (`requirements.py`): the readings it chooses
 between (`readings`, each with an `id` and its `text`), the one chosen (`chosen`) and why
 (`reason`). It may name a Lean declaration stating that two of the readings agree
-(`equivalence`: `theorem`, `readings`), which need not exist yet.
+(`equivalence`: `theorem`, `readings`), which need not exist yet. A choice with neither
+`chosen` nor `reason` is open (#673): the reviewer could not settle it, and it is shown so.
+Choosing it later changes its digest, so whatever rests on it is due for review again.
+
+A review report may rest on a choice too (#673): at `review submit`, after the author's review
+showed the choices, the reviewer links the ones their verdict rests on (`reading_choices` on the
+report: `[{workspace, claim, choice, sha256}]`, the choice's digest when linked). A choice's
+dependents include such reports (`report_dependents`). Promotion refuses a report linked to a
+choice still open; choosing a reading never changes a verdict and promotes nothing.
 
 A claim depends on a choice only where one of its requirements or findings cites it
 (`reading_choices`: `[{claim, choice}]`, the definition's claim and the choice's local id). A
@@ -46,8 +54,8 @@ def _text(v, what: str) -> str:
 
 def content(out: dict, rec: dict) -> dict:
     """The fields of a `reading choice` requirement, checked: two or more readings with distinct
-    ids, the one chosen among them, the reason, and optionally the declaration stating that two
-    of them agree."""
+    ids, the one chosen among them and the reason, or neither (an open choice), and optionally
+    the declaration stating that two of them agree."""
     rs = rec.get("readings")
     if not isinstance(rs, list) or len(rs) < 2:
         raise ChoiceError("a reading choice lists two or more readings (`readings`: "
@@ -61,11 +69,16 @@ def content(out: dict, rec: dict) -> dict:
             raise ChoiceError(f"two readings have the id {rid!r}")
         seen.add(rid)
         readings.append({"id": rid, "text": _text(r.get("text"), f"the text of reading {rid}")})
-    chosen = _text(rec.get("chosen"), "the reading it chooses (`chosen`)")
-    if chosen not in seen:
-        raise ChoiceError(f"{chosen!r} is not one of the readings: {', '.join(sorted(seen))}")
-    out.update(readings=readings, chosen=chosen,
-               reason=_text(rec.get("reason"), "why that reading is chosen (`reason`)"))
+    if rec.get("chosen") in (None, "") and rec.get("reason") in (None, ""):
+        # Open: the reviewer could not settle which reading the paper means.
+        out.update(readings=readings, chosen=None, reason=None)
+    else:
+        chosen = _text(rec.get("chosen"), "the reading it chooses (`chosen`), or neither the "
+                                          "reading nor a reason, for a choice left open")
+        if chosen not in seen:
+            raise ChoiceError(f"{chosen!r} is not one of the readings: {', '.join(sorted(seen))}")
+        out.update(readings=readings, chosen=chosen,
+                   reason=_text(rec.get("reason"), "why that reading is chosen (`reason`)"))
     eq = rec.get("equivalence")
     if eq not in (None, {}):
         if not isinstance(eq, dict) or set(eq) - {"theorem", "readings"}:
@@ -268,14 +281,28 @@ def view(rec: dict, records, root=None, check_now: bool = False) -> dict:
     return out
 
 
-def views(records, root=None, check_now: bool = False) -> list[dict]:
-    """Every reading choice of a workspace's records (`view`)."""
+def views(records, root=None, check_now: bool = False, workspaces=None,
+          ws_id: str | None = None) -> list[dict]:
+    """Every reading choice of a workspace's records (`view`); with the working directory's
+    `workspaces` and this workspace's id, each choice's dependents include the review reports
+    that link it (`report_dependents`)."""
     records = list(records)
-    return [view(r, records, root, check_now)
-            for _, r in sorted(choices(records).items())]
+    out = [view(r, records, root, check_now) for _, r in sorted(choices(records).items())]
+    if workspaces is not None and ws_id:
+        for v in out:
+            v["dependents"] = v["dependents"] + report_dependents(
+                workspaces, ws_id, (v["claim"], v["choice"]))
+    return out
+
+
+def is_open(v: dict) -> bool:
+    """Whether the choice `v` is open: no reading chosen yet."""
+    return not v.get("chosen")
 
 
 def chosen_text(v: dict) -> str:
+    if is_open(v):
+        return "open: no reading is chosen yet"
     return next((r["text"] for r in v.get("readings") or [] if r["id"] == v.get("chosen")),
                 v.get("chosen") or "")
 
@@ -294,15 +321,19 @@ def lines(v: dict, pad: str = "  ") -> list[str]:
     """A reading choice for the terminal."""
     out = [f"{pad}reading choice {v['choice']} of {v['claim']}"
            + (f" ({v['text']})" if v.get("text") else "")
-           + f": {v['chosen']}, {chosen_text(v)}. Reason: {v.get('reason')}"]
+           + (": open, no reading is chosen yet" if is_open(v)
+              else f": {v['chosen']}, {chosen_text(v)}. Reason: {v.get('reason')}")]
     for r in v.get("readings") or []:
-        if r["id"] != v.get("chosen"):
+        if is_open(v):
+            out.append(f"{pad}  reading {r['id']}, {r['text']}")
+        elif r["id"] != v.get("chosen"):
             out.append(f"{pad}  not chosen: {r['id']}, {r['text']}")
     if v.get("equivalence"):
         out.append(f"{pad}  {equivalence_line(v['equivalence'])}")
     for d in v.get("dependents") or []:
         out.append(f"{pad}  depended on by {d['claim']}, "
                    + (f"requirement {d['requirement']}" if d.get("requirement")
+                      else report_words(d) if d.get("kind") == "report"
                       else f"{d['kind']} {d['record']}"))
     return out
 
@@ -311,7 +342,120 @@ def cite_line(c: dict, v: dict | None) -> str:
     """A requirement's or finding's dependence on a choice, in words."""
     if v is None:
         return f"depends on reading choice {c['choice']} of {c['claim']}, not in this workspace"
+    if is_open(v):
+        return f"depends on the reading of {c['claim']} in {c['choice']}, still open"
     eq = v.get("equivalence")
     return (f"depends on the reading of {c['claim']} chosen in {c['choice']}: {v['chosen']}, "
             f"{chosen_text(v)}"
             + (f"; {STATE_WORDS[eq['state']]} {eq['theorem']}" if eq else ""))
+
+
+# -- review reports that rest on a choice (#673) --------------------------------------------------
+
+def link(given: list[str], shown: list[dict]) -> list[dict]:
+    """The choices a report links (`review submit --reading CLAIM:CHOICE`), each one the review's
+    step 3 showed (`shown`: `Session.reading_choices`), with its workspace and its digest now.
+    A choice is named by its claim and its local id, `CLAIM:CHOICE`."""
+    out = []
+    for g in given or []:
+        claim, sep, lid = str(g).rpartition(":")
+        if not sep or not claim or not lid:
+            raise ChoiceError(f"{g!r}: name a reading choice as CLAIM:CHOICE")
+        hits = [c for c in shown if c["claim"] == claim and c["choice"] == lid]
+        if not hits:
+            names = ", ".join(f"{c['claim']}:{c['choice']}" for c in shown) or "none"
+            raise ChoiceError(f"{g}: not a reading choice the author's review showed for this "
+                              f"unit (it showed: {names})")
+        for c in hits:
+            it = {"workspace": c.get("workspace"), "claim": claim, "choice": lid,
+                  "sha256": digest(c)}
+            if it not in out:
+                out.append(it)
+    return out
+
+
+def report_dependents(workspaces, ws_id: str, key: tuple[str, str]) -> list[dict]:
+    """The submitted review reports, in any of `workspaces` (`[(path, ws)]`), that link the
+    choice `key` (claim, local id) of workspace `ws_id`, each with its unit, reviewer, time and
+    the digest it linked."""
+    out = []
+    for _, ws in workspaces:
+        for r in (ws.get("review") or {}).get("reports") or []:
+            for c in r.get("reading_choices") or []:
+                if (c.get("workspace"), c.get("claim"), c.get("choice")) != (ws_id, *key):
+                    continue
+                rv = r.get("reviewer") or {}
+                out.append({"kind": "report", "claim": key[0],
+                            "unit": (r.get("unit") or {}).get("id"),
+                            "claims": (r.get("unit") or {}).get("claims") or [],
+                            "reviewer": rv.get("name") or rv.get("id"),
+                            "submitted_at": r.get("submitted_at"), "sha256": c.get("sha256")})
+    return out
+
+
+def report_words(d: dict) -> str:
+    """A report that rests on a choice, in words."""
+    return (f"the review of {d.get('unit')} by {d.get('reviewer')}"
+            + (f", submitted {str(d['submitted_at'])[:10]}" if d.get("submitted_at") else ""))
+
+
+def since(link_: dict, v: dict | None) -> str | None:
+    """How the choice a report linked stands now (`v`, its view, or None when no workspace has
+    it): None when it is as it was linked; else `settled` (it was open and a reading is chosen
+    now), `changed` (its readings or the one chosen changed), `open` (still or again open) or
+    `missing`."""
+    if v is None:
+        return "missing"
+    if link_.get("sha256") == digest(v):
+        return "open" if is_open(v) else None
+    if is_open(v):
+        return "open"
+    was_open = link_.get("sha256") == digest({"readings": v.get("readings"), "chosen": None})
+    return "settled" if was_open else "changed"
+
+
+def current(work_dir: Path) -> dict[tuple, dict]:
+    """The reading choices the workspaces of `work_dir` record now, by (workspace, claim, local
+    id) (`views`)."""
+    from . import workspace as wsp
+    out = {}
+    for _, ws in wsp.list_all(work_dir):
+        for v in views((ws.get("records") or {}).values()):
+            out[(ws.get("id"), v["claim"], v["choice"])] = v
+    return out
+
+
+def rests_on(r: dict, now: dict) -> list[dict]:
+    """The reading choices report `r` rests on (#673), as the reader shows them beside its
+    verdict: each choice, its reviewer, how it stands now (`chosen` and its text, or open) and
+    whether a new decision is invited (`since`: `settled`, `changed`, `missing`, or None)."""
+    rv = r.get("reviewer") or {}
+    out = []
+    for c in r.get("reading_choices") or []:
+        v = now.get((c.get("workspace"), c.get("claim"), c.get("choice")))
+        out.append({"claim": c.get("claim"), "choice": c.get("choice"),
+                    "reviewer": rv.get("name") or rv.get("id"),
+                    "open": v is None or is_open(v),
+                    "chosen": None if v is None or is_open(v) else v.get("chosen"),
+                    "chosen_text": None if v is None or is_open(v) else chosen_text(v),
+                    "since": since(c, v)})
+    return out
+
+
+def for_evidence(body: dict, root: Path, work_dir: Path) -> dict[tuple[str, int], list[dict]]:
+    """For each current review of a proposition in the assessment `body` whose archived record
+    (`review_missing.record_of`) rests on reading choices, how they stand now (`rests_on`), by
+    its marker's place (file, line). A display: no status reads it."""
+    from .review_missing import record_of
+    out: dict[tuple[str, int], list[dict]] = {}
+    now = None
+    for c in (body.get("assessment") or {}).get("claims") or []:
+        for cl in c.get("clauses") or []:
+            for m in ((cl.get("spec_review") or {}).get("current") or []):
+                got = record_of(m, root)
+                if not got or not got[0].get("reading_choices"):
+                    continue
+                now = current(work_dir) if now is None else now
+                out[(m.get("file"), m.get("line"))] = rests_on(got[0], now)
+    return out
+

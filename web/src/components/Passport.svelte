@@ -213,6 +213,16 @@
   }
   // What a reviewer of part of the claim says is missing: their words, quoted and attributed
   // (`review_missing.words`), never the tool's own judgement.
+  // A reading choice a review rests on (#673), as it stands now: the reviewer's link, and
+  // whether a new decision is invited because the reading was chosen or changed since.
+  function restsWords(x) {
+    const head = `This review rests on the reading \u2018${x.choice}\u2019 of ${x.claim}, as ${x.reviewer} says`;
+    if (x.since === "missing") return `${head}; no workspace here records the choice now.`;
+    if (x.open) return `${head}; the reading is still open.`;
+    if (x.since === "settled") return `${head}. It was open then; chosen since: ${x.chosen}, ${x.chosen_text}. A new decision is invited.`;
+    if (x.since === "changed") return `${head}. It has changed since: now ${x.chosen}, ${x.chosen_text}. A new decision is invited.`;
+    return `${head}: ${x.chosen}, ${x.chosen_text}.`;
+  }
   const missingWords = (m) => `What is missing, as ${m.reviewer} says${m.submitted_at ? " on " + String(m.submitted_at).slice(0, 10) : ""}: \u201c${m.text}\u201d`;
 </script>
 
@@ -527,8 +537,14 @@
       {#each (claim.clauses || []).flatMap((cl) => (cl.spec_review?.current || []).filter((r) => r.missing)) as r}
         <p class="small missing pre" data-missing={r.missing.report}>{missingWords(r.missing)}<span class="faint">{` (report ${r.missing.report})`}</span></p>
       {/each}
+      {#each (claim.clauses || []).flatMap((cl) => (cl.spec_review?.current || []).flatMap((r) => r.rests_on || [])) as x}
+        <p class="small rests-on-reading" data-rests-on={`${x.claim}:${x.choice}`} data-since={x.since || (x.open ? "open" : "same")}>{restsWords(x)}</p>
+      {/each}
       {#each claim.reviews || [] as r}
         {#if r.missing}<p class="small missing pre" data-missing="report">{missingWords(r.missing)}</p>{/if}
+        {#each r.rests_on || [] as x}
+          <p class="small rests-on-reading" data-rests-on={`${x.claim}:${x.choice}`} data-since={x.since || (x.open ? "open" : "same")}>{restsWords(x)}</p>
+        {/each}
         <details class="review" data-verdict={r.verdict.value} data-group={r.verdict.group || null}>
           <summary class="small"><strong>Review: {verdictLabel(r.verdict)}</strong>, by {reviewer(r)}, {(r.submitted_at || "").slice(0, 10)}{r.current === false ? (r.why === "source-changed" ? " · made on other paper text" : r.why === "source-unrecorded" ? " · does not record the paper text it read" : " · recorded for other declarations or statements") : r.current === null ? " · not compared with the current Lean" : ""}</summary>
           {#if r.verdict.detail}<p class="small pre">{r.verdict.detail}</p>{/if}
@@ -580,7 +596,7 @@
   .coverage[data-tone="full"] { border-left-color: var(--st-proved); }
   .coverage[data-tone="reading"], .coverage[data-tone="open"] { border-left-color: var(--accent); }
   .report-coverage { margin: 4px 0; }
-  .missing { margin: 4px 0; overflow-wrap: anywhere; }
+  .missing, .rests-on-reading { margin: 4px 0; overflow-wrap: anywhere; }
   .report-coverage p { margin: 2px 0; }
   .basis-line .ref, .details .ref { font: inherit; padding: 0; border: 0; background: none; color: var(--accent); cursor: pointer; }
   .basis-line .ref:hover code { text-decoration: underline; }

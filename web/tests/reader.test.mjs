@@ -286,6 +286,28 @@ fs.cpSync(path.join(root, "toy"), path.join(root, "toymissing"), { recursive: tr
   fs.writeFileSync(f, JSON.stringify(chunk));
 }
 
+// #673: reviews that rest on a reading choice, as the engine writes them: a zero-configuration
+// report whose reading has been chosen since, and a promoted review whose reading changed since.
+fs.cpSync(path.join(root, "basis"), path.join(root, "basisrests"), { recursive: true });
+{
+  const c = SHAPE.claims.find((x) => x.id === "P:thm:layout");
+  const f = path.join(root, "basisrests", "data", "claims", c.file);
+  const chunk = JSON.parse(fs.readFileSync(f, "utf8"));
+  chunk.reviews[0].rests_on = [{ claim: "P:def:shape", choice: "<b>bounded</b>", reviewer: "B. Reviewer", open: false,
+    chosen: "uniform", chosen_text: "bounded uniformly", since: "settled" }];
+  fs.writeFileSync(f, JSON.stringify(chunk));
+}
+fs.cpSync(path.join(root, "toy"), path.join(root, "toyrests"), { recursive: true });
+{
+  const c = TOY.claims.find((x) => x.id === "T:prop:pred");
+  const f = path.join(root, "toyrests", "data", "claims", c.file);
+  const chunk = JSON.parse(fs.readFileSync(f, "utf8"));
+  const cl = chunk.clauses.find((x) => x.spec_review?.current?.length);
+  cl.spec_review.current[0] = { ...cl.spec_review.current[0], rests_on: [{ claim: "T:def:even", choice: "even", reviewer: "Test Referee",
+    open: false, chosen: "mod", chosen_text: "n mod 2 = 0", since: "changed" }] };
+  fs.writeFileSync(f, JSON.stringify(chunk));
+}
+
 // A model reviewer's declared family (#613). In zero configuration, a report by a model of unknown
 // family; in the toy's full assessment, a review the maintainer accepted over the same-family
 // rule, as the assessment reads it back (`accepted_family` on the record and on the clause's
@@ -2410,6 +2432,25 @@ await check("in the local reader a symbol is linked by choosing it and clicking 
     await pg.goto(origin + `/toy/#/r/${TOY.release}/read/T/${encodeURIComponent("T:prop:pred")}`);
     await pg.waitForSelector(".claim-view h1");
     assert.equal(await pg.locator(".claim-view [data-missing]").count(), 0);
+  });
+
+  await check("beside a review that rests on a reading, the reading as it stands and whether a new decision is invited", width, async (pg) => {
+    await pg.goto(origin + `/basisrests/#/r/${SHAPE.release}/read/P/${encodeURIComponent("P:thm:layout")}`);
+    const z = pg.locator(".claim-view .rests-on-reading");
+    await z.waitFor();
+    assert.equal(await z.isVisible(), true);
+    assert.equal(await z.getAttribute("data-since"), "settled");
+    assert.equal((await z.textContent()).trim(),
+      "This review rests on the reading \u2018<b>bounded</b>\u2019 of P:def:shape, as B. Reviewer says. It was open then; chosen since: uniform, bounded uniformly. A new decision is invited.");
+    assert.equal(await pg.locator(".claim-view .rests-on-reading b").count(), 0, "as text");
+    await pg.goto(origin + `/toyrests/#/r/${TOY.release}/read/T/${encodeURIComponent("T:prop:pred")}`);
+    const f = pg.locator('.claim-view .rests-on-reading[data-rests-on="T:def:even:even"]');
+    await f.waitFor();
+    assert.equal((await f.textContent()).trim(),
+      "This review rests on the reading \u2018even\u2019 of T:def:even, as Test Referee says. It has changed since: now mod, n mod 2 = 0. A new decision is invited.");
+    await pg.goto(origin + `/toy/#/r/${TOY.release}/read/T/${encodeURIComponent("T:prop:pred")}`);
+    await pg.waitForSelector(".claim-view h1");
+    assert.equal(await pg.locator(".claim-view .rests-on-reading").count(), 0);
   });
 
   await check("a reviewer's declared model family is shown beside the review", width, async (pg) => {
@@ -5045,6 +5086,36 @@ r = s.submit("${second.id}", "none")`);
       assert.equal(r2.comparison.text, "Compared in the reader.");
       assert.equal(r2.reading.text, "A reading of the second unit, locked in the terminal.");
       assert.ok(r2.reading.locked_at <= r2.comparison.decided_at && r2.comparison.decided_at <= r2.author_review.shown_at);
+    });
+    // #673: the choice is offered at the review page's author step, never before, and the report
+    // links the one the verdict rests on. (Last here: its reviewer's workspace is one more.)
+    await check("the review page offers the reading choices at its author step, and the report links them", 1300, async (pg) => {
+      const unit = "spec:Toy.PaperSpec.thm_even_add", who = "human:Choice-reviewer";
+      queueFor(path.join(root, "toyws", "data"));
+      reviewSteps(who, String.raw`
+s.begin("${unit}")
+s.lock("${unit}", "Even numbers add to an even number.")
+s.save()`);
+      await pg.goto(`http://127.0.0.1:${port}/#/r/${TOY.release}/review?unit=${encodeURIComponent(unit)}`);
+      await pg.evaluate((k) => localStorage.setItem(k, JSON.stringify({ reviewer: { kind: "human", name: "Choice reviewer" } })), REVIEW_KEY);
+      await pg.reload();
+      await pg.getByRole("textbox", { name: "Comparison", exact: true }).waitFor();
+      // At step 2 nothing of the choice is on the page.
+      assert.equal(await pg.locator(".reading-choice").count(), 0);
+      assert.doesNotMatch(await pg.locator("main").textContent(), /The paper writes n = 2k/);
+      await pg.getByRole("textbox", { name: "Comparison", exact: true }).fill("Faithful if even means n = 2k; under n mod 2 = 0 the same.");
+      await pg.getByRole("button", { name: "Matches the paper", exact: true }).click();
+      await pg.getByRole("radio", { name: "Faithful", exact: true }).check();
+      await pg.getByRole("button", { name: "Record verdict and show the author's review" }).click();
+      const c = pg.locator('.reading-choice[data-choice="T:def:even:even"]');
+      await c.waitFor();
+      assert.match((await c.textContent()).replace(/\s+/g, " "), /Chosen: two, n = 2k for some k\. Reason: The paper writes n = 2k\./);
+      await c.getByRole("checkbox", { name: "My verdict rests on how this reading is settled" }).check();
+      await pg.getByRole("button", { name: "Save report", exact: true }).click();
+      assert.ok(await until(() => reviewState(who).reports.length === 1, 8000), "the report is saved");
+      const r = reviewState(who).reports[0];
+      assert.deepEqual(r.reading_choices.map((x) => [x.claim, x.choice]), [["T:def:even", "even"]]);
+      assert.match(r.reading_choices[0].sha256, /^choice-v1:/);
     });
   } finally { py.kill(); }
 }

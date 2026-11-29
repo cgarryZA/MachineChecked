@@ -104,7 +104,9 @@ a build made `release`, and the check reported that release's stored assessment 
 assessing again. The exit status is the whole check's, whichever claims are selected.
 `reading_choices` lists the reading choices the working directory's workspaces record for
 definitions the paper leaves open, each with its `workspace`, its `readings`, `chosen` and
-`reason`, the requirements and findings that cite it (`dependents`), and its `equivalence` with
+`reason` (both null when the choice is open), the requirements, findings and review reports
+that rest on it (`dependents`; a report with its `unit`, `reviewer` and the digest it linked,
+from `review submit --reading CLAIM:CHOICE`), and its `equivalence` with
 Lean's answer now (`state`: `pending` or `discharged`, the declaration's exact `statement`, and
 the `reason` it is pending) ([REVIEWING.md](REVIEWING.md#saved-investigations)).
 
@@ -319,7 +321,10 @@ author review markers, ledger rows and clause accounts, with `recorded` and a pl
 when there are none) and puts the records of the claims that use the unit under `related`.
 `review status --json` lists, after `open`, the units `not_open` for this reviewer, each with
 its `reason` (`reviewed`, with the markers' `by`, `kind` and `hash`; `reported`, with the
-report's `submitted_at` and `verdict`). Passages and linked
+report's `submitted_at` and `verdict`), and the reading choices submitted reports rest on
+(`readings`: each choice with its `state`, `open`, `chosen` or `missing`, and the `units` that
+rest on it, each with `since`, `settled` or `changed` when `new_decision` is invited).
+Passages and linked
 statements are never shortened; `--limit N` pages the definitions, and `--after ID` (the
 `retrieval.definitions.next` it returns) continues them.
 
