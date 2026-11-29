@@ -521,6 +521,36 @@ The text document holds, per declaration, `statement` (as Lean prints it, cut af
 characters with ` …` as `inspect`'s are, `statement_cut` 1 then; null when the index prints
 none) and `doc`, the docstring.
 
+## What changed on the map (`machinechecked/atlas-changes@1`), derived
+
+`data/atlas-changes.json` of a site (`atlas-changes.schema.json`, written by
+`atlas_changes.py`): the map's comparison with the release before, the same pair as
+`data/changes.json`. The index lists it as `atlas_changes`, `[{from, path}]` (the release it
+compares with and its file), or says why there is none as `atlas_changes_unavailable`. It is
+written with the map, in either form of the map: declarations are referred to by the later
+map's numbers, and a removed one by its name. No status, fingerprint or gate reads it.
+
+| Field | Content |
+|---|---|
+| `release`, `from`, `to` | the later release, and the two releases compared, each `{release, evidence}` as `changes` names them |
+| `counts` | `added`, `removed`, `moved`, `changed`, `reached`, `claims_reopened` |
+| `added` | the later map's declarations the earlier map has no declaration of that name for |
+| `changed` | each `{i, change, basis, depended_on_by, claims_reopened}`: `basis` `changes` when the change report lists the declaration (then `change` is its `statement` or `proof`), else `map`, when the two maps' digests of its printed statement (`statement`) or only of its source lines (`source`) differ; `claims_reopened` the claims whose reopened or dropped evidence the report gives this declaration for (the declaration reviewed, or the Lean dependency named) |
+| `moved` | each `{i, from_module, change, basis}`: the same name in another module, with its change if it also changed (null otherwise); a moved declaration is not also added and removed |
+| `removed` | each `{name, kind, module, x, y, apart_x, apart_y, cluster}` as the earlier map placed it, `cluster` its label there |
+| `reached` | the declarations that depend on a changed or moved-and-changed declaration in the later map, the changed ones left out |
+| `claims_reopened` | every claim a `changed` or `moved` entry names |
+| `clusters` | per cluster label, `added`, `removed` (by the earlier map's label), `moved` and `changed` |
+
+A build keeps the map's facts of its release beside its evidence record:
+`maps/<evidence id>.json` in the work directory (`machinechecked/atlas-release@1`), with the
+`release`, the cluster labels and, per declaration, `name`, `kind`, `module`, `statement` and
+`source` (the first 16 hexadecimal digits of the SHA-256 of its statement as Lean prints it and
+of its source lines), `x`, `y`, `apart_x`, `apart_y` and `cluster`. The evidence record is
+unchanged by it, and `evidence prune` deletes it with the evidence. `site` writes the
+comparison from the facts kept, and keeps none of its own; a release built before builds kept
+them has none, and `atlas_changes_unavailable` says so.
+
 ## Version map (`prooflens/version-map@1`), derived
 
 `machinechecked changes --map --json` (`engine/python/prooflens/version_map.py`). It matches the

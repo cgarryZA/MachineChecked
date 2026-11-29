@@ -1025,11 +1025,17 @@ def main_choices(data: Path, index: dict, chunks: dict[str, dict], work_dir: Pat
 
 def write_site(data: Path, index: dict, chunks: dict[str, dict], facts: dict | None,
                work_dir: Path | None = None, root: Path | None = None,
-               clusters: list[dict] | None = None, given: dict | None = None) -> None:
+               clusters: list[dict] | None = None, given: dict | None = None,
+               changes: dict | None = None, evidence: str | None = None) -> None:
     """Write the map of the build into its site data `data` (`atlas.json`, `atlas-text.json`)
     and name it in `index.json` (`atlas`), or, when `facts` says why there is none
     (`unavailable`), say so there (`atlas_unavailable`). `index` is the index as written and
-    `given` the caller's copy; both get the key. Nothing is written when `facts` is None."""
+    `given` the caller's copy; both get the key. Nothing is written when `facts` is None.
+    With `evidence`, the build's evidence id, the map's facts are kept beside it in `work_dir`
+    (`atlas_changes.save`); with `changes`, the change report of the release before, the map's
+    comparison with that release is written as well (`atlas_changes.json`, listed as
+    `atlas_changes`), or why there is none (`atlas_changes_unavailable`)."""
+    from . import atlas_changes as ac
     from .schemas import validate
     from .util import write_json
     if facts is None:
@@ -1045,6 +1051,7 @@ def write_site(data: Path, index: dict, chunks: dict[str, dict], facts: dict | N
                   if isinstance(c, dict) and c.get("id")]
         order = {c["id"]: i for i, c in enumerate(index.get("claims") or [])}
         claims.sort(key=lambda c: order.get(c["id"], len(order)))
+        g = Graph(facts["records"])
         doc, text = document(
             facts["records"], release=index.get("release"),
             project={"name": proj.get("name"), "commit": proj.get("commit"),
@@ -1053,12 +1060,26 @@ def write_site(data: Path, index: dict, chunks: dict[str, dict], facts: dict | N
             lean={"version": (index.get("lean") or {}).get("lean")},
             statements=facts.get("statements"), main=main_choices(data, index, chunks, work_dir,
                                                                   root),
-            claims=claims, clusters=clusters, constants=facts.get("constants"))
+            claims=claims, clusters=clusters, constants=facts.get("constants"), graph=g)
         validate(doc, "atlas")
         validate(text, "atlas-text")
         write_json(data / "atlas.json", doc, indent=None)
         write_json(data / "atlas-text.json", text, indent=None)
         keys["atlas"] = "data/atlas.json"
+        snap = ac.snapshot(doc, g.fold.names, g.fold.records, facts.get("statements"), root)
+        if evidence and work_dir is not None:
+            ac.save(work_dir, evidence, snap)
+        if changes is not None:
+            before = changes.get("from") or {}
+            old = ac.load(work_dir, before.get("evidence"))
+            if old is None:
+                keys["atlas_changes_unavailable"] = ac.NO_MAP.format(
+                    release=before.get("release"))
+            else:
+                cmp = ac.compare(old, snap, doc, g.find, g.users, changes)
+                validate(cmp, "atlas-changes")
+                write_json(data / "atlas-changes.json", cmp, indent=None)
+                keys["atlas_changes"] = [{"from": before.get("release"), "path": ac.FILE}]
     index.update(keys)
     if given is not None:
         given.update(keys)

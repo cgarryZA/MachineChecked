@@ -293,8 +293,8 @@ def kept(out_dir: Path, keep: int) -> dict[str, list[str]]:
 
 
 def prune(out_dir: Path, keep: int, dry_run: bool = False) -> dict:
-    """Delete the evidence files that `kept` does not keep, with their content files and the
-    release records that name them, and record what was deleted in `pruned.json`: a comparison
+    """Delete the evidence files that `kept` does not keep, with their content and map files
+    and the release records that name them, and record what was deleted in `pruned.json`: a comparison
     with a pruned release then says that its evidence was pruned. A release record whose
     evidence file is already gone is removed the same way, unless `kept` keeps it. Returns
     `{"kept": {id: [why]}, "deleted": {id: [releases]}, "bytes": freed}`."""
@@ -306,10 +306,12 @@ def prune(out_dir: Path, keep: int, dry_run: bool = False) -> dict:
     for p in releases(out_dir):
         r = read_json(p)
         named.setdefault(r["evidence"], []).append((p, r))
-    found = {p.stem for d in ("evidence", "content") for p in (out_dir / d).glob("*.json")}
+    found = {p.stem for d in ("evidence", "content", "maps")
+             for p in (out_dir / d).glob("*.json")}
     deleted, freed = {}, 0
     for eid in sorted((found | set(named)) - set(keep_ids)):
-        files = [out_dir / "evidence" / f"{eid}.json", content_mod.path(out_dir, eid)]
+        files = [out_dir / "evidence" / f"{eid}.json", content_mod.path(out_dir, eid),
+                 out_dir / "maps" / f"{eid}.json"]
         freed += sum(f.stat().st_size for f in files if f.exists())
         deleted[eid] = [r["release"] for _, r in named.get(eid, [])]
     if not dry_run and deleted:
@@ -332,6 +334,7 @@ def prune(out_dir: Path, keep: int, dry_run: bool = False) -> dict:
         for eid in deleted:
             for p, _ in named.get(eid, []):
                 p.unlink(missing_ok=True)
-            for f in (out_dir / "evidence" / f"{eid}.json", content_mod.path(out_dir, eid)):
+            for f in (out_dir / "evidence" / f"{eid}.json", content_mod.path(out_dir, eid),
+                      out_dir / "maps" / f"{eid}.json"):
                 f.unlink(missing_ok=True)
     return {"kept": keep_ids, "deleted": deleted, "bytes": freed}

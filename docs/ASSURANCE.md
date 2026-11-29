@@ -338,6 +338,18 @@ quantifier). The text of a changed further passage is shown from the builds' own
 a claim's own changed passage too (a folder's text is shown only when it is the text the build
 recorded).
 
+**On the map of the formalisation.** The site data carries the same comparison for the map
+([GETTING_STARTED](GETTING_STARTED.md#see-the-formalisation-as-a-map)), to draw in place
+(`data/atlas-changes.json`): the declarations added, removed (drawn where they were) and moved
+to another module (never shown as removed and added), and the changed ones, each with what
+depends on it and the claims whose evidence the change reopens, with a count per cluster. A
+declaration this comparison lists is marked with its words (`statement`, or only its `proof`);
+any other declaration is marked from the two maps (its printed statement, or only its source
+lines, differ). The claims are this comparison's, by the declaration it names. A build keeps its
+map's facts beside its evidence (`maps/` in the work directory, pruned with it); a release built
+before builds kept them has none, and the map says that it cannot be compared with it. The map's
+marks change no status.
+
 `--map` gives the **version map** instead: each claim of the earlier paper revision matched to
 the later one by its passage, whatever the two inventories call it, as `unchanged`, `moved`
 (also renumbered), `context-changed` (its lines are the same and a macro definition, the prose
