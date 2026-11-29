@@ -26,6 +26,11 @@ const MAX_NAMES = 70;
 export const TUNED_AT = 7.5;
 // A WebGL line is one pixel wide: a thread drawn thinner is drawn at that share of its opacity.
 const TREE_W = 0.7, WEB_W = 0.6;
+// A thread from one library's map to another's is long and one of thousands: it is drawn at
+// BRIDGE of a thread within a map in apart, by its length and the use of the declaration it ends
+// at, far below one step of a colour's opacity, so its colour holds FINE times its opacity and
+// the layer divides it out again.
+const BRIDGE = 0.7, FINE = 40;
 // The move between the two arrangements, and how the threads between clusters fade out and back
 // in during it (they are redrawn once, for the arrangement the map is going to, while hidden).
 const MOVE_MS = 1300, FADE = 0.3;
@@ -117,6 +122,8 @@ class Scene {
     this.webBuilt = false;
     this.webPairs = new Uint32Array(0);
     this.webFade = new Float32Array(0);
+    this.bridgePairs = new Uint32Array(0);
+    this.bridgeFade = new Float32Array(0);
     this.gl.setPoints(this.pos, this.size, this.colors);
     // Spatial index for picking, one for each arrangement: a grid of cells holding the
     // declarations whose points lie in them.
@@ -140,22 +147,28 @@ class Scene {
   // Every use that is not a tree link: a thread each, once the map has its dependencies (a map
   // in parts fetches them later, lib/map/parts.js).
   webThreads() {
-    const A = this.A, web = [];
+    const A = this.A, web = [], bridge = [];
     this.webBuilt = true;
     if (A.hasUses) {
       for (let i = 0; i < A.n; i++) {
-        for (let e = A.usesOff[i]; e < A.usesOff[i + 1]; e++) { const j = A.usesTo[e]; if (A.tree[j] !== i) web.push(i, j); }
+        for (let e = A.usesOff[i]; e < A.usesOff[i + 1]; e++) {
+          const j = A.usesTo[e];
+          if (A.lib && A.lib[i] !== A.lib[j]) bridge.push(i, j);
+          else if (A.tree[j] !== i) web.push(i, j);
+        }
       }
     }
     this.webPairs = Uint32Array.from(web);
+    this.bridgePairs = Uint32Array.from(bridge);
     // In *apart* a long thread, or one that ends at a much-used declaration, is fainter, so that
-    // hubs do not become searchlights.
-    const ap = A.at[1];
+    // hubs do not become searchlights. Within a map, its uses are those of its own library, so
+    // that a map looks the same with another beside it.
+    const ap = A.at[1], within = A.within || A.usedByCount;
+    const fade = (i, j, used) => Math.min(1, 9 / (Math.hypot(ap.x[i] - ap.x[j], ap.y[i] - ap.y[j]) + 3)) / (1 + 0.12 * Math.sqrt(used));
     this.webFade = new Float32Array(web.length / 2);
-    for (let k = 0; k < web.length; k += 2) {
-      const i = web[k], j = web[k + 1];
-      this.webFade[k / 2] = Math.min(1, 9 / (Math.hypot(ap.x[i] - ap.x[j], ap.y[i] - ap.y[j]) + 3)) / (1 + 0.12 * Math.sqrt(A.usedByCount[j]));
-    }
+    for (let k = 0; k < web.length; k += 2) this.webFade[k / 2] = fade(web[k], web[k + 1], within[web[k + 1]]);
+    this.bridgeFade = new Float32Array(bridge.length / 2);
+    for (let k = 0; k < bridge.length; k += 2) this.bridgeFade[k / 2] = fade(bridge[k], bridge[k + 1], A.usedByCount[bridge[k + 1]]);
   }
 
   // What a map in parts has just received: its dependencies (which size the points and give the
@@ -178,7 +191,9 @@ class Scene {
 
   // A point's radius in map units (the layout's units, #815): by how many declarations use it.
   radius(i) {
-    return 0.085 + 0.032 * Math.sqrt(Math.min(this.A.usedByCount[i], 140)) + (this.A.mainSet.has(i) ? 0.1 : 0);
+    // (With other maps beside it, what its own library's declarations use.)
+    const used = this.A.within ? this.A.within[i] : this.A.usedByCount[i];
+    return 0.085 + 0.032 * Math.sqrt(Math.min(used, 140)) + (this.A.mainSet.has(i) ? 0.1 : 0);
   }
 
   // The ends of the given pairs of declarations, where they are drawn now (or in arrangement `at`).
@@ -292,6 +307,12 @@ class Scene {
       const pos = this.pairPositions(this.webPairs, this.webAt);
       this.gl.setLines("web", pos, lines(this.webPairs, (i, j) => WEB_W * w * (apart ? this.webFade[e++] : 1) * this.pres[i] * this.pres[j]));
     } else this.gl.clearLines("web");
+    if (s.edges && !hl && this.bridgePairs?.length) {
+      let e = 0;
+      const w = this.dark ? 34 : 40;
+      this.gl.setLines("bridge", this.pairPositions(this.bridgePairs, this.webAt),
+        lines(this.bridgePairs, (i, j) => Math.min(255, FINE * w * this.bridgeFade[e++] * this.pres[i] * this.pres[j])));
+    } else this.gl.clearLines("bridge");
     if (hl && hl.edges.length && !hl.thick) {
       const pairs = Uint32Array.from(hl.edges), a = pairs.length > 3000 ? 70 : 150;
       const pc = new Uint8Array(4 * pairs.length);
@@ -607,7 +628,8 @@ class Scene {
     if (this.lost) return;
     const s = this.state, hl = s.highlight, dark = this.dark;
     const zin = this.zin(), G = gainsAt(this.view.scale / TUNED_AT), lit = dark ? 1 : 0.8;
-    const passes = [{ lines: "web", gain: G.thread * this.webShown }, { lines: "tree", gain: G.thread }, { lines: "hl", gain: G.marked }];
+    const passes = [{ lines: "web", gain: G.thread * this.webShown }, { lines: "bridge", gain: (G.thread * this.webShown * BRIDGE) / FINE },
+      { lines: "tree", gain: G.thread }, { lines: "hl", gain: G.marked }];
     // A soft halo under each point, in the dark: 3.4 times its radius, at 6%.
     if (dark) passes.push({ points: true, sizeMul: 3.4, px: [1.6, 9 + 1.5 * zin], alpha: 15 / 255, floor: 0, gain: G.halo(zin) });
     passes.push({ points: true, sizeMul: 1, px: [MIN_PX, maxPx(zin)], alpha: (165 / 255) * lit, floor: 0.14, gain: G.point });
@@ -742,7 +764,19 @@ class Scene {
       // Cluster names under their bursts, fewer when the map is small on the screen.
       const b = A.at[this.apart ? 1 : 0].bounds, across = Math.min(this.w, (b.x1 - b.x0) * v.scale);
       const most = Math.round(clamp(across / 130, 3, 10) + 10 * zin);
-      const order = A.clusters.map((c, k) => k).sort((a, c) => A.clusters[c].size - A.clusters[a].size || a - c);
+      // With other maps beside it, every library gets its largest clusters named, and each map
+      // its title above it.
+      const order = A.libraries
+        ? A.clusters.map((c, k) => k).sort((a, c) => (A.clusters[a].rank ?? 0) - (A.clusters[c].rank ?? 0) || A.clusters[c].size - A.clusters[a].size || a - c)
+        : A.clusters.map((c, k) => k).sort((a, c) => A.clusters[c].size - A.clusters[a].size || a - c);
+      if (A.libraries && A.libraries.length > 1) {
+        A.libraries.forEach((L, k) => {
+          const t = this.mixT, x = L.top[0][0] + (L.top[1][0] - L.top[0][0]) * t, y = L.top[0][1] + (L.top[1][1] - L.top[0][1]) * t;
+          const text = String(L.title), font = `400 15px ${this.fonts.serif}`, w = this.measure(text, font) + 2;
+          const box = this.place(w, 18, (x - v.cx) * v.scale + this.w / 2, (y - v.cy) * v.scale + this.h / 2, "middle", true);
+          if (box) out.push({ key: "t" + k, kind: "l-title", text, box });
+        });
+      }
       let shown = 0;
       for (const k of order) {
         if (s.focus >= 0 ? k !== s.focus : shown >= most) continue;

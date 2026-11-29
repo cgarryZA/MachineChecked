@@ -1,0 +1,100 @@
+"""Write two synthetic libraries' maps, with the engine's own code, for the reader's browser tests
+of maps shown side by side (#849) and of the outer ring (#848).
+
+    python3 libraries_site.py SITE NEIGHBOUR_SITE NEIGHBOUR_ADDRESS
+
+`NEIGHBOUR_SITE` gets the map of a library `ToyBase` (`data/atlas.json`, `data/atlas-text.json`
+and an index), as its own site would publish it. `SITE` (a copy of the toy's site) gets the map
+of a project `Own` that builds on it, and the outside part of its map
+(`data/atlas-outside.json`, `atlas.document` then `atlas_outside.document`) naming `ToyBase`
+as a neighbour published at `NEIGHBOUR_ADDRESS`, with the ring of the libraries that are not
+neighbours (`Dep`, and Lean's core). One of the names `Own` uses of `ToyBase` is not on
+`ToyBase`'s map, as when the two maps are of different revisions. Prints what the tests need
+as JSON. Nothing of a real project is in it, and nothing is committed.
+"""
+
+import json
+import sys
+from pathlib import Path
+
+from prooflens import atlas
+from prooflens import atlas_outside as ao
+from prooflens.schemas import validate
+from prooflens.util import write_json
+
+
+def rec(name, module, line, uses=()):
+    return {"name": name, "kind": "theorem" if line % 3 else "def", "module": module,
+            "range": {"line": line, "end_line": line + 1}, "user_facing": True,
+            "statement_uses": list(uses[:1]), "value_uses": list(uses[1:]),
+            "doc": f"Synthetic declaration {name.rsplit('.', 1)[-1]}.",
+            "statement_external": 0, "value_external": 0}
+
+
+def library(root: str, parts: list[str], n: int):
+    """`n` declarations in `root`'s modules `parts`, each using up to two earlier ones."""
+    names = [f"{root}.{parts[k % len(parts)]}.d{k}" for k in range(n)]
+    return [rec(names[k], f"{root}.{parts[k % len(parts)]}", k + 1,
+                [names[j] for j in sorted({k // 2, k // 3}) if j < k]) for k in range(n)]
+
+
+def write_map(site: Path, recs, release: str, project: dict) -> tuple[dict, atlas.Graph]:
+    g = atlas.Graph(recs)
+    statements = {r["name"]: f"{r['name'].rsplit('.', 1)[-1]} : True" for r in recs}
+    doc, text = atlas.document(recs, release=release, project=project,
+                               tool={"name": "machinechecked", "version": "0"},
+                               statements=statements, graph=g)
+    validate(doc, "atlas")
+    write_json(site / "data" / "atlas.json", doc, indent=None)
+    write_json(site / "data" / "atlas-text.json", text, indent=None)
+    return doc, g
+
+
+def main() -> None:
+    site, nsite, address = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
+    # The neighbour, as its own site publishes it.
+    base_recs = library("ToyBase", ["Order", "Algebra", "Sets"], 36)
+    (nsite / "data").mkdir(parents=True, exist_ok=True)
+    base_project = {"name": "toybase", "commit": "b" * 40, "dirty": False, "repository": "example/toybase"}
+    base_doc, _ = write_map(nsite, base_recs, "r-toybase-0001", base_project)
+    write_json(nsite / "data" / "index.json", {"schema": "prooflens/manifest@1", "release": "r-toybase-0001",
+                                               "project": base_project, "atlas": "data/atlas.json",
+                                               "papers": [], "claims": []}, indent=None)
+    # The project, which uses some of `ToyBase` (and one name `ToyBase`'s map does not have),
+    # of another library `Dep`, and of Lean's core.
+    data = site / "data"
+    index = json.loads((data / "index.json").read_text(encoding="utf-8"))
+    proj = index.get("project") or {}
+    own = library("Own", ["Bounds", "Series"], 40)
+    used = [r["name"] for r in base_recs]
+    outside = []
+    for k, r in enumerate(own):
+        mention = []
+        if k % 4 == 0:
+            mention.append([used[(k * 5) % len(used)], "theorem", used[(k * 5) % len(used)].rsplit(".", 1)[0], k % 8 == 0])
+        if k == 6:
+            mention.append(["ToyBase.Order.not_on_its_map", "theorem", "ToyBase.Order", True])
+        if k % 5 == 1:
+            mention.append([f"Dep.Y.e{k % 3}", "theorem", "Dep.Y", False])
+        if k % 9 == 2:
+            mention.append(["Nat", "inductive", "Init.Prelude", True])
+        outside.append({"name": r["name"], "module": r["module"], "outside": mention})
+    doc, g = write_map(site, own, index["release"],
+                       {"name": proj.get("name"), "commit": proj.get("commit"),
+                        "dirty": proj.get("dirty"), "repository": proj.get("repository")})
+    part = ao.document(outside, g.find, g.n, doc, neighbours=[{"library": "ToyBase", "atlas": address}], ring=True)
+    validate(part, "atlas-outside")
+    write_json(data / "atlas-outside.json", part, indent=None)
+    index["atlas"] = "data/atlas.json"
+    index["atlas_outside"] = "data/atlas-outside.json"
+    for k in ("atlas_unavailable", "atlas_outside_unavailable", "atlas_changes"):
+        index.pop(k, None)
+    write_json(data / "index.json", index, indent=None)
+    print(json.dumps({"own": {"names": doc["declarations"]["name"], "release": doc["release"]},
+                      "base": {"names": base_doc["declarations"]["name"], "release": base_doc["release"],
+                               "project": base_project, "clusters": [c["label"] for c in base_doc["clusters"]["list"]]},
+                      "outside": part}))
+
+
+if __name__ == "__main__":
+    main()

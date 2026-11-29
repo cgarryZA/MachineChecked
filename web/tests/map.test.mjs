@@ -1022,6 +1022,126 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
     await pg.getByText(index.atlas_unavailable).waitFor();
   });
 
+  // ---- other libraries' maps beside this one (#849) ---------------------------------------
+  // Two synthetic libraries, written by the engine's own code (fixtures/libraries_site.py): a
+  // project `Own` and a library `ToyBase` it builds on, published at its own address.
+  const RING_ENGINE = process.env.ATLAS_OUTSIDE_ENGINE || path.resolve(new URL("../../engine/python", import.meta.url).pathname);
+  const LIB = (() => {
+    const own = path.join(root, `${dir}-libs`), base = path.join(root, "lib-base");
+    fs.cpSync(path.join(root, dir), own, { recursive: true });
+    const made = spawnSync(python, [new URL("./fixtures/libraries_site.py", import.meta.url).pathname, own, base, `${origin}/lib-base/data/atlas.json`],
+      { encoding: "utf8", env: { ...process.env, PYTHONPATH: RING_ENGINE }, maxBuffer: 1 << 26 });
+    assert.equal(made.status, 0, made.stderr);
+    return { ownDir: own, baseDir: base, ...JSON.parse(made.stdout) };
+  })();
+  // A variant: copies of both sites, the neighbour's map changed by `change` (or `null` to leave
+  // it out), and the project's part naming it at its new address.
+  const libVariant = (name, change) => {
+    const own = path.join(root, `${dir}-libs-${name}`), base = path.join(root, `lib-base-${name}`);
+    fs.cpSync(LIB.ownDir, own, { recursive: true });
+    fs.cpSync(LIB.baseDir, base, { recursive: true });
+    const f = path.join(base, "data/atlas.json");
+    if (change === null) fs.rmSync(f);
+    else if (change) fs.writeFileSync(f, JSON.stringify(change(JSON.parse(fs.readFileSync(f, "utf8")))));
+    const pf = path.join(own, "data/atlas-outside.json"), part = JSON.parse(fs.readFileSync(pf, "utf8"));
+    part.neighbours[0].atlas = `${origin}/lib-base-${name}/data/atlas.json`;
+    fs.writeFileSync(pf, JSON.stringify(part));
+    return `${origin}/${dir}-libs-${name}/#/r/${release}/map`;
+  };
+  const libHref = (q = "") => `${origin}/${dir}-libs/#/r/${release}/map${q}`;
+  const showLibrary = async (pg, name) => {
+    await panel(pg, "Libraries");
+    await pg.locator(`#pop-libraries li[data-library="${name}"] button`).click();
+  };
+  const ownN = LIB.own.names.length, baseN = LIB.base.names.length;
+
+  await check("the libraries control lists this map and its neighbours, and nothing of them is fetched before it opens", 1300, async (pg) => {
+    const asked = [];
+    pg.on("request", (r) => asked.push(new URL(r.url()).pathname));
+    await pg.goto(libHref());
+    await pg.waitForSelector(".map-canvas[data-drawn]");
+    await pg.waitForLoadState("networkidle");
+    assert.ok(!asked.some((u) => u.endsWith("/atlas-outside.json") || u.startsWith("/lib-base/")), "nothing before the control opens");
+    await panel(pg, "Libraries");
+    await pg.locator('#pop-libraries li[data-library="ToyBase"]').waitFor();
+    assert.ok(asked.some((u) => u.endsWith("/data/atlas-outside.json")));
+    assert.ok(!asked.some((u) => u.startsWith("/lib-base/")), "no neighbour's map before it is asked for");
+    const rows = await pg.locator("#pop-libraries li[data-library]").evaluateAll((ls) => ls.map((l) => [l.dataset.library, l.querySelector("button").getAttribute("aria-pressed"), l.querySelector("button").disabled]));
+    assert.deepEqual(rows, [["Own", "true", true], ["ToyBase", "false", false]]);
+  });
+
+  await check("a neighbour's map is drawn beside this one, clear of it, and hiding it gives this map back as it was", 1300, async (pg) => {
+    await pg.goto(libHref());
+    await pg.waitForSelector(".map-canvas[data-drawn]");
+    const before = await scene(pg, (s) => ({ n: s.A.n, x: Array.from(s.A.x), y: Array.from(s.A.y), ax: Array.from(s.A.at[1].x), size: Array.from(s.size) }));
+    assert.equal(before.n, ownN);
+    await showLibrary(pg, "ToyBase");
+    await pg.waitForFunction((n) => document.querySelector(".map-canvas").__scene?.A.n === n, ownN + baseN);
+    const both = await scene(pg, (s) => ({ x: Array.from(s.A.x), y: Array.from(s.A.y), ax: Array.from(s.A.at[1].x), lib: Array.from(s.A.lib), size: Array.from(s.size),
+      names: s.A.name.slice(), libraries: s.A.libraries.map((L) => [L.name, L.title, L.from, L.to]) }));
+    // This map stays where it was, and looks the same: its points are the same size.
+    assert.deepEqual(both.x.slice(0, ownN), before.x);
+    assert.deepEqual(both.ax.slice(0, ownN), before.ax);
+    assert.deepEqual(both.size.slice(0, ownN), before.size);
+    assert.deepEqual(both.libraries, [["Own", atlas.project.name, 0, ownN], ["ToyBase", LIB.base.project.name, ownN, ownN + baseN]]);
+    assert.deepEqual(new Set(both.names.slice(ownN)), new Set(LIB.base.names));
+    // The neighbour's map is clear of this one: every point of it outside this map's circle.
+    const cx = (Math.min(...before.x) + Math.max(...before.x)) / 2, cy = (Math.min(...before.y.slice(0, ownN)) + Math.max(...before.y.slice(0, ownN))) / 2;
+    const r = Math.max(...before.x.map((x, i) => Math.hypot(x - cx, before.y[i] - cy)));
+    for (let i = ownN; i < ownN + baseN; i++) assert.ok(Math.hypot(both.x[i] - cx, both.y[i] - cy) > r, "outside this map's circle");
+    // Each map has its title.
+    await frames(pg, 3);
+    assert.deepEqual(new Set(await pg.locator(".map-labels .l-title").allTextContents()), new Set([atlas.project.name, LIB.base.project.name]));
+    // A neighbour's card names its own library, repository and commit, and none of this audit's claims.
+    const box = await findBox(pg);
+    await box.fill(LIB.base.names[3]);
+    await box.press("Enter");
+    await card(pg).waitFor();
+    const said = await card(pg).locator("[data-outside-library]").textContent();
+    assert.ok(said.includes("ToyBase") && said.includes(LIB.base.project.repository) && said.includes(LIB.base.project.commit.slice(0, 7)), said);
+    assert.match(said, /carries none of this audit's claims or statuses/);
+    assert.equal(await card(pg).locator("[data-status], [data-used-by]").count(), 0);
+    await card(pg).locator("pre.statement").waitFor();
+    // Hidden again: this map as it was.
+    await showLibrary(pg, "ToyBase");
+    await pg.waitForFunction((n) => document.querySelector(".map-canvas").__scene?.A.n === n, ownN);
+    const after = await scene(pg, (s) => ({ n: s.A.n, x: Array.from(s.A.x), y: Array.from(s.A.y), ax: Array.from(s.A.at[1].x), size: Array.from(s.size) }));
+    assert.deepEqual(after, before);
+    assert.equal(await pg.locator(".map-labels .l-title").count(), 0);
+  });
+
+  for (const [name, change, said] of [
+    ["missing", null, "could not be shown: " ],
+    ["schema", (d) => ({ ...d, declarations: { ...d.declarations, x: d.declarations.x.slice(1) } }), "does not match the atlas document's schema: its column x is not as an atlas document has it"],
+    ["form", (d) => ({ ...d, schema: "something/else@9" }), "does not match the atlas document's schema"],
+  ]) {
+    await check(`a neighbour's map that ${name === "missing" ? "cannot be fetched" : "does not match the schema"} is said, and nothing of it is drawn (${name})`, 1300, async (pg) => {
+      await pg.goto(libVariant(name, change));
+      await pg.waitForSelector(".map-canvas[data-drawn]");
+      await showLibrary(pg, "ToyBase");
+      const err = pg.locator('#pop-libraries li[data-library="ToyBase"] [data-library-error]');
+      await err.waitFor();
+      const text = await err.textContent();
+      assert.ok(text.startsWith("The map of ToyBase could not be shown: ") && text.includes(said) && text.endsWith("Nothing of it is drawn."), text);
+      assert.equal(await scene(pg, (s) => s.A.n), ownN);
+      assert.equal(await pg.locator('#pop-libraries li[data-library="ToyBase"] button').getAttribute("aria-pressed"), "false");
+    });
+  }
+
+  await check("a neighbour's strings are shown as text, never as markup", 1300, async (pg) => {
+    const html = '<img src="x" onerror="window.__pwned = 1"><b>bold</b>';
+    await pg.goto(libVariant("html", (d) => ({ ...d, project: { ...d.project, name: html, repository: html },
+      clusters: { ...d.clusters, list: d.clusters.list.map((c, k) => (k ? c : { ...c, label: html })) } })));
+    await pg.waitForSelector(".map-canvas[data-drawn]");
+    await showLibrary(pg, "ToyBase");
+    await pg.waitForFunction((n) => document.querySelector(".map-canvas").__scene?.A.n === n, ownN + baseN);
+    await frames(pg, 3);
+    assert.ok((await pg.locator(".map-labels .l-title").allTextContents()).includes(html), "the title, as text");
+    assert.equal(await pg.locator(".map-labels img, .map-labels b, #pop-libraries img, #pop-libraries b").count(), 0);
+    assert.ok((await pg.locator('#pop-libraries [data-library-made]').textContent()).includes(html));
+    assert.equal(await pg.evaluate(() => window.__pwned), undefined);
+  });
+
   // ---- what changed since an earlier release (#825) --------------------------------------
   // The map and its comparison, made by the engine's own code (fixtures/changes_site.py) from a
   // seeded synthetic project at two releases, into a copy of the toy's site.

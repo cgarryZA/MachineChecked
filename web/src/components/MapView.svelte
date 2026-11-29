@@ -107,6 +107,8 @@
   // A large map comes in parts (lib/map/parts.js): its first part is drawn at once; the names
   // follow in chunks, and the rest is fetched when first needed. `got` counts what has arrived.
   let parts = null, got = $state(0), gotEdges = $state(0), partError = $state(null);
+  // This audit's own map; `A` is it, or it with other libraries' maps beside it.
+  let baseA = $state.raw(null);
   const edgesGot = $derived(gotEdges);
   const partFailed = (e) => { partError = String(e.message || e); };
   // A map that is not this audit's (another release, commit or repository) is not drawn, and the
@@ -128,12 +130,124 @@
       }).catch((e) => { textError = String(e.message || e); });
     }
     A = a;
+    baseA = a;
   }).catch((e) => { error = String(e.message || e); });
   // Everything a card shows about declaration `i`: in a map in parts, its chunk of names and of
   // Lean text, the other columns and the dependencies.
   const readyFor = (i) => (!parts || i < 0 ? Promise.resolve()
     : Promise.all([parts.nameOf(i), parts.columns(), text ? parts.text(text, i) : null]));
   const budget = $derived(parts ? parts.edgeBudget : { all: true });
+
+  // ---- other libraries' maps beside this one (#849) --------------------------------------
+  // The part naming what the project uses outside it (`index.atlas_outside`), fetched when the
+  // libraries control is first opened; then each neighbour's map, from where its own site
+  // publishes it, as untrusted data (lib/map/libraries.js), when the reader asks for it.
+  const hasOutside = $derived(typeof index.atlas_outside === "string" || typeof index.atlas_outside_unavailable === "string");
+  let outside = $state.raw(null), outsideError = $state(null);
+  let libs = $state([]);            // the neighbours: {library, address, on, state, error, doc, outside, by}
+  let outsideAsked = null;
+  function loadOutside() {
+    if (outsideAsked) return outsideAsked;
+    if (typeof index.atlas_outside !== "string") { outsideError = index.atlas_outside_unavailable || "This map names nothing its project uses outside it."; return (outsideAsked = Promise.resolve()); }
+    return (outsideAsked = loadAtlasPart(index.atlas_outside).then((part) => {
+      if (part?.release !== index.release) throw new Error(`The part naming what the project uses outside it belongs to release ${part?.release ?? "none"}, not to this map's release ${index.release}: it was left from another build. Build the site again.`);
+      const why = code.outsideProblem(part, baseA.n);
+      if (why) throw new Error(`The part naming what the project uses outside it cannot be read: ${why}.`);
+      outside = part;
+      libs = part.neighbours.map((nb) => ({ library: nb.library, address: nb.atlas, by: null, on: false, state: "idle", error: null, doc: null, outside: null }));
+    }).catch((e) => { outsideError = String(e.message || e); }));
+  }
+  $effect(() => { if (pop === "libraries" && baseA) untrack(() => loadOutside()); });
+  // A neighbour's own neighbours: its site's index, beside its atlas document, names the part
+  // that lists them; a neighbour without one names none.
+  async function neighboursOf(row) {
+    try {
+      const ix = await code.fetchUntrusted(new URL("index.json", new URL(row.address, location.href)).href);
+      if (typeof ix?.atlas_outside !== "string") return null;
+      const part = await code.fetchUntrusted(new URL(ix.atlas_outside, new URL("..", new URL(row.address, location.href))).href);
+      return !code.outsideProblem(part, row.doc.declarations.name.length) && part.release === row.doc.release ? part : null;
+    } catch { return null; }
+  }
+  async function toggleLibrary(k) {
+    const row = libs[k];
+    if (row.on) { libs[k] = { ...row, on: false }; return recompose(); }
+    if (!row.doc) {
+      libs[k] = { ...row, state: "loading", error: null };
+      try {
+        const doc = await code.fetchUntrusted(row.address);
+        const why = code.atlasProblem(doc);
+        if (why) throw new Error(`it does not match the atlas document's schema: ${why}`);
+        const own = await neighboursOf({ ...row, doc });
+        libs[k] = { ...row, state: "loaded", doc, outside: own, on: true };
+        // A neighbour may name neighbours of its own, which are offered too.
+        for (const nb of own?.neighbours || []) {
+          if (nb.library !== baseLibrary && !libs.some((x) => x.library === nb.library)) {
+            libs.push({ library: nb.library, address: new URL(nb.atlas, new URL(row.address, location.href)).href, by: row.library, on: false, state: "idle", error: null, doc: null, outside: null });
+          }
+        }
+      } catch (e) {
+        libs[k] = { ...row, state: "error", on: false, error: `The map of ${row.library} could not be shown: ${String(e.message || e)}. Nothing of it is drawn.` };
+        return;
+      }
+    } else libs[k] = { ...row, on: true };
+    return recompose();
+  }
+  // This audit's library: the first component of its declarations' names.
+  const baseLibrary = $derived(baseA?.name?.[0] ? String(baseA.name[0]).split(".")[0] : (baseA?.doc.project?.name || ""));
+  function singleOf(a) {
+    if (!a.split) return a.doc;
+    const d = a.doc.declarations;
+    return { ...a.doc, form: "single", declarations: { ...a.cols, ...d, name: a.name, module: a.module, private: a.cols.private || new Array(a.n).fill(0) },
+      edges: { uses: { offsets: Array.from(a.usesOff), targets: Array.from(a.usesTo), statement: Array.from(a.inStmt) },
+               used_by: { offsets: Array.from(a.byOff), targets: Array.from(a.byTo) } } };
+  }
+  // A neighbour's statements and docstrings, from its own site, when one of its cards opens.
+  let libraryTexts = new Map(), libraryTextsGot = $state(0);
+  function textOfLibrary(L) {
+    if (libraryTexts.has(L.name)) return;
+    const row = libs.find((r) => r.library === L.name);
+    libraryTexts.set(L.name, null);
+    if (!row?.doc?.text) return;
+    code.fetchUntrusted(new URL(row.doc.text, new URL("..", new URL(row.address, location.href))).href).then((t) => {
+      if (t?.schema === "machinechecked/atlas-text@1" && t.form === "single" && Array.isArray(t.statement)) {
+        libraryTexts.set(L.name, new code.AtlasText({ ...t, statement: t.statement.map((x) => (typeof x === "string" ? x : null)), doc: (t.doc || []).map((x) => (typeof x === "string" ? x : null)) }, L.to - L.from));
+        libraryTextsGot++;
+      }
+    }).catch(() => {});
+  }
+  // The Lean text a card shows: this audit's own, or a neighbour's, by library.
+  const cardText = $derived(!A?.libraries ? text : {
+    v: libraryTextsGot,
+    of: (i) => {
+      const L = libraryOf(i);
+      if (!L || A.lib[i] === 0) return text ? text.of(i) : { statement: null, cut: false, doc: null };
+      return libraryTexts.get(L.name)?.of(i - L.from) || { statement: null, cut: false, doc: null };
+    },
+  });
+  $effect(() => { const L = selected >= 0 ? libraryOf(selected) : null; if (L && A.lib[selected] > 0) untrack(() => textOfLibrary(L)); });
+  async function recompose() {
+    const shown = libs.filter((r) => r.on && r.doc);
+    if (!shown.length) { setLibraries(baseA); return; }
+    if (parts) await Promise.all([parts.names(), parts.columns(), parts.edges()]);
+    const maps = [{ doc: singleOf(baseA), name: baseLibrary, title: baseA.doc.project?.name || baseLibrary, outside }];
+    for (const r of shown) maps.push({ doc: r.doc, name: r.library, title: r.doc.project?.name || r.library, address: r.address, outside: r.outside });
+    setLibraries(new code.Atlas(code.compose(maps)));
+  }
+  // A new set of maps keeps the declaration chosen, when it is still shown.
+  function setLibraries(next) {
+    const keep = selected >= 0 && A ? A.name[selected] : null;
+    A = next;
+    if (keep != null) { const i = A.find(keep); if (i < 0) select(-1, false); else selected = i; }
+    remember();
+  }
+  const libraryOf = (i) => (A?.libraries && A.lib ? A.libraries[A.lib[i]] : null);
+  // The names a map uses of another that the other's map does not have, with both maps' commits:
+  // the maps may be of different revisions.
+  const notFound = $derived(A?.libraries ? A.libraries.flatMap((L) => L.notFound.map((nf) => {
+    const Q = A.libraries.find((x) => x.name === nf.library), c = (p) => (p?.commit ? String(p.commit).slice(0, 7) : "none");
+    return { from: L.name, library: nf.library, names: nf.names,
+      words: `${plural(nf.names.length, "name")} that ${L.title} uses ${nf.names.length === 1 ? "was" : "were"} not found on the map of ${nf.library}, made from commit ${c(Q?.project)}; ${L.title}'s map was made from commit ${c(L.project)}. The two may be of different revisions, so ${nf.names.length === 1 ? "it has" : "they have"} no thread: ${nf.names.slice(0, 5).join(", ")}${nf.names.length > 5 ? ", …" : ""}.` };
+  })) : []);
 
   // The colours follow the reader's theme and width.
   $effect(() => {
@@ -349,7 +463,7 @@
   let asked = 0;
   function select(i, fly, focusCard = false) {
     // A map in parts first fetches what the card shows; the latest choice wins.
-    if (parts && i >= 0 && !(A.name[i] != null && A.hasColumns && (!text || text.has(i)))) {
+    if (parts && A === baseA && i >= 0 && !(A.name[i] != null && A.hasColumns && (!text || text.has(i)))) {
       const mine = ++asked;
       said = "Loading the declaration…";
       readyFor(i).then(() => { if (mine === asked) select(i, fly, focusCard); }, partFailed);
@@ -487,6 +601,10 @@
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h11M2.5 11.5h11" /><circle cx="6" cy="4.5" r="1.6" /><circle cx="10.5" cy="11.5" r="1.6" /></svg></button>
           <button class="tool" type="button" aria-label="Clusters" title="Clusters" aria-expanded={pop === "clusters"} aria-controls="pop-clusters" onclick={() => togglePop("clusters")}>
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4h7.5M6 8h7.5M6 12h7.5" /><circle cx="3" cy="4" r=".6" /><circle cx="3" cy="8" r=".6" /><circle cx="3" cy="12" r=".6" /></svg></button>
+          {#if hasOutside}
+          <button class="tool libraries-btn" type="button" aria-label="Libraries" title="The libraries it builds on" aria-expanded={pop === "libraries"} aria-controls="pop-libraries" onclick={() => togglePop("libraries")}>
+            <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="5.5" cy="8" r="3.5" /><circle cx="11.5" cy="8" r="2.5" /><path d="M9 8h0" /></svg></button>
+          {/if}
           {#if changesList.length}
           <button class="tool changes-btn" type="button" aria-label="What changed" title="What changed since an earlier release" aria-expanded={pop === "changes"} aria-controls="pop-changes" aria-pressed={!!since} onclick={() => togglePop("changes")}>
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 13.5h11M4 10.5l3-3 2 2 3.5-5" /><circle cx="12.5" cy="4.5" r="1.2" /></svg></button>
@@ -583,6 +701,30 @@
           <p class="small muted keys">With the map focused: arrow keys move it, <kbd>+</kbd> and <kbd>−</kbd> zoom, <kbd>0</kbd> shows it all, <kbd>N</kbd> chooses the next declaration in view (<kbd>Shift</kbd>+<kbd>N</kbd> the one before) and <kbd>Esc</kbd> closes its card. <kbd>/</kbd> finds, <kbd>P</kbd> shows only the map.</p>
         </section>
       {/if}
+      {#if pop === "libraries"}
+        <section class="pop legend" id="pop-libraries" aria-label="Libraries">
+          <p class="eyebrow">Maps shown</p>
+          {#if outsideError}<p class="small" role="status" data-outside-error>{outsideError}</p>{/if}
+          <ul class="libraries">
+            <li data-library={baseLibrary}><button type="button" aria-pressed="true" disabled>{baseA?.doc.project?.name || baseLibrary}</button>
+              <span class="small muted">this audit's map</span></li>
+            {#each libs as r, k (r.library)}
+              <li data-library={r.library}>
+                <button type="button" aria-pressed={r.on} disabled={r.state === "loading"} onclick={() => toggleLibrary(k)}>{r.library}</button>
+                <span class="small muted">{r.state === "loading" ? "loading…" : r.by ? `built on by ${r.by}` : "built on"}</span>
+                {#if r.on && r.doc}
+                  <p class="small" data-library-made>Its own map, of {r.doc.project?.repository || r.doc.project?.name || r.library}{#if r.doc.project?.commit} at commit <code>{String(r.doc.project.commit).slice(0, 7)}</code>{/if}, release {r.doc.release}. It carries none of this audit's claims or statuses.</p>
+                {/if}
+                {#if r.error}<p class="small" role="status" data-library-error>{r.error}</p>{/if}
+              </li>
+            {/each}
+          </ul>
+          {#each notFound as nf (nf.from + nf.library)}
+            <p class="small" role="status" data-not-found={nf.library}>{nf.words}</p>
+          {/each}
+          {#if outside}<p class="note small">{outside.rule}.</p>{/if}
+        </section>
+      {/if}
       {#if pop === "changes"}
         <section class="pop legend" id="pop-changes" aria-label="What changed">
           <p class="eyebrow">Compare with</p>
@@ -663,7 +805,7 @@
 
     <div class="col right" class:gone={!!present} bind:this={right}>
       {#if selected >= 0}
-        <MapCard {A} {index} {text} {textError} i={selected} {act} {setAct} {hrefOf} {swatch} {basis} {join} {claimHref} {edgesGot} change={changeOf} {claimLink} sinceRelease={cmp?.from}
+        <MapCard {A} {index} text={cardText} {textError} library={selected >= 0 && A.lib && A.lib[selected] > 0 ? libraryOf(selected) : null} i={selected} {act} {setAct} {hrefOf} {swatch} {basis} {join} {claimHref} {edgesGot} change={changeOf} {claimLink} sinceRelease={cmp?.from}
           {table} go={(j) => select(j, true, true)} close={() => select(-1, false)} />
       {:else if claimFor}
         <section class="card claim-focus" aria-label="Claim shown on the map" data-claim={claimFor}>
@@ -732,6 +874,7 @@
     text-shadow: 0 0 2px var(--map-sky), 0 0 5px var(--map-sky), 0 0 10px var(--map-sky);
   }
   .map-canvas :global(.l-cluster) { font: 500 9px/11px var(--sans); letter-spacing: .1em; text-transform: uppercase; }
+  .map-canvas :global(.l-title) { font: 400 15px/18px var(--serif); color: var(--map-ink-2); }
   .map-canvas :global(.l-star) { font: 600 13.5px/16px var(--serif); color: var(--map-gold); letter-spacing: .005em; }
   .map-canvas :global(.l-name) { font: 400 9.5px/12px var(--mono); color: var(--map-ink-2); }
   .map-canvas :global(.map-labels.quiet .l-cluster), .map-canvas :global(.l-name.quiet) { opacity: .45; }
