@@ -360,16 +360,23 @@ def _families(clusters: list[dict], dirs_of) -> list[dict]:
     return fams
 
 
+def main_root(modules: list[str]) -> str | None:
+    """The top-level name most declarations' modules start with (`modules`, one per
+    declaration), which labels leave out (`Ito · Jump`, not `Lib · Ito · Jump`); the other
+    libraries' names stay (`Nonvacuity`)."""
+    count = Counter(m.split(".")[0] for m in modules if "." in m)
+    return min(count, key=lambda k: (-count[k], k)) if count else None
+
+
 def computed_clusters(modules: list[str], links: list[list[int]] | None = None,
                       target: int = CLUSTER_TARGET):
     """A cluster for each declaration (by its module, and for the smallest families by what
     uses what, `links`), with each cluster's label, module prefixes (every module it holds),
     size and the members it was cut as (`own`), from `_cut`. Deterministic."""
     links = links if links is not None else [[] for _ in modules]
-    firsts = {m.split(".")[0] for m in modules}
-    strip = next(iter(firsts)) if len(firsts) == 1 else None
+    strip = main_root(modules)
     levels = [module_levels(m, strip) for m in modules]
-    dirs = [len(m.split(".")) - 1 - (1 if strip and len(m.split(".")) > 1 else 0)
+    dirs = [len(m.split(".")) - 1 - (1 if m.split(".")[0] == strip and "." in m else 0)
             for m in modules]
     smallest = max(12, len(modules) // 140)
     groups = {k: v for k, v in _cut(levels, links, target, smallest).items() if v}
@@ -836,8 +843,7 @@ def document(records: list[dict], *, release: str | None, project: dict, tool: d
     decl_mods = [r.get("module") or "" for r in rs]
     if clusters:
         cluster, cl_list, unmatched = configured_clusters(decl_mods, clusters)
-        firsts = {m.split(".")[0] for m in decl_mods}
-        strip = next(iter(firsts)) if len(firsts) == 1 else None
+        strip = main_root(decl_mods)
         for c, cl in enumerate(cl_list):
             cl["own"] = [i for i in range(n) if cluster[i] == c]
             cl["size"] = len(cl["own"])
