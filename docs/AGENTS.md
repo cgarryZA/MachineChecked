@@ -600,6 +600,13 @@ asks it. With `broader` on a statement, `--suspect-false FILE` says why you susp
 statement false (the reason or a counterexample): the report records it as
 `verdict.suspect_false` and groups the verdict as `suspect`, apart from the matches.
 
+`review read --json` of a statement lists in `review.reveals` the definition units whose Lean
+its step 2 will show and whose reading you have not locked. To keep a revealed definition's
+review blind, run `review read DEF` and `review lock DEF reading.md` before `review show` of
+the statement; locking is enough. `--with` does not do this: it locks one reading for
+definitions read from exactly the same passages, and refuses a statement
+([A unit that reveals others](REVIEWING.md#one-claim-at-a-time)).
+
 For a definition unit, each passage of `review read --json` has a `role`: `defines` (the
 definition's own claim, mapped to it in the inventory) or `uses`, the defining passages first.
 
@@ -640,7 +647,14 @@ you find in the comparison.
   requires between them: a martingale condition tested only at grid points says nothing of the
   conditional expectation at an intermediate time. Check whether the paper's object is the
   continuous one.
-- **Part of an equivalence.** When the paper states an equivalence and the Lean states one direction, the coverage is partial: say once what is missing ("the reverse implication remains open"), in the verdict's detail or, when the verdict needs none, in the comparison. The maintainer is shown it beside the partial coverage, in your words.
+- **A rate stated over a finite index set.** A bound ∃ C, ∀ j in a finite set, |e j| ≤ C / N j ^
+  2 holds for any sequence: C can be the largest of finitely many numbers. A rate claims one
+  constant for every j (or as N → ∞); check what the paper's constant is uniform over, and
+  record the finite version as narrower or mismatched.
+- **Part of an equivalence.** When the paper states an equivalence and the Lean states one
+  direction, the coverage is partial: say once what is missing ("the reverse implication remains
+  open"), in the verdict's detail or, when the verdict needs none, in the comparison. The maintainer
+  is shown it beside the partial coverage, in your words.
 
 With `--json`, `lock`, `decide` and `submit` print one document (`machinechecked/review-step@1`)
 saying what was recorded: the unit's `step` now (`compare`, `author`, `submitted`), with
