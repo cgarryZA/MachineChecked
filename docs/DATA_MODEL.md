@@ -160,8 +160,10 @@ for `excerpt`, and `data/paper-sources.json` (`prooflens/paper-sources@1`) says 
 is: `claims` maps a claim record (`claims/….json`) to a list of `{at, paper, file, bytes, form,
 sha256}`, with `at` the field's path in the record, `bytes` (`[start, end]`) the range of the file,
 `form` how the text is made of those bytes read as UTF-8 (`text`, its line endings read as
-newlines; `whitespace`, also each run of white space one space and none at the ends) and `sha256`
-the digest of the text. A reviewer's step checks every file and every text against its digest,
+newlines; `whitespace`, also each run of white space one space and none at the ends;
+`uncommented`, as the build reads a statement's environment body: each `%` comment removed to the
+end of its line, then each run of white space one space and none at the ends) and `sha256` the
+digest of the text. A reviewer's step checks every file and every text against its digest,
 then reads a copy of the site data with each text in place, in `resolved/` of the reviewer's
 working directory; the paper's source is kept in its `sources/`.
 
