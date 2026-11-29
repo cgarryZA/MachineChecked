@@ -191,6 +191,12 @@ Each clause reports a result for every evidence dimension.
   cannot follow is not known to be current. Findings and maps are workspace records; no status
   reads them. A published audit carries, per claim, what each submitted finding rests on and what
   each kept map reopens, as the paper's publication settings allow.
+- **The map:** the map of the formalisation (`data/atlas.json`) shows each declaration and its
+  dependencies, where a dependency means Lean's term for one declaration mentions the other. It
+  is a display: no status is computed from it, and building with or without it gives the same
+  statuses. A dependency is not a review, "used by no main result" is relative to the main
+  results named, and what depends on a declaration is what a change could affect, not what
+  would break. Its claim colouring shows each claim's status as the claim's page does.
 - **Suggestions and paper numbers:** a suggestion, a content search result or a check of the
   Lean's references to the paper's numbers names a candidate to inspect and why. It
   establishes nothing about correspondence and never makes a link: a claim with suggestions

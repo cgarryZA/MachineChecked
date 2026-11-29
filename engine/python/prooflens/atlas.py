@@ -14,8 +14,8 @@ many rest on it, one longest chain, clusters from module names and a position fo
 declaration. Its Lean text (statements and docstrings) is a document of its own,
 `machinechecked/atlas-text@1`, so that a reader can be given the map without it.
 
-An edge of the map says that Lean's term for one declaration mentions another. It does not say
-that a declaration states what a paper states: that takes a reviewer. "Unused" is a fact about
+A dependency of the map says that Lean's term for one declaration mentions another. It does not
+say that a declaration states what a paper states: that takes a reviewer. "Unused" is a fact about
 the main results the document names. The map is a display: it changes no status, and no status
 is computed from it.
 """
@@ -1077,10 +1077,10 @@ def site_facts(root: Path | None, work: Path, lake: str = "lake", log=None,
 # -- the measures for agents (`inspect --all`) -------------------------------------------------
 
 MEASURES_SCHEMA = "machinechecked/atlas-measures@1"
-MEASURES_NOTE = ("An edge means that Lean's term for one declaration mentions the other; it does "
-                 "not show that a declaration states what the paper states. Steps and 'used by "
-                 "no main result' are relative to the main results named here. 'Depended on by' "
-                 "is what a change could affect, not what would break.")
+MEASURES_NOTE = ("A dependency means that Lean's term for one declaration mentions the other; it "
+                 "does not show that a declaration states what the paper states. Steps and 'used "
+                 "by no main result' are relative to the main results named here. 'Depended on "
+                 "by' is what a change could affect, not what would break.")
 TOP = {"depended-on": "depended_on_by", "depends-on": "depends_on", "depth": "depth"}
 TOP_WORDS = {"depended-on": "declarations most others rest on",
              "depends-on": "declarations that rest on the most others",
