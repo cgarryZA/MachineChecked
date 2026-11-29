@@ -31,7 +31,7 @@ import shutil
 import tempfile
 from pathlib import Path, PurePosixPath
 
-from .util import link_or_copy, norm_ws
+from .util import link_or_copy, norm_ws, strip_comments
 
 REFS = "data/paper-sources.json"
 REFS_SCHEMA = "prooflens/paper-sources@1"
@@ -44,9 +44,13 @@ OWN = "states"
 # What only the reader shows, left out: the passage as typeset.
 DISPLAY_ONLY = ("excerpt",)
 # How a text is formed from the bytes of its range, read as UTF-8: as the build reads a source
-# file, with each line ending a newline (`text`), or with each run of white space one space and
-# none at the ends (`whitespace`, a statement's environment body: `tex.statement_at`).
-FORMS = ("text", "whitespace")
+# file, with each line ending a newline (`text`); with each run of white space one space and
+# none at the ends (`whitespace`); or as the build reads a statement's environment body, each
+# comment removed to the end of its line and then the white space so (`uncommented`:
+# `tex.parse_plx`, `util.strip_comments`).
+FORMS = ("text", "whitespace", "uncommented")
+# Between two words of a text read `uncommented`, the source has white space, comments or both.
+_GAP = r"(?:\s|(?<!\\)%[^\n]*)+"
 # The files of a source whose lines a snapshot without its text must not hold, as for the public
 # export (`export.private_inputs`); the passages are looked for in them.
 TEXT_SUFFIXES = (".tex", ".bib", ".sty", ".cls", ".bbl", ".md")
@@ -66,6 +70,8 @@ def formed(raw: bytes, form: str) -> str:
     """The text `form` makes of the bytes `raw` (`FORMS`)."""
     s = raw.decode("utf-8")
     s = s.replace("\r\n", "\n").replace("\r", "\n")
+    if form == "uncommented":
+        return norm_ws(strip_comments(s))
     return norm_ws(s) if form == "whitespace" else s
 
 
@@ -108,16 +114,17 @@ class _Source:
         file gives it."""
         names = sorted(self.files, key=lambda f: (f != where, f))
         for form in FORMS:
-            if form == "whitespace":
+            if form != "text":
                 if text != norm_ws(text):
                     continue
-                rx = re.compile(r"\s+".join(map(re.escape, text.split(" "))))
+                gap = r"\s+" if form == "whitespace" else _GAP
+                rx = re.compile(gap.join(map(re.escape, text.split(" "))))
             for name in names:
                 raw, s, t = self.files[name]
-                hay = s if form == "whitespace" else t
+                hay = t if form == "text" else s
                 span = None
                 for begin in dict.fromkeys((_line_start(hay, line) if name == where else 0, 0)):
-                    if form == "whitespace":
+                    if form != "text":
                         m = rx.search(hay, begin)
                         span = m.span() if m else None
                     else:
