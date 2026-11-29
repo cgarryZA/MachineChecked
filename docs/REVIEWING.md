@@ -134,6 +134,31 @@ a time to the second cannot tell, so it does not count as seen before the other'
 report names them too (`reading.locked_with`, and the report's text says "locked …, with …"), and
 Undo keeps them. The review page still takes one unit at a time.
 
+**A unit that reveals others.** Step 2 of a statement shows the Lean of the definitions it uses,
+so it shows those definitions' Lean too. `review read UNIT --json` lists them as
+`review.reveals`: the definition units still open for you whose reading you have not locked (one
+already reviewed, reported by you or locked by you is not listed). The queue puts a revealed
+definition before the statements that reveal it where it can. If you will review a revealed
+definition, lock its reading before you run `show` on the statement: a reading locked after
+seeing a definition's Lean is not blind, its report says so, and promotion refuses it unless the
+maintainer accepts it. Locking is enough; you need not finish the definition's review first.
+
+For two statements that both reveal `def:Toy.IsNice`:
+
+```sh
+machinechecked review read def:Toy.IsNice              # its own passages
+machinechecked review lock def:Toy.IsNice nice.md      # now step 2 of either statement keeps it blind
+machinechecked review read spec:Toy.thm_a
+machinechecked review lock spec:Toy.thm_a reading-a.md
+machinechecked review show spec:Toy.thm_a              # no warning: def:Toy.IsNice is locked
+```
+
+`--with` is not the way to do it: it locks one reading for several definitions read from
+exactly the same passages, and refuses a statement. A definition read from passages of its
+own takes its own `read` and `lock`. If you will not review the definition (it is assigned to
+someone else, say), the warning at `show` is a note, not a problem: your review of the statement
+is unaffected, and only a later review of the definition by you would not be blind.
+
 **Results as data.** `lock`, `decide` and `submit` of one unit take `--json` too, and print one
 document: `{"schema": "machinechecked/review-step@1", "action", "ok": true, "unit", "message",
 "step", ..., "workspace": {"id", "mode"}}`. `step` is the unit's step now (`compare` after a lock,
@@ -1280,6 +1305,24 @@ E[M_t | F_s] = 0 for the next grid time t, while M_s = 1. Record in the comparis
 condition between grid times is lost and where it is used: assumed only at grid times, it makes
 the statement stronger; concluded only at grid times, weaker. The grid condition is the paper's
 own only when the paper's object is the discrete one.
+
+### A rate stated over a finite index set
+
+A paper proves a rate, |e_j| ≤ C / N_j² for a constant C independent of j, and uses it in its
+experiments for j = 1, …, 5. A Lean statement on that printed range, schematically
+
+```lean
+def Toy.PaperSpec.rate : Prop := ∃ C, ∀ j ∈ Finset.Icc 1 5, |e j| ≤ C / (N j) ^ 2
+```
+
+holds for every sequence with N j ≠ 0: take C the largest of the five numbers |e j| · (N j)². It
+looks faithful and states nothing. An existential constant over a finite index set is always
+there; what a rate claims is that one constant serves however far the index goes. Ask what the
+paper's constant is uniform over. When it is uniform over all j (or as N → ∞), a faithful
+statement quantifies over every j (or every N), with C chosen before them: record the finite
+version as *Narrower*, or *Mismatched* when the finite range makes it vacuous, and say so in the
+detail. Only a paper that claims nothing beyond the finite range has the finite statement as its
+own, and then it is a statement about five numbers, not a rate.
 
 ### Part of an equivalence
 
