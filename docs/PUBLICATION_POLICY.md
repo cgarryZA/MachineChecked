@@ -31,6 +31,13 @@
    Drafts, unaccepted suggestions, rejected candidates and working notes are never published.
    The published semantic summary names what the settings withhold, so a reader sees
    "withheld", never "not assessed", for it.
+   The map of the formalisation (`data/atlas.json` with its Lean text, `data/atlas-text.json`)
+   prints every declaration's name, statement and docstring, and a declaration's name is Lean
+   text: it is published only when every paper publishes its Lean (`lean = true`), and then
+   whole, with only the claims the export publishes, and listed in `audit.json` (`map`). With
+   `lean = false` for any paper the export carries no map at all: neither file, no `atlas` in its
+   index, which says why (`atlas_unavailable`), and no `map` in `audit.json`. An export of one
+   paper of several carries no map, since the map covers the whole formalisation.
 2. **Assemble, then scan.** The export is assembled from allowed fields. Every file is then
    scanned against the private inputs, and any match blocks the export.
 3. **Pin.** A public release names its evidence id, the project commit and every paper revision.
