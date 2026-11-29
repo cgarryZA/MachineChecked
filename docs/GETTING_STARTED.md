@@ -680,7 +680,7 @@ synthetic declarations with 600,000 uses the map takes about 22 seconds and 480 
 (12 seconds of it counting what each declaration rests on); for 5,000 declarations, under a
 second.
 
-An edge means that Lean's term for one declaration mentions the other. It does not show that a
+A dependency means that Lean's term for one declaration mentions the other. It does not show that a
 declaration states what the paper states: that takes a reviewer. The map changes no status.
 
 ## Share or publish

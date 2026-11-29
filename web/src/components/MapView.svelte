@@ -13,7 +13,7 @@
   let { index } = $props();
 
   // What an edge is and is not, beside the clusters and the table; the guide says the rest.
-  const EDGE_NOTE = "An edge means Lean's term for one declaration mentions the other. It does not show that a declaration states what the paper states: that takes a reviewer.";
+  const EDGE_NOTE = "A dependency means Lean's term for one declaration mentions the other. It does not show that a declaration states what the paper states: that takes a reviewer.";
   const GUIDE = "https://github.com/cgarryZA/MachineChecked/blob/main/docs/GETTING_STARTED.md#see-the-formalisation-as-a-map";
   const ALL_MODES = [["cluster", "Cluster"], ["steps", "Steps"], ["depth", "Depth"], ["claim", "Claim"]];
   const ACTS = ["uses", "users", "chain", "depends", "dependents"];
@@ -52,6 +52,11 @@
     remember();
   }
   $effect(() => { look; untrack(() => tick().then(() => scene?.readTheme())); });
+  $effect(() => {
+    const root = document.documentElement;
+    root.dataset.mapLook = look;
+    return () => { delete root.dataset.mapLook; };
+  });
   let phone = $state(matchMedia("(max-width: 820px)").matches);
   const fmt = (n) => Number(n).toLocaleString("en-US");
   const plural = (n, one, many = one + "s") => `${fmt(n)} ${n === 1 ? one : many}`;
@@ -492,7 +497,10 @@
     position: relative; height: 100%; min-height: 420px; overflow: hidden; font-size: 13px; line-height: 1.45;
     background: var(--map-sky); color: var(--text);
   }
-  .map-view[data-look="dark"] {
+  /* While the map is open the reader's header and notices take its look, so the page reads as
+     one; MapView marks the root with it and unmarks it when it closes. */
+  :global(:root[data-map-look] .shell-top) { color: var(--text); }
+  .map-view[data-look="dark"], :global(:root[data-map-look="dark"] .shell-top) {
     --map-sky: #0a1222; --map-sky-2: #0f1a31; --map-ink: #e9eef7; --map-ink-2: #a9b5c9; --map-ink-3: #6d7b93; --map-gold: #e9c46a;
     --map-shadow: 0 18px 50px rgba(0, 0, 0, .45);
     --map-glass: rgba(12, 20, 37, .80); --map-line: rgba(160, 182, 220, .16); --map-wash: rgba(255, 255, 255, .05);
@@ -502,7 +510,7 @@
     --st-unspecified: #8d8a82; --st-out-of-scope: #4a4e4c; --tier-violation: #e07070; --tier-warning: #e0a84a; --tier-obligation: #6f9fdc;
     color-scheme: dark;
   }
-  .map-view[data-look="light"] {
+  .map-view[data-look="light"], :global(:root[data-map-look="light"] .shell-top) {
     --map-sky: #f6f4ee; --map-sky-2: #fbfaf6; --map-ink: #141a27; --map-ink-2: #4c5567; --map-ink-3: #8a909d; --map-gold: #946300;
     --map-shadow: 0 14px 40px rgba(20, 30, 52, .14);
     --map-glass: rgba(255, 255, 255, .88); --map-line: rgba(20, 30, 52, .12); --map-wash: rgba(20, 30, 52, .045);

@@ -175,7 +175,7 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
     // Beside the clusters: what an edge is and is not, with the guide; every count of use by the
     // main results names them.
     const note = pg.locator(".legend [data-map-note]");
-    assert.equal((await note.textContent()).replace(/\s+/g, " ").trim(), "An edge means Lean's term for one declaration mentions the other. It does not show that a declaration states what the paper states: that takes a reviewer. What the map shows ↗");
+    assert.equal((await note.textContent()).replace(/\s+/g, " ").trim(), "A dependency means Lean's term for one declaration mentions the other. It does not show that a declaration states what the paper states: that takes a reviewer. What the map shows ↗");
     assert.match(await note.getByRole("link").getAttribute("href"), /docs\/GETTING_STARTED\.md#see-the-formalisation-as-a-map$/);
     const mains = "the 1 main result (the proofs of accepted claims)";
     assert.match(await pg.locator("[data-cluster-note]").textContent(), new RegExp(`how many of them ${mains.replace(/[()]/g, "\\$&")} uses`));
@@ -242,6 +242,46 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
     // A name the map does not have opens it with no card.
     await open(pg, "?decl=No.Such.declaration");
     assert.equal(await card(pg).count(), 0);
+  });
+
+  await check("while the map is open the reader's header takes its look, and leaving gives the theme back", 1300, async (pg) => {
+    const ink = () => pg.locator(".shell-top").evaluate((e) => getComputedStyle(e).color);
+    const ground = () => pg.locator(".top").evaluate((e) => getComputedStyle(e).backgroundColor);
+    await pg.goto(`${base}#/r/${release}/read/T/${encodeURIComponent("T:thm:bound")}`);
+    await pg.waitForSelector(".claim-view h1");
+    const own = [await ink(), await ground()];
+    await pg.getByRole("link", { name: "Map", exact: true }).click();
+    await pg.waitForFunction(() => document.querySelector(".map-canvas")?.__scene);
+    assert.deepEqual([await ink(), await ground()], ["rgb(233, 238, 247)", "rgb(17, 27, 47)"], "the night sky's");
+    await pg.getByRole("button", { name: "Draw the map light, on paper" }).click();
+    assert.deepEqual([await ink(), await ground()], ["rgb(20, 26, 39)", "rgb(255, 255, 255)"], "the paper's");
+    await pg.getByRole("button", { name: "Draw the map dark, as a night sky" }).click();
+    await pg.goBack();
+    await pg.waitForSelector(".claim-view h1");
+    assert.deepEqual([await ink(), await ground()], own);
+  });
+
+  await check("a label on the map is whole, and none lies under the title and its tools", 1300, async (pg) => {
+    await open(pg);
+    await pg.locator(".map-canvas").focus();
+    for (let k = 0; k < 5; k++) await pg.keyboard.press("+");
+    let seen = 0;
+    for (const key of ["ArrowRight", "ArrowDown", "ArrowRight", "ArrowDown", "ArrowRight", "ArrowDown"]) {
+      await pg.keyboard.press(key);
+      await frames(pg, 30);
+      const got = await pg.evaluate(() => {
+        const box = (e) => e.getBoundingClientRect();
+        const m = box(document.querySelector(".map-view")), t = box(document.querySelector(".col .title"));
+        return [...document.querySelectorAll(".map-labels span")].filter((e) => e.textContent).map((e) => {
+          const b = box(e);
+          return { text: e.textContent, whole: b.left >= m.left && b.right <= m.right && b.top >= m.top && b.bottom <= m.bottom,
+                   under: b.left < t.right && b.right > t.left && b.top < t.bottom && b.bottom > t.top };
+        });
+      });
+      seen += got.length;
+      for (const l of got) assert.ok(l.whole && !l.under, `${key}: ${JSON.stringify(l)}`);
+    }
+    assert.ok(seen > 0, "labels were shown");
   });
 
   await check("on a phone the map's tools open their panels on request and the card is a bottom sheet", 390, async (pg) => {

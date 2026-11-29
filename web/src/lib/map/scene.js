@@ -554,7 +554,8 @@ class Scene {
     // A centred label (a cluster's) is moved along its line to stay whole on a narrow screen.
     if (anchor === "middle" && w < this.w - 8) left = Math.max(4, Math.min(this.w - 4 - w, left));
     const box = { l: left, r: left + w, t: y - h / 2, b: y + h / 2 };
-    if (box.r < 0 || box.l > this.w || box.b < 0 || box.t > this.h) return null;
+    // A label is whole on the map or waits for another view.
+    if (box.l < 2 || box.r > this.w - 2 || box.t < 2 || box.b > this.h - 2) return null;
     if (!force && this.placed.some((p) => box.l < p.r + 6 && box.r > p.l - 6 && box.t < p.b + 4 && box.b > p.t - 4)) return null;
     this.placed.push(box);
     return box;
@@ -573,8 +574,9 @@ class Scene {
         const w = this.measure(A.short[i], font) + 2, h = 16;
         const free = (l) => l >= 4 && l + w <= this.w - 4 &&
           !(this.obstacles || []).some((b) => l < b.r && l + w > b.l && y - h / 2 < b.b && y + h / 2 > b.t);
+        // It goes over other labels, never under a panel: covered either side, it waits.
         const right = free(x + 13) || !free(x - 13 - w);
-        const box = this.place(w, h, right ? x + 13 : x - 13, y, right ? "start" : "end", true);
+        const box = free(right ? x + 13 : x - 13 - w) ? this.place(w, h, right ? x + 13 : x - 13, y, right ? "start" : "end", true) : null;
         this.starLabel = box;
         if (box) out.push({ key: "s", kind: "l-star", text: A.short[i], box });
       }
