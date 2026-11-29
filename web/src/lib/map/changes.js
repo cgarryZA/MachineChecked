@@ -41,10 +41,8 @@ export class Changes {
     for (const m of doc.moved || []) {
       if (!ok(m.i)) continue;
       const also = changeWords(m.change);
-      this.marks.set(m.i, { kind: "moved", change: m.change, words: `moved from ${m.from_module}` + (also ? `; ${also}` : ""), claims: [] });
+      this.marks.set(m.i, { kind: "moved", change: m.change, words: `moved from ${m.from_module}` + (also ? `; ${also}` : ""), claims: m.claims_reopened || [] });
     }
-    // The claims a moved and changed declaration reopens are listed with the whole comparison;
-    // a changed one names its own.
     this.reached = new Set((doc.reached || []).filter((i) => ok(i) && !this.marks.has(i)));
     this.byCluster = new Map((doc.clusters || []).map((c) => [c.label, c]));
     // Each cluster something changed in, in the comparison's order (the later map's clusters,

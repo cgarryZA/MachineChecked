@@ -1025,19 +1025,17 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
   // ---- what changed since an earlier release (#825) --------------------------------------
   // The map and its comparison, made by the engine's own code (fixtures/changes_site.py) from a
   // seeded synthetic project at two releases, into a copy of the toy's site.
-  const CHANGES_PY = process.env.ATLAS_CHANGES_PY || path.resolve(new URL("../../engine/python/prooflens/atlas_changes.py", import.meta.url).pathname);
   const changesSite = (name, chunk) => {
     const to = path.join(root, `${dir}-${name}`);
     fs.cpSync(path.join(root, dir), to, { recursive: true });
-    assert.ok(fs.existsSync(CHANGES_PY), `the engine's comparison (${CHANGES_PY}) is needed: set ATLAS_CHANGES_PY`);
-    const made = spawnSync(python, [new URL("./fixtures/changes_site.py", import.meta.url).pathname, to, String(chunk), "7", CHANGES_PY],
+    const made = spawnSync(python, [new URL("./fixtures/changes_site.py", import.meta.url).pathname, to, String(chunk), "7"],
       { encoding: "utf8", env: process.env, maxBuffer: 1 << 26 });
     assert.equal(made.status, 0, made.stderr);
     const out = JSON.parse(made.stdout);
     const read = (p) => JSON.parse(fs.readFileSync(path.join(to, p), "utf8"));
     const first = read("data/atlas.json");
     const names = first.form === "split" ? first.parts.names.flatMap((p) => read(p).name) : first.declarations.name;
-    return { to, cmp: out.comparison, names, index: read("data/index.json") };
+    return { to, cmp: out.comparison, older: out.older, names, index: read("data/index.json") };
   };
   const CH = changesSite("changes", 0);
   const chHref = (q = "") => `${origin}/${dir}-changes/#/r/${release}/map${q}`;
@@ -1055,7 +1053,8 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
     // The releases, newest first; one the map cannot be compared with says why.
     assert.deepEqual(await pg.locator("#pop-changes [data-since]").evaluateAll((bs) => bs.map((b) => [b.dataset.since, b.disabled])),
       CH.index.atlas_changes.map((e) => [e.from, !e.path]));
-    assert.equal((await pg.locator("#pop-changes [data-unavailable]").textContent()).trim(), CH.index.atlas_changes[1].unavailable);
+    assert.equal(CH.index.atlas_changes.length, 3);
+    assert.equal((await pg.locator("#pop-changes [data-unavailable]").textContent()).trim(), CH.index.atlas_changes.find((e) => e.unavailable).unavailable);
     await pg.locator(`#pop-changes [data-since="${FROM}"]`).click();
     await pg.waitForSelector(".map-view[data-changes=on]");
     assert.deepEqual(asked.filter((u) => u.includes("/data/atlas-changes/")).map((u) => u.split("/data/")[1]), ["atlas-changes/0.json"], "one file");
@@ -1093,6 +1092,15 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
     }
     const text = await pg.locator(".map-view").textContent();
     assert.ok(!/broken|dead/i.test(text), "never broken, never dead");
+    // The release before that: its own file, its own counts, and the address follows.
+    await panel(pg, "What changed");
+    const OLDER = CH.index.atlas_changes[1].from;
+    await pg.locator(`#pop-changes [data-since="${OLDER}"]`).click();
+    await pg.waitForFunction((r) => document.querySelector("[data-changes-counts]")?.textContent.includes(`release ${r}`), OLDER);
+    assert.deepEqual(asked.filter((u) => u.includes("/data/atlas-changes/")).map((u) => u.split("/data/")[1]), ["atlas-changes/0.json", "atlas-changes/1.json"]);
+    assert.equal(await scene(pg, (s) => s.state.changes.counts.added), CH.older.counts.added);
+    assert.match(await pg.evaluate(() => location.hash), new RegExp(`since=${OLDER}`));
+    assert.equal(await pg.locator(`#pop-changes [data-since="${OLDER}"]`).getAttribute("aria-pressed"), "true");
   });
 
   await check("a changed or moved declaration's card says what changed, and names the claims it reopens", 1300, async (pg) => {
@@ -1108,7 +1116,11 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
     await pg.goto("about:blank");
     await pg.goto(chHref(`?decl=${encodeURIComponent(CH.names[moved.i])}&since=${FROM}`));
     await card(pg).locator("[data-change=moved]").waitFor();
-    assert.match(await card(pg).locator("[data-change]").textContent(), new RegExp(`moved from ${moved.from_module.replace(/\./g, "\\.")}`));
+    const movedSaid = await card(pg).locator("[data-change]").textContent();
+    assert.match(movedSaid, new RegExp(`moved from ${moved.from_module.replace(/\./g, "\\.")}; ${WORDS[moved.change]}\\.`));
+    // A moved declaration that also changed names the claims it reopens, as a changed one does.
+    assert.ok(moved.claims_reopened.length, "the fixture's moved declaration reopens a claim");
+    assert.deepEqual(await card(pg).locator("[data-change] a").allTextContents(), moved.claims_reopened);
   });
 
   await check("a comparison shows in the table, the presentation view, the PDF and the image", 1300, async (pg) => {
@@ -1132,24 +1144,52 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
     const raw = zlib.inflateSync(bytes.subarray(at, at + length)).toString("latin1");
     // The added mark's colour (the dark look's) strokes its rings.
     assert.match(raw, /0\.37 0\.82 0\.69 RG/, "the marks are in the PDF");
+    const pdfPicture = await pg.evaluate(() => document.querySelector(".map-canvas").__picture.picture);
+    // The image shows them too, from the same description: its marks are the PDF's, and they
+    // change its pixels.
+    const saveImage = async () => {
+      const [d] = await Promise.all([pg.waitForEvent("download"), pg.getByRole("button", { name: "Save the map as an image" }).click()]);
+      return { b64: fs.readFileSync(await d.path()).toString("base64"), picture: await pg.evaluate(() => document.querySelector(".map-canvas").__picture.picture) };
+    };
+    const marked = await saveImage();
+    const marks = (P) => P.layers.filter((L) => L.shape === "mark").flatMap((L) => L.groups.flatMap((g) => g.items.map((q) => q.join())));
+    assert.deepEqual(marks(marked.picture), marks(pdfPicture));
+    assert.equal(marks(pdfPicture).length, CH.cmp.added.length + CH.cmp.changed.length + CH.cmp.moved.length + CH.cmp.removed.length +
+      CH.cmp.reached.filter((i) => !CH.cmp.added.includes(i) && !CH.cmp.changed.some((c) => c.i === i) && !CH.cmp.moved.some((m) => m.i === i)).length);
+    await pg.goto("about:blank");
+    await pg.goto(chHref());
+    await pg.waitForSelector(".map-canvas[data-drawn]");
+    const plain = await saveImage();
+    assert.equal(marks(plain.picture).length, 0);
+    const near = (b64) => pg.evaluate(async (src) => {
+      const img = new Image(); img.src = "data:image/png;base64," + src; await img.decode();
+      const c = document.createElement("canvas"); c.width = img.width; c.height = img.height;
+      const x = c.getContext("2d"); x.drawImage(img, 0, 0);
+      const d = x.getImageData(0, 0, c.width, c.height).data;
+      let k = 0;
+      for (let p = 0; p < d.length; p += 4) if (Math.abs(d[p] - 95) + Math.abs(d[p + 1] - 208) + Math.abs(d[p + 2] - 176) < 24) k++;
+      return k;
+    }, b64);
+    assert.ok(await near(marked.b64) > (await near(plain.b64)) + 50, "the added marks are painted in the image");
     // The image too; one the map cannot be compared with is refused with the reason.
     const out = path.join(root, "changes-map.png");
     const made = spawnSync(python, ["-m", "prooflens", "image", "--site", CH.to, "--out", out, "--width", "800", "--height", "450", "--scale", "1", "--since", FROM],
       { encoding: "utf8", env: { ...process.env, CHROMIUM: browserPath } });
     assert.equal(made.status, 0, made.stderr);
-    const none = spawnSync(python, ["-m", "prooflens", "image", "--site", CH.to, "--out", out + ".none.png", "--since", CH.index.atlas_changes[1].from],
+    const gone = CH.index.atlas_changes.find((e) => e.unavailable);
+    const none = spawnSync(python, ["-m", "prooflens", "image", "--site", CH.to, "--out", out + ".none.png", "--since", gone.from],
       { encoding: "utf8", env: { ...process.env, CHROMIUM: browserPath } });
     assert.equal(none.status, 2);
-    assert.ok(none.stderr.includes(CH.index.atlas_changes[1].unavailable), none.stderr);
+    assert.ok(none.stderr.includes(gone.unavailable), none.stderr);
   });
 
   // #825's own example: the toy example built at two releases, a definition's body changed
   // between them, by the engine (fixtures/toy_changes.py): the map's marks are the change
-  // report's (`changes --json`) for the same pair. It needs Lean and TeX, and the engine's
-  // comparison: where either is missing it is not run, and says so.
-  const engineDir = process.env.TOY_CHANGES_ENGINE || path.resolve(new URL("../../engine/python", import.meta.url).pathname);
-  const canBuild = fs.existsSync(path.join(engineDir, "prooflens", "atlas_changes.py")) && spawnSync("elan", ["--version"]).status === 0 && spawnSync("latexmk", ["-v"]).status === 0;
-  if (!canBuild) console.log(`not run: the map's marks against changes --json on the toy example (needs Lean, TeX and the engine's comparison in ${engineDir})`);
+  // report's (`changes --json`) for the same pair. It needs Lean and TeX; where either is
+  // missing it is not run, and says so.
+  const engineDir = path.resolve(new URL("../../engine/python", import.meta.url).pathname);
+  const canBuild = spawnSync("elan", ["--version"]).status === 0 && spawnSync("latexmk", ["-v"]).status === 0;
+  if (!canBuild) console.log("not run: the map's marks against changes --json on the toy example (needs Lean and TeX)");
   else await check("the map's marks on the toy example are those of changes --json for the same two releases", 1300, async (pg) => {
     const work = fs.mkdtempSync(path.join(root, "toy-changes-"));
     const made = spawnSync(python, [new URL("./fixtures/toy_changes.py", import.meta.url).pathname, work],
