@@ -1248,6 +1248,51 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
     assert.equal(await scene(pg, (s) => s.state.ring.links.length), users.length);
   });
 
+  await check("the PDF and the image show the maps that are shown, each with its title, and the threads across", 1300, async (pg) => {
+    await pg.goto(libHref("?with=ToyBase"));
+    await pg.waitForFunction((n) => document.querySelector(".map-canvas")?.__scene?.A.n === n, ownN + baseN, { timeout: 20000 });
+    const saveAs = async (name) => {
+      const [dl] = await Promise.all([pg.waitForEvent("download"), pg.getByRole("button", { name }).click()]);
+      return { bytes: fs.readFileSync(await dl.path()), P: await pg.evaluate(() => document.querySelector(".map-canvas").__picture.picture) };
+    };
+    const pdf = await saveAs("Save the map as a PDF"), png = await saveAs("Save the map as an image");
+    for (const { P } of [pdf, png]) {
+      const texts = P.texts.map((t) => t.s);
+      assert.ok(texts.includes(atlas.project.name) && texts.includes(LIB.base.project.name), texts.join(" | "));
+      // Every point of both maps is drawn (the points layer), and the threads across.
+      const discs = P.layers.filter((L) => L.shape === "disc").map((L) => L.groups.reduce((s, g) => s + g.items.length, 0));
+      assert.ok(discs.includes(ownN + baseN), `points: ${discs}`);
+    }
+    const doc = await pdfjs.getDocument({ data: new Uint8Array(pdf.bytes), isEvalSupported: false, verbosity: 0 }).promise;
+    const words = (await (await doc.getPage(1)).getTextContent()).items.map((t) => t.str).join("");
+    assert.ok(words.includes(LIB.base.project.name), words.slice(0, 200));
+    await doc.destroy();
+  });
+
+  await check("the outer ring is in the files when it is drawn", 1300, async (pg) => {
+    await pg.goto(libHref());
+    await pg.waitForSelector(".map-canvas[data-drawn]");
+    await panel(pg, "Colours and layers");
+    await pg.getByLabel("Outside the project").check();
+    await pg.waitForFunction(() => document.querySelector(".map-canvas").__scene.state.ring?.on.length > 0);
+    const [dl] = await Promise.all([pg.waitForEvent("download"), pg.getByRole("button", { name: "Save the map as an image" }).click()]);
+    await dl.path();
+    const rings = await pg.evaluate(() => document.querySelector(".map-canvas").__picture.picture.layers
+      .filter((L) => L.shape === "disc").flatMap((L) => L.groups).filter((g) => g.a === 0.32).reduce((s, g) => s + g.items.length, 0));
+    assert.equal(rings, LIB.outside.counts.ring);
+  });
+
+  await check("with a neighbour shown, the release comparison marks this audit's map only", 1300, async (pg) => {
+    const cmp = LIB.own.changes;
+    await pg.goto(libHref(`?with=ToyBase&since=${cmp.from.release}`));
+    await pg.waitForFunction((n) => document.querySelector(".map-canvas")?.__scene?.A.n === n, ownN + baseN, { timeout: 20000 });
+    await pg.waitForSelector(".map-view[data-changes=on]");
+    const marks = await scene(pg, (s) => [...s.state.changes.marks].map(([i, m]) => [s.A.name[i], m.kind, s.A.lib[i]]));
+    assert.ok(marks.length > 0);
+    assert.ok(marks.every(([, , lib]) => lib === 0), "marks on this map only");
+    assert.deepEqual(new Set(marks.filter(([, k]) => k === "added").map(([n]) => n)), new Set(cmp.added.map((i) => LIB.own.names[i])));
+  });
+
   for (const [name, change, said] of [
     ["missing", null, "could not be shown: " ],
     ["schema", (d) => ({ ...d, declarations: { ...d.declarations, x: d.declarations.x.slice(1) } }), "does not match the atlas document's schema: its column x is not as an atlas document has it"],
@@ -1265,6 +1310,30 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
       assert.equal(await pg.locator('#pop-libraries li[data-library="ToyBase"] button').getAttribute("aria-pressed"), "false");
     });
   }
+
+  await check("in an independent review a neighbour's map is Lean like this audit's own: nothing of it before the queue is done", 1300, async (pg) => {
+    const own = path.join(root, `${dir}-libs-review`);
+    fs.cpSync(path.join(root, reviewDir), own, { recursive: true });
+    for (const f of ["data/atlas.json", "data/atlas-text.json", "data/atlas-outside.json", "data/atlas-changes/0.json"]) {
+      fs.mkdirSync(path.dirname(path.join(own, f)), { recursive: true });
+      fs.copyFileSync(path.join(LIB.ownDir, f), path.join(own, f));
+    }
+    const ix = JSON.parse(fs.readFileSync(path.join(own, "data/index.json"), "utf8"));
+    ix.atlas_outside = "data/atlas-outside.json";
+    fs.writeFileSync(path.join(own, "data/index.json"), JSON.stringify(ix));
+    const asked = [];
+    pg.on("request", (r) => asked.push(new URL(r.url()).pathname));
+    await keepWork(pg, reviewWork(["T:thm:bound"]));
+    await pg.goto(`${origin}/${dir}-libs-review/#/r/${release}/map?with=ToyBase`);
+    await pg.locator("[data-map-closed]").waitFor();
+    await pg.waitForLoadState("networkidle");
+    const mapped = (u) => /\/data\/atlas|^\/lib-(base|core)\//.test(u);
+    assert.ok(!asked.some(mapped), "nothing of any map: " + asked.filter(mapped));
+    // With a verdict for every unit the maps open, the neighbour's with them.
+    await pg.evaluate((w) => localStorage.setItem("prooflens-review:toy-paper", w), JSON.stringify(reviewWork(["T:thm:bound", "T:thm:even-add"])));
+    await pg.reload();
+    await pg.waitForFunction((n) => document.querySelector(".map-canvas")?.__scene?.A.n === n, ownN + baseN, { timeout: 20000 });
+  });
 
   await check("a neighbour's strings are shown as text, never as markup", 1300, async (pg) => {
     const html = '<img src="x" onerror="window.__pwned = 1"><b>bold</b>';

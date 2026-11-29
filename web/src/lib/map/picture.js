@@ -4,7 +4,7 @@
 // presentation view. From the back: layers of lines, discs and stars, each in groups of one
 // colour and opacity, then the type with its places. Lengths are in points and y runs down.
 
-import { gainsAt, TUNED_AT } from "./scene.js";
+import { gainsAt, TUNED_AT, BRIDGE } from "./scene.js";
 import { CHANGE_MARKS, parseColor } from "./colours.js";
 
 export const U = 8;
@@ -38,7 +38,12 @@ export function faint(alpha, k, floor) {
 // edge} (`x` its left end, `y` the middle of its line, `w` its width in Helvetica's measure).
 export function picture(scene, meta, floor) {
   const A = scene.A, s = scene.state, T = scene.T, dark = scene.dark, hl = s.highlight;
-  const at = A.at[scene.apart ? 1 : 0], B = at.bounds;
+  const at = A.at[scene.apart ? 1 : 0], B = { ...at.bounds };
+  // The page holds the outer ring too, when it is drawn.
+  if (s.ring) for (const j of s.ring.on) {
+    const x = scene.apart ? s.ring.apart_x[j] : s.ring.x[j], y = scene.apart ? s.ring.apart_y[j] : s.ring.y[j];
+    B.x0 = Math.min(B.x0, x); B.x1 = Math.max(B.x1, x); B.y0 = Math.min(B.y0, y); B.y1 = Math.max(B.y1, y);
+  }
   // The page is as wide as the map, or as its caption when that is wider; the map is centred.
   const captionW = Math.max(helvetica(meta.counts.toUpperCase(), 7.5, 0.9), 0.5 * 19 * [...String(meta.title)].length);
   const mapW = (B.x1 - B.x0) * U + 2 * LEFT;
@@ -68,6 +73,11 @@ export function picture(scene, meta, floor) {
     add("line", dark, 0.6, grouped(web.length / 2, (k) => colour(web[2 * k]),
       (k) => ((apart ? (dark ? 34 : 40) * scene.webFade[k] : dark ? 9 : 12) / 255) * pres(web[2 * k]) * pres(web[2 * k + 1]) * G.thread,
       (k) => line(web[2 * k], web[2 * k + 1])));
+    // Threads from one library's map to another's: far fainter, by the faint-mark rule.
+    const br = scene.bridgePairs || [];
+    if (br.length) add("line", dark, 0.6, grouped(br.length / 2, (k) => colour(br[2 * k]),
+      (k) => (((dark ? 34 : 40) * scene.bridgeFade[k]) / 255) * pres(br[2 * k]) * pres(br[2 * k + 1]) * BRIDGE * G.thread,
+      (k) => line(br[2 * k], br[2 * k + 1])));
   }
   if (!hl) {
     add("line", dark, 0.7, grouped(tree.length / 2, (k) => colour(tree[2 * k]), (k) => ((dark ? 58 : 70) / 255) * pres(tree[2 * k]) * G.thread,
@@ -93,6 +103,13 @@ export function picture(scene, meta, floor) {
   // A comparison with an earlier release (lib/map/changes.js): what depends on a change quietly,
   // then each declaration added, changed or moved, and each removed one where the earlier map
   // had it, each kind in its own shape (lib/map/changemarks.js).
+  // The outer ring (#848), when it is drawn: its points, dimmer than the project's, and the links
+  // of the declaration chosen.
+  if (s.ring) {
+    const R = s.ring, rx = (j) => wx(scene.apart ? R.apart_x[j] : R.x[j]), ry = (j) => wy(scene.apart ? R.apart_y[j] : R.y[j]);
+    if (R.links.length) add("line", false, 0.8, [{ col: T.text, a: 0.35, items: R.links.map(([i, j]) => [X(i), Y(i), rx(j), ry(j)]) }]);
+    add("disc", false, 0, [{ col: T.text, a: 0.32, items: R.on.map((j) => [rx(j), ry(j), 1.6]) }].filter((g) => g.items.length));
+  }
   if (s.changes) {
     const C = s.changes, col = (k) => parseColor(CHANGE_MARKS[dark ? "dark" : "light"][k]);
     add("mark", false, 1, [{ col: col("reached"), a: 0.45, items: [...C.reached].map((i) => ["reached", X(i), Y(i)]) }].filter((g) => g.items.length));
@@ -128,6 +145,13 @@ export function picture(scene, meta, floor) {
       placed.push({ x, y, w, h: 11 });
       say("label", 8.5, 0.85, mix(T.palette[k] || T.text, T.text, dark ? 0.5 : 0.3), x - w / 2, y, str, hl ? 0.45 : 1, w, true, true);
     });
+  }
+  // With other libraries' maps beside this one, each map's title above it.
+  if (s.labels && A.libraries && A.libraries.length > 1) {
+    for (const L of A.libraries) {
+      const t = L.top[scene.apart ? 1 : 0], str = String(L.title), w = 0.5 * 15 * [...str].length;
+      say("serif", 15, 0, mix(T.text, T.sky, 0.3), wx(t[0]) - w / 2, wy(t[1]), str, 1, w, true, true);
+    }
   }
   // The caption: the title, and under it the counts in spaced capitals.
   say("serif", 19, 0, T.text, LEFT - 26, H - 52 - 0.34 * 19, meta.title, 1, 0.5 * 19 * [...String(meta.title)].length, false, false);

@@ -198,6 +198,14 @@ export function compose(maps) {
       if (lost.length) L.notFound.push({ library: Q.name, names: lost, pinned: typeof pinned === "string" ? pinned : null });
     }
   });
+  // The revision of each library the map that builds on it was built against, as that map's
+  // part names it (`neighbours[].commit`), when it does.
+  for (const Q of libraries) {
+    for (const M of maps) {
+      const nb = (M.outside?.neighbours || []).find((x) => x.library === Q.name);
+      if (nb) { Q.pinned = typeof nb.commit === "string" ? nb.commit : null; Q.pinnedBy = M.title; break; }
+    }
+  }
   for (const l of uses) l.sort((a, b) => a[0] - b[0]);
   const n = D.name.length, by = Array.from({ length: n }, () => []), within = new Array(n).fill(0);
   uses.forEach((l, i) => { for (const [j] of l) { by[j].push([i, 0]); if (D.lib[i] === D.lib[j]) within[j]++; } });

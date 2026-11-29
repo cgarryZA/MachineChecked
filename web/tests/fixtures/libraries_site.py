@@ -20,6 +20,7 @@ import sys
 from pathlib import Path
 
 from prooflens import atlas
+from prooflens import atlas_changes as ac
 from prooflens import atlas_outside as ao
 from prooflens.schemas import validate
 from prooflens.util import write_json
@@ -106,12 +107,25 @@ def main() -> None:
     # The map names its outside part, as the engine's build writes it.
     doc["outside"] = "data/atlas-outside.json"
     write_json(data / "atlas.json", doc, indent=None)
+    # Its comparison with the release before, in which its last two declarations were not yet.
+    earlier = own[:-2]
+    g0 = atlas.Graph(earlier)
+    d0, _ = atlas.document(earlier, release="r-own-before", project=doc["project"],
+                           tool={"name": "machinechecked", "version": "0"}, graph=g0)
+    snap0 = ac.snapshot(d0, g0.fold.names, g0.fold.records, {}, None)
+    snap1 = ac.snapshot(doc, g.fold.names, g.fold.records, {}, None)
+    cmp = ac.compare(snap0, snap1, doc, g.find, g.users,
+                     {"from": {"release": "r-own-before", "evidence": "e0"}, "to": {"release": index["release"], "evidence": "e1"},
+                      "declarations": [], "claims": []})
+    validate(cmp, "atlas-changes")
+    write_json(data / "atlas-changes" / "0.json", cmp, indent=None)
     index["atlas"] = "data/atlas.json"
     index["atlas_outside"] = "data/atlas-outside.json"
-    for k in ("atlas_unavailable", "atlas_outside_unavailable", "atlas_changes"):
+    for k in ("atlas_unavailable", "atlas_outside_unavailable"):
         index.pop(k, None)
+    index["atlas_changes"] = [{"from": "r-own-before", "path": "data/atlas-changes/0.json"}]
     write_json(data / "index.json", index, indent=None)
-    print(json.dumps({"own": {"names": doc["declarations"]["name"], "release": doc["release"]},
+    print(json.dumps({"own": {"names": doc["declarations"]["name"], "release": doc["release"], "changes": cmp},
                       "base": {"names": base_doc["declarations"]["name"], "release": base_doc["release"],
                                "project": base_project, "clusters": [c["label"] for c in base_doc["clusters"]["list"]],
                                "outside": base_part},

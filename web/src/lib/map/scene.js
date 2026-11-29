@@ -30,7 +30,7 @@ const TREE_W = 0.7, WEB_W = 0.6;
 // BRIDGE of a thread within a map in apart, by its length and the use of the declaration it ends
 // at, far below one step of a colour's opacity, so its colour holds FINE times its opacity and
 // the layer divides it out again.
-const BRIDGE = 0.7, FINE = 40;
+export const BRIDGE = 0.7, FINE = 40;
 // The move between the two arrangements, and how the threads between clusters fade out and back
 // in during it (they are redrawn once, for the arrangement the map is going to, while hidden).
 const MOVE_MS = 1300, FADE = 0.3;

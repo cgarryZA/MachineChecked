@@ -108,7 +108,10 @@
     <p class="usedby" data-used-by>Used by {#each usedByClaims as c, k (c.id)}{k ? ", " : ""}<a href={claimHref(c)}>{c.record.number || c.id}</a>{/each}<span class="faint">: their Lean rests on it.</span></p>
   {/if}
   {#if library}
-    <p class="small" data-outside-library>In the map of {library.name}{#if library.project?.repository}, {library.project.repository}{/if}{#if library.project?.commit} at commit <code>{String(library.project.commit).slice(0, 7)}</code>{/if}: outside this audit's project, it carries none of this audit's claims or statuses.</p>
+    {@const made = library.project?.commit ? String(library.project.commit) : null}
+    {@const pinned = library.pinned || null}
+    {@const same = made && pinned && (made.startsWith(pinned) || pinned.startsWith(made))}
+    <p class="small" data-outside-library>In the map of {library.name}{#if library.project?.repository}, {library.project.repository}{/if}{#if made && pinned && !same}, made from another commit of it (<code>{made.slice(0, 7)}</code>) than the one {library.pinnedBy} was built against (<code>{pinned.slice(0, 7)}</code>){:else if same} at commit <code>{made.slice(0, 7)}</code>, the one {library.pinnedBy} was built against{:else if made} at commit <code>{made.slice(0, 7)}</code>; the revision of it {library.pinnedBy || "this project"} was built against is not recorded{/if}: outside this audit's project, it carries none of this audit's claims or statuses.</p>
   {/if}
   {#if change}
     <p class="change small" data-change={change.kind}>Since release {sinceRelease}: {change.words}.{#if change.claims?.length}{" "}The change reopens the evidence of{" "}{#each change.claims as id, k (id)}{k ? ", " : ""}{#if claimLink(id)}<a href={claimLink(id)}>{id}</a>{:else}{id}{/if}{/each}.{/if}</p>
