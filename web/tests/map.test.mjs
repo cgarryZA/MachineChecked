@@ -1183,28 +1183,20 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
     assert.ok(none.stderr.includes(gone.unavailable), none.stderr);
   });
 
-  // #825's own example: the toy example built at two releases, a definition's body changed
-  // between them, by the engine (fixtures/toy_changes.py): the map's marks are the change
-  // report's (`changes --json`) for the same pair. It needs Lean and TeX; where either is
-  // missing it is not run, and says so.
-  const engineDir = path.resolve(new URL("../../engine/python", import.meta.url).pathname);
-  const canBuild = spawnSync("elan", ["--version"]).status === 0 && spawnSync("latexmk", ["-v"]).status === 0;
-  if (!canBuild) console.log("not run: the map's marks against changes --json on the toy example (needs Lean and TeX)");
-  else await check("the map's marks on the toy example are those of changes --json for the same two releases", 1300, async (pg) => {
-    const work = fs.mkdtempSync(path.join(root, "toy-changes-"));
-    const made = spawnSync(python, [new URL("./fixtures/toy_changes.py", import.meta.url).pathname, work],
-      { encoding: "utf8", env: { ...process.env, PYTHONPATH: engineDir }, maxBuffer: 1 << 26, timeout: 1800000 });
-    assert.equal(made.status, 0, made.stderr.slice(-3000));
-    const { site, report } = JSON.parse(made.stdout.trim().split("\n").pop());
-    // The engine's site, read by this reader.
+  // #825's own example: the toy example built at two releases, `Toy.IsEven`'s body changed
+  // between them (fixtures/toychanges, made by make_toychanges.py and kept current by
+  // tests/contracts/test_toychanges_fixture.py): the map's marks are the change report's
+  // (`changes --json`, committed beside the site data) for the same pair.
+  await check("the map's marks on the toy example are those of changes --json for the same two releases", 1300, async (pg) => {
+    const fixture = new URL("./fixtures/toychanges/", import.meta.url).pathname;
+    const report = JSON.parse(fs.readFileSync(path.join(fixture, "changes.json"), "utf8"));
     const served = path.join(root, "toy-changes-site");
-    fs.cpSync(site, served, { recursive: true });
-    fs.rmSync(path.join(served, "assets"), { recursive: true, force: true });
-    const ours = path.join(root, dir);
-    for (const f of fs.readdirSync(ours)) if (f !== "data" && f !== "audit.json") fs.cpSync(path.join(ours, f), path.join(served, f), { recursive: true });
+    fs.cpSync(path.join(root, dir), served, { recursive: true, filter: (src) => !src.startsWith(path.join(root, dir, "data")) && !src.endsWith("audit.json") });
+    fs.cpSync(path.join(fixture, "data"), path.join(served, "data"), { recursive: true });
     const ix = JSON.parse(fs.readFileSync(path.join(served, "data/index.json"), "utf8"));
     const from = report.from.release;
     assert.equal(ix.atlas_changes[0].from, from);
+    assert.equal(ix.release, report.to.release);
     await pg.goto(`${origin}/toy-changes-site/#/r/${ix.release}/map?since=${from}`);
     await pg.waitForSelector(".map-view[data-changes=on]");
     const marks = await scene(pg, (s) => [...s.state.changes.marks].map(([i, m]) => [s.A.name[i], m.kind, m.change ?? null, m.claims]));
@@ -1225,6 +1217,7 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
     assert.match(await said.textContent(), new RegExp(WORDS[isEven.change]));
     const reopened = report.claims.filter((c) => (c.evidence || []).some((e) => ["reopened", "dropped"].includes(e.outcome) &&
       (e.name === "Toy.IsEven" || (e.because || []).some((b) => b.dependency === "lean" && b.name === "Toy.IsEven")))).map((c) => c.claim);
+    assert.ok(reopened.length > 0, "the report reopens claims by it");
     assert.deepEqual(new Set(await said.locator("a").allTextContents()), new Set(reopened));
   });
 
