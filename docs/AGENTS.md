@@ -316,7 +316,12 @@ prints one JSON document (`machinechecked/compare@1`) for one claim, read from t
 `--stage read` holds the paper only and `--stage compare` adds the Lean without any recorded
 interpretation or outcome; the review protocol's `--json` output uses the same stages, and
 `review author --json` adds `interpretations.account`, the author's account of each clause a
-locked statement states, as step 3 prints it. Passages and linked
+locked statement states, as step 3 prints it; it begins with `unit_account` (the unit's own
+author review markers, ledger rows and clause accounts, with `recorded` and a plain `message`
+when there are none) and puts the records of the claims that use the unit under `related`.
+`review status --json` lists, after `open`, the units `not_open` for this reviewer, each with
+its `reason` (`reviewed`, with the markers' `by`, `kind` and `hash`; `reported`, with the
+report's `submitted_at` and `verdict`). Passages and linked
 statements are never shortened; `--limit N` pages the definitions, and `--after ID` (the
 `retrieval.definitions.next` it returns) continues them.
 

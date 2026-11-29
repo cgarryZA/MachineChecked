@@ -78,6 +78,8 @@ CORRECTION_ONLY = {"faithful to the correction"}
 SUSPECTABLE = {"broader"}
 SUSPECT_GROUP = "suspect"
 STATEMENT_KINDS = ("spec", "link")
+NO_AUTHOR_ACCOUNT = "No review by the author is recorded for this unit."
+
 # A proof step is reviewed as printed: does it hold? (`steps.VERDICTS`)
 from .steps import VERDICTS as STEP_VERDICTS
 
@@ -600,6 +602,45 @@ class Session:
                  "shown_at": d.get("shown_at"), "decided_at": d.get("decided_at"),
                  "author_shown_at": d.get("author_shown_at")}
                 for uid, d in self.work["drafts"].items()]
+
+    def closed_units(self) -> list[dict]:
+        """The queue's units that are not open for this reviewer, each with why: `reviewed`
+        (with the accepted markers that count, by whom and at which hash, never their text), or
+        `reported` by this reviewer (with when the report was submitted and its verdict)."""
+        out = []
+        for u in self.queue["units"]:
+            if u["state"] == "reviewed":
+                out.append({"unit": u["id"], "reason": "reviewed", "markers": self._markers(u)})
+            elif self.reported(u):
+                r = self.report_of(u)
+                out.append({"unit": u["id"], "reason": "reported",
+                            "report": {"submitted_at": r.get("submitted_at"),
+                                       "verdict": (r.get("verdict") or {}).get("value")}})
+        return out
+
+    def _markers(self, u: dict) -> list[dict]:
+        """The current review markers of unit `u`, as `{by, kind, hash}`: who reviewed it and at
+        which hash, without the review's text."""
+        found = []
+        if u["kind"] == "spec":
+            for c in u.get("claims") or []:
+                ch = self.site.chunk(c["id"]) or {}
+                for cl in ch.get("clauses") or []:
+                    if cl.get("spec") == u["name"]:
+                        found += (cl.get("spec_review") or {}).get("current") or []
+        else:
+            # A definition's review is on its declaration record (`manifest.decl_records`),
+            # where the queue reads its state; a structure's members each have their own.
+            store = self.site.store()
+            for name in u.get("lean") or [u.get("name")]:
+                rec = store.get(name) if name else None
+                found += ((rec or {}).get("review") or {}).get("current") or []
+        out = []
+        for m in found:
+            row = {"by": m.get("by"), "kind": m.get("kind"), "hash": m.get("hash")}
+            if row not in out:
+                out.append(row)
+        return out
 
     def open_units(self, order: str = "priority") -> list[dict]:
         """The units left to review, in the order asked (`review_queue.ORDERS`): the queue's
@@ -1167,7 +1208,18 @@ class Session:
             extra = [("reading_choices", choices)] + ([("ledger", ledger)] if ledger is not None
                                                       else [])
             pk["interpretations"] = dict(items[:at] + extra + items[at:])
-            return {**pk, "review": {"step": "author", "shown_at": d["author_shown_at"]}}
+            # The unit's own account first, said plainly when there is none; the records of
+            # the claims that use it after, under their own key (#807).
+            interp = pk["interpretations"]
+            own = {"author_review": interp.get("author_review") or [],
+                   "ledger": (ledger or {}).get("rows") or [],
+                   "account": interp.get("account") or []}
+            has = any(own.values())
+            related = {"claims": interp.pop("claims", [])}
+            return {"unit_account": {**own, "recorded": has,
+                                     "message": None if has else NO_AUTHOR_ACCOUNT},
+                    **pk, "related": related,
+                    "review": {"step": "author", "shown_at": d["author_shown_at"]}}
         revs = u.get("author_review") or []
         out = [f"{r.get('by')} · {r.get('file')}:{r.get('line')}\n"
                + (r.get("text") or "No text was written with this review marker.") for r in revs]
@@ -1177,7 +1229,7 @@ class Session:
             if text:
                 out.append(f"Reading of the correspondence of {c['id']}"
                            + (f" by {note['by']}" if note.get("by") else "") + f"\n{text}")
-        out = out or ["No review by the author is recorded for this unit."]
+        out = out or [NO_AUTHOR_ACCOUNT]
         out += self._account(u) + self._refutation_scope(u) + self._digest_lines(u)
         # The author's account in the readings ledger (#627).
         if ledger is not None:
