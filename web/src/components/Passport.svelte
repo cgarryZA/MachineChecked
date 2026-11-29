@@ -211,6 +211,9 @@
     }
     setTimeout(() => (copied = null), 2000);
   }
+  // What a reviewer of part of the claim says is missing: their words, quoted and attributed
+  // (`review_missing.words`), never the tool's own judgement.
+  const missingWords = (m) => `What is missing, as ${m.reviewer} says${m.submitted_at ? " on " + String(m.submitted_at).slice(0, 10) : ""}: \u201c${m.text}\u201d`;
 </script>
 
 <!-- The Lean's references to the paper's numbers that disagree with the paper read here. The list
@@ -519,7 +522,13 @@
           <p class="faint small">{cor.source === "formalization.yaml" ? "The project's note in formalization.yaml" : "The auditor's reading" + (cor.by ? ", by " + cor.by : "")}</p>
         </div>
       {/if}
+      <!-- A promoted review of part of the claim: what its reviewer says is missing, from its
+           archived report. -->
+      {#each (claim.clauses || []).flatMap((cl) => (cl.spec_review?.current || []).filter((r) => r.missing)) as r}
+        <p class="small missing pre" data-missing={r.missing.report}>{missingWords(r.missing)}<span class="faint">{` (report ${r.missing.report})`}</span></p>
+      {/each}
       {#each claim.reviews || [] as r}
+        {#if r.missing}<p class="small missing pre" data-missing="report">{missingWords(r.missing)}</p>{/if}
         <details class="review" data-verdict={r.verdict.value} data-group={r.verdict.group || null}>
           <summary class="small"><strong>Review: {verdictLabel(r.verdict)}</strong>, by {reviewer(r)}, {(r.submitted_at || "").slice(0, 10)}{r.current === false ? (r.why === "source-changed" ? " · made on other paper text" : r.why === "source-unrecorded" ? " · does not record the paper text it read" : " · recorded for other declarations or statements") : r.current === null ? " · not compared with the current Lean" : ""}</summary>
           {#if r.verdict.detail}<p class="small pre">{r.verdict.detail}</p>{/if}
@@ -571,6 +580,7 @@
   .coverage[data-tone="full"] { border-left-color: var(--st-proved); }
   .coverage[data-tone="reading"], .coverage[data-tone="open"] { border-left-color: var(--accent); }
   .report-coverage { margin: 4px 0; }
+  .missing { margin: 4px 0; overflow-wrap: anywhere; }
   .report-coverage p { margin: 2px 0; }
   .basis-line .ref, .details .ref { font: inherit; padding: 0; border: 0; background: none; color: var(--accent); cursor: pointer; }
   .basis-line .ref:hover code { text-decoration: underline; }

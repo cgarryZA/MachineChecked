@@ -137,7 +137,8 @@ def other_papers_material(cfg: Config, pid: str, index: dict, chunks: dict,
         for cl in c.get("clauses", []):
             for r in ((cl.get("spec_review") or {}).get("current", []) +
                       (cl.get("spec_review") or {}).get("stale", [])):
-                for ln in (r.get("text") or "").splitlines():
+                said = (r.get("missing") or {}).get("text") or ""
+                for ln in ((r.get("text") or "") + "\n" + said).splitlines():
                     if len(ln.strip()) >= MIN_LINE:
                         out.append((ln.strip(), f"a review line of paper {c['paper']}", False))
     return out
@@ -252,8 +253,10 @@ def _reviews(r: dict | None, with_text: bool) -> dict | None:
     if r is None:
         return None
     # `accepted_family`: a model reviewer the maintainer accepted over the same-family rule.
+    # `missing`: what a reviewer of part of the claim says is missing, in their words, published
+    # as the review's text is.
     keys = ["target", "name", "hash", "by", "kind", "provenance", "accepted_family"] + \
-        (["text"] if with_text else [])
+        (["text", "missing"] if with_text else [])
     return {"state": r["state"], "current": [_pick(x, keys) for x in r.get("current", [])],
             "stale": [_pick(x, keys) for x in r.get("stale", [])]}
 

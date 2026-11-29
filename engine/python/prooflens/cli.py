@@ -1541,6 +1541,8 @@ def _check_full_json(a, cfg, res, added) -> tuple[dict, list[dict], bool]:
                "unit": c.get("unit", "statement"), "parent": c.get("parent"),
                **({"step_review": c["step_review"]} if "step_review" in c else {}),
                **({"status_reason": why[c["id"]]} if why.get(c["id"]) else {}),
+               # What its current reviews of part of the claim say is missing (display only).
+               **({"missing": c["missing"]} if c.get("missing") else {}),
                **wit.get(c["id"], {})}
               for c in idx["claims"]]
     facts = {c["id"]: c.get("semantic") for c in idx["claims"]}
@@ -1591,6 +1593,7 @@ def _check_simple_json(a, root: Path, view: dict) -> tuple[dict, list[dict], boo
                                if r["verdict"].get("suspect_false") else {}),
                             "correspondence": r.get("correspondence"),
                             "submitted_at": r["submitted_at"], "current": r["current"],
+                            **({"missing": r["missing"]} if r.get("missing") else {}),
                             **({"why": r["why"]} if r.get("why") else {})}
                            for r in c.get("reviews", [])],
                **({"reviews_not_counted": c["uncounted_reviews"]}
@@ -2948,6 +2951,8 @@ def cmd_review_promote(a):
                f"{verdict_words(r.get('verdict') or {})}"
         if pr.coverage_text(r):
             head += f"; coverage: {pr.coverage_text(r)}"
+        if pr.missing_text(r):
+            head += "\n           " + pr.missing_text(r).replace("\n", "\n           ")
         if pr.evidence_text(r):
             head += f"\n           {pr.evidence_text(r)}"
         if why:

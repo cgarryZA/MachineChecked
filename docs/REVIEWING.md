@@ -1209,6 +1209,18 @@ condition between grid times is lost and where it is used: assumed only at grid 
 the statement stronger; concluded only at grid times, weaker. The grid condition is the paper's
 own only when the paper's object is the discrete one.
 
+### Part of an equivalence
+
+The paper states *Proposition 4. A is closed if and only if A contains its limit points*, and
+the unit's Lean states only that a closed set contains its limit points. If that direction is
+stated as the paper prints it, the verdict is *Faithful* with `--coverage partial`; if the Lean
+states it with a condition the paper does not print, *Narrower*, also partial. Say once what is
+missing, in your own words: "the reverse implication remains open". Write it in the verdict's
+detail, or, when the verdict needs none, in the comparison. The maintainer is shown it beside
+the partial coverage, as you wrote it and attributed to your report: in the reader's claim view,
+in `check --json` (`missing`) and in `review promote`'s plan. A later declaration that states
+the reverse direction is reviewed as its own unit; nothing records which direction it covers.
+
 ## Structures
 
 A structure is one review unit with the constants Lean generates for it: its constructor, the

@@ -183,6 +183,16 @@ reads as one while the report is current, the claim's links record the same brid
 it and `target_fingerprint` is the target's current version, and otherwise as
 `reviewed_composition`, with `recorded_basis` and `basis_reason`.
 
+Beside a coverage of part of the claim (`partial`), what the reviewer says is missing is shown in
+their words (`missing`: `{text, from, reviewer, submitted_at}`, `text` being the verdict's detail,
+or, when it has none, the comparison, as `from` says): on each report a zero-configuration
+passport lists (`reviews[]`, and `check --json`). In a full assessment it is read, when the site
+data is written, from the record a promoted marker links (``reports/STEM.json``), with that
+record as `report`, and only when the record is the marker's: it pinned the marker's declaration
+at the marker's hash and read each passage at the digest the marker records. It is on the
+current review of the clause (`spec_review.current[].missing`) and on the claim's index entry and
+`check --json` (`missing`, with the clause and the declaration). A display: no status reads it.
+
 Dismissals of warnings (`dismissals.json`):
 `[{"code", "subject", "trigger", "fingerprint", "rationale", "by"}]`. A dismissal of a
 totalisation warning about one application also has `at` (the warning's `at`), and its

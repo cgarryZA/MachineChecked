@@ -369,6 +369,15 @@ def coverage_text(r: dict) -> str | None:
     return out
 
 
+def missing_text(r: dict) -> str | None:
+    """For a report that records a coverage of part of the claim, what its reviewer says is
+    missing, in their words and attributed (`review_missing`), for the maintainer's plan; None
+    otherwise."""
+    from .review_missing import of_report, words
+    m = of_report(r)
+    return words(m) if m else None
+
+
 def evidence_text(r: dict) -> str | None:
     """What a report was reviewed against, in words, when it was not a build of the reviewer's
     own: the review snapshot its project's author packed (`review_snapshot`), by its manifest's

@@ -635,6 +635,7 @@ you find in the comparison.
   requires between them: a martingale condition tested only at grid points says nothing of the
   conditional expectation at an intermediate time. Check whether the paper's object is the
   continuous one.
+- **Part of an equivalence.** When the paper states an equivalence and the Lean states one direction, the coverage is partial: say once what is missing ("the reverse implication remains open"), in the verdict's detail or, when the verdict needs none, in the comparison. The maintainer is shown it beside the partial coverage, in your words.
 
 With `--json`, `lock`, `decide` and `submit` print one document (`machinechecked/review-step@1`)
 saying what was recorded: the unit's `step` now (`compare`, `author`, `submitted`), with
