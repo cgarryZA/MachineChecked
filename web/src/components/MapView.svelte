@@ -188,7 +188,19 @@
     if (!row.doc) {
       libs[k] = { ...row, state: "loading", error: null };
       try {
-        const doc = await code.fetchUntrusted(row.address);
+        let doc = await code.fetchUntrusted(row.address);
+        // A neighbour's map in parts: its first part is checked, then every chunk of its names
+        // and its other parts are fetched from its own site (each of its release), and the map
+        // joined from them is checked as one.
+        if (doc?.form === "split") {
+          const why = code.splitProblem(doc);
+          if (why) throw new Error(`it does not match the atlas document's schema: ${why}`);
+          libs[k] = { ...row, state: "loading", note: "loading its names" };
+          const a = new code.Atlas(doc), site = siteOf(row.address);
+          const p = new code.Parts(a, (path) => code.fetchUntrusted(new URL(path, site).href));
+          await Promise.all([p.names(), p.columns(), p.edges()]);
+          doc = singleOf(a);
+        }
         const why = code.atlasProblem(doc);
         if (why) throw new Error(`it does not match the atlas document's schema: ${why}`);
         const own = await neighboursOf({ ...row, doc });
@@ -217,17 +229,30 @@
   }
   // A neighbour's statements and docstrings, from its own site, when one of its cards opens.
   let libraryTexts = new Map(), libraryTextsGot = $state(0);
-  function textOfLibrary(L) {
-    if (libraryTexts.has(L.name)) return;
+  // (A neighbour whose text is stored in parts gives a chunk at a time, from its own site.)
+  const clean = (xs) => (Array.isArray(xs) ? xs.map((x) => (typeof x === "string" ? x : null)) : []);
+  async function textOfLibrary(L, i) {
     const row = libs.find((r) => r.library === L.name);
-    libraryTexts.set(L.name, null);
     if (!row?.doc?.text) return;
-    code.fetchUntrusted(new URL(row.doc.text, siteOf(row.address)).href).then((t) => {
-      if (t?.schema === "machinechecked/atlas-text@1" && t.form === "single" && Array.isArray(t.statement)) {
-        libraryTexts.set(L.name, new code.AtlasText({ ...t, statement: t.statement.map((x) => (typeof x === "string" ? x : null)), doc: (t.doc || []).map((x) => (typeof x === "string" ? x : null)) }, L.to - L.from));
+    if (!libraryTexts.has(L.name)) {
+      libraryTexts.set(L.name, null);
+      try {
+        const t = await code.fetchUntrusted(new URL(row.doc.text, siteOf(row.address)).href);
+        if (t?.schema !== "machinechecked/atlas-text@1" || t.release !== row.doc.release) return;
+        if (t.form === "single" && Array.isArray(t.statement)) {
+          libraryTexts.set(L.name, { T: new code.AtlasText({ ...t, statement: clean(t.statement), doc: clean(t.doc) }, L.to - L.from), parts: null });
+        } else if (t.form === "split" && Number.isInteger(t.chunk) && Array.isArray(t.files) && t.files.every((f) => typeof f === "string")) {
+          const site = siteOf(row.address);
+          const p = new code.Parts({ doc: row.doc, split: true }, (path) => code.fetchUntrusted(new URL(path, site).href));
+          libraryTexts.set(L.name, { T: new code.AtlasText(t, L.to - L.from), parts: p });
+        }
         libraryTextsGot++;
-      }
-    }).catch(() => {});
+      } catch { return; }
+    }
+    const got = libraryTexts.get(L.name);
+    if (got?.parts && !got.T.has(i)) {
+      try { await got.parts.text(got.T, i); libraryTextsGot++; } catch { /* the card says it is loading */ }
+    }
   }
   // The Lean text a card shows: this audit's own, or a neighbour's, by library.
   const cardText = $derived(!A?.libraries ? text : {
@@ -235,10 +260,11 @@
     of: (i) => {
       const L = libraryOf(i);
       if (!L || A.lib[i] === 0) return text ? text.of(i) : { statement: null, cut: false, doc: null };
-      return libraryTexts.get(L.name)?.of(i - L.from) || { statement: null, cut: false, doc: null };
+      const got = libraryTexts.get(L.name);
+      return got && got.T.has(i - L.from) ? got.T.of(i - L.from) : { statement: null, cut: false, doc: null };
     },
   });
-  $effect(() => { const L = selected >= 0 ? libraryOf(selected) : null; if (L && A.lib[selected] > 0) untrack(() => textOfLibrary(L)); });
+  $effect(() => { const L = selected >= 0 ? libraryOf(selected) : null; if (L && A.lib[selected] > 0) untrack(() => textOfLibrary(L, selected - L.from)); });
   async function recompose() {
     const shown = libs.filter((r) => r.on && r.doc);
     if (!shown.length) { setLibraries(baseA); return; }
@@ -776,7 +802,7 @@
             {#each libs as r, k (r.library)}
               <li data-library={r.library}>
                 <button type="button" aria-pressed={r.on} disabled={r.state === "loading"} onclick={() => toggleLibrary(k)}>{r.library}</button>
-                <span class="small muted">{r.state === "loading" ? "loading…" : r.by ? `built on by ${r.by}` : "built on"}</span>
+                <span class="small muted" data-library-state>{r.state === "loading" ? `${r.note || "loading"}…` : r.by ? `built on by ${r.by}` : "built on"}</span>
                 {#if r.on && r.doc}
                   <p class="small" data-library-made>Its own map, of {r.doc.project?.repository || r.doc.project?.name || r.library}{#if r.doc.project?.commit} at commit <code>{String(r.doc.project.commit).slice(0, 7)}</code>{/if}, release {r.doc.release}. It carries none of this audit's claims or statuses.</p>
                 {/if}

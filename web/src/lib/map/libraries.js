@@ -61,6 +61,24 @@ export function atlasProblem(doc) {
   return null;
 }
 
+// What is wrong with the first part of an atlas document stored in parts (docs/DATA_MODEL.md,
+// the split form), or null: its drawn columns and the paths of its parts. The parts themselves
+// are checked as they arrive (lib/map/parts.js), and the map joined from them as a whole.
+export function splitProblem(doc) {
+  if (!doc || typeof doc !== "object" || doc.schema !== SCHEMA || doc.form !== "split") return "it is not a map stored in parts";
+  const d = doc.declarations, p = doc.parts;
+  if (!d || !Array.isArray(d.x)) return "it has no declarations";
+  const n = d.x.length;
+  for (const key of ["y", "apart_x", "apart_y", "cluster", "kind", "tree", "depth", "steps"]) {
+    if (!Array.isArray(d[key]) || d[key].length !== n) return `its column ${key} is not as an atlas document has it`;
+  }
+  const rel = (v) => typeof v === "string" && v && !/^[a-z][\w+.-]*:|^\/|(^|\/)\.\.(\/|$)/i.test(v);
+  if (!p || !isInt(p.chunk) || p.chunk < 1 || !Array.isArray(p.names) || !p.names.every(rel) || p.names.length !== Math.ceil(n / p.chunk)
+      || !rel(p.columns) || !rel(p.uses) || !rel(p.used_by)) return "its parts are not named as an atlas document names them";
+  if (!isStr(doc.release)) return "its release is not named";
+  return null;
+}
+
 // What is wrong with the outside part (`atlas-outside.json`), or null.
 export function outsideProblem(part, n) {
   if (!part || part.schema !== OUTSIDE_SCHEMA) return "it is not the part of a map that names what its project uses outside it";

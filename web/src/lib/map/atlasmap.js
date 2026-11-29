@@ -6,7 +6,7 @@ export { createScene, NoWebGL } from "./scene.js";
 export { mapPdf } from "./mappdf.js";
 export { mapPng } from "./mappng.js";
 export { Parts } from "./parts.js";
-export { compose, atlasProblem, outsideProblem, fetchUntrusted } from "./libraries.js";
+export { compose, atlasProblem, splitProblem, outsideProblem, fetchUntrusted } from "./libraries.js";
 export { Changes, MARK_KINDS } from "./changes.js";
 export { markIcon } from "./changemarks.js";
 export { webglAvailable } from "./gl.js";

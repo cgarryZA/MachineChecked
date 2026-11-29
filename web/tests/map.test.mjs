@@ -1335,6 +1335,70 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
     await pg.waitForFunction((n) => document.querySelector(".map-canvas")?.__scene?.A.n === n, ownN + baseN, { timeout: 20000 });
   });
 
+  await check("a neighbour's map stored in parts is read part by part from its own site, and joined", 1300, async (pg) => {
+    // ToyBase's map in parts, split by the engine's own writer, chunks of eight.
+    const href = libVariant("split", undefined);
+    const base = path.join(root, "lib-base-split");
+    const made = spawnSync(python, ["-c", `
+import json, sys
+from pathlib import Path
+from prooflens import atlas
+from prooflens.util import write_json
+site = Path(sys.argv[1]); data = site / "data"
+doc = json.loads((data / "atlas.json").read_text()); text = json.loads((data / "atlas-text.json").read_text())
+first, index, parts = atlas.split(doc, text, 8)
+for p, part in parts.items():
+    write_json(site / p, part, indent=None)
+write_json(data / "atlas.json", first, indent=None)
+write_json(data / "atlas-text.json", index, indent=None)
+`, base], { encoding: "utf8", env: { ...process.env, PYTHONPATH: RING_ENGINE } });
+    assert.equal(made.status, 0, made.stderr);
+    const asked = [];
+    pg.on("request", (r) => asked.push(new URL(r.url()).pathname));
+    await pg.goto(href);
+    await pg.waitForSelector(".map-canvas[data-drawn]");
+    await showLibrary(pg, "ToyBase");
+    await pg.waitForFunction((n) => document.querySelector(".map-canvas").__scene?.A.n === n, ownN + baseN);
+    // Every chunk of its names was fetched, each from its own site.
+    const chunks = Math.ceil(baseN / 8);
+    assert.equal(asked.filter((u) => u.startsWith("/lib-base-split/data/atlas/names/")).length, chunks);
+    assert.deepEqual(new Set(await scene(pg, (s, n) => s.A.name.slice(n), ownN)), new Set(LIB.base.names));
+    // The threads join it as before.
+    assert.ok(await scene(pg, (s) => s.bridgePairs.length > 0));
+    // A card of it fetches one chunk of its statements.
+    const box = await findBox(pg);
+    await box.fill(LIB.base.names[20]);
+    await box.press("Enter");
+    await card(pg).locator("pre.statement").waitFor();
+    assert.equal(asked.filter((u) => u.startsWith("/lib-base-split/data/atlas/text/")).length, 1);
+  });
+
+  await check("a part of a neighbour's map from another build is refused, and nothing of it is drawn", 1300, async (pg) => {
+    const href = libVariant("split-stale", undefined);
+    const base = path.join(root, "lib-base-split-stale");
+    const made = spawnSync(python, ["-c", `
+import json, sys
+from pathlib import Path
+from prooflens import atlas
+from prooflens.util import write_json
+site = Path(sys.argv[1]); data = site / "data"
+doc = json.loads((data / "atlas.json").read_text()); text = json.loads((data / "atlas-text.json").read_text())
+first, index, parts = atlas.split(doc, text, 8)
+for p, part in parts.items():
+    write_json(site / p, {**part, "release": "r-another-build"} if p.endswith("names/1.json") else part, indent=None)
+write_json(data / "atlas.json", first, indent=None)
+write_json(data / "atlas-text.json", index, indent=None)
+`, base], { encoding: "utf8", env: { ...process.env, PYTHONPATH: RING_ENGINE } });
+    assert.equal(made.status, 0, made.stderr);
+    await pg.goto(href);
+    await pg.waitForSelector(".map-canvas[data-drawn]");
+    await showLibrary(pg, "ToyBase");
+    const err = pg.locator('#pop-libraries li[data-library="ToyBase"] [data-library-error]');
+    await err.waitFor();
+    assert.match(await err.textContent(), /release r-another-build, not to this map's release r-toybase-0001/);
+    assert.equal(await scene(pg, (s) => s.A.n), ownN);
+  });
+
   await check("a neighbour's strings are shown as text, never as markup", 1300, async (pg) => {
     const html = '<img src="x" onerror="window.__pwned = 1"><b>bold</b>';
     await pg.goto(libVariant("html", (d) => ({ ...d, project: { ...d.project, name: html, repository: html },

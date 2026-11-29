@@ -590,6 +590,26 @@ panel at a time, and <kbd>Esc</kbd> closes it:
   chain** are on request.
 - **Clusters** lists the clusters and their sizes, and what is unused by the main results it
   names; choose a cluster to bring it forward.
+- **Libraries**, where the map names what its project uses outside it, lists this map and the
+  libraries it builds on whose maps are published (`[[atlas.neighbours]]`). Choosing one fetches
+  its map from its own site as untrusted data (without credentials; checked against the atlas
+  document's shape before any of it is used; every string of it shown as text) and draws it
+  whole beside this one, which stays where it is, with a faint thread for every use from one
+  library to the other, joined by name. A map in parts is read a part at a time. A neighbour may
+  name neighbours of its own, which are offered too; `&with=` keeps the maps shown. What a
+  declaration uses and what uses it, everything it depends on and that depends on it, and the
+  steps from this audit's main results are counted across the maps shown; each map's points
+  keep their sizes. A neighbour's declarations carry none of this audit's claims or statuses;
+  its card names its library, repository and commit, and whether that is the revision this
+  project was built against. A name this map uses that the neighbour's map does not have gets no
+  thread and is listed, with both commits. A map that cannot be fetched or does not match is
+  said, and nothing of it is drawn. In an independent review the neighbours' maps, like this
+  one, wait until every unit has a verdict.
+- **Outside the project** (in Colours and layers), off by default, draws the outer ring: the
+  declarations outside the project that its declarations use, of the libraries not shown as
+  maps, dimmer than the project's own, with the links of the declaration chosen. A point of the
+  ring opens a card saying it is outside the project and not part of this audit, with the
+  project's declarations that use it. Nothing of either is fetched before it is asked for.
 - **What changed**, in a full assessment with earlier releases, compares the map with one of
   them, the release before first. Each mark has its own shape as well as its colour, and the
   legend names them: a ring for a declaration added, a diamond for one changed, a square for one
