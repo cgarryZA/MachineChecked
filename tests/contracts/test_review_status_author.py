@@ -74,6 +74,29 @@ def test_status_lists_the_units_not_open_for_this_reviewer_and_why(work, tmp_pat
     assert "SECRET-REVIEW-TEXT" not in text + json.dumps(doc)
 
 
+def test_a_reviewed_definition_is_listed_with_the_markers_on_its_records(work, capsys):
+    """A definition's markers are on its declaration records, a structure's members' on each."""
+    data = work / "site" / "data"
+    marker = {"by": "human:Def-Referee", "kind": "human", "hash": "def456",
+              "text": "SECRET-DEF-REVIEW"}
+    for name, mark in (("Syn.Pair", marker), ("Syn.Pair.fst", {**marker, "hash": "fst789"})):
+        (data / "decls" / f"{name}.json").write_text(json.dumps(
+            {"name": name, "kind": "def", "review": {"state": "reviewed", "current": [mark]}}))
+    qp = data / "review-queue.json"
+    q = json.loads(qp.read_text())
+    q["units"].append({"id": "def:Syn.Pair", "kind": "def", "name": "Syn.Pair",
+                       "lean": ["Syn.Pair", "Syn.Pair.fst"], "claims": [], "papers": [],
+                       "state": "reviewed", "reason": "Short"})
+    qp.write_text(json.dumps(q))
+    doc = json.loads(step(capsys, "status", "--json"))
+    (row,) = [r for r in doc["not_open"] if r["unit"] == "def:Syn.Pair"]
+    assert row == {"unit": "def:Syn.Pair", "reason": "reviewed", "markers": [
+        {"by": "human:Def-Referee", "kind": "human", "hash": "def456"},
+        {"by": "human:Def-Referee", "kind": "human", "hash": "fst789"}]}
+    text = step(capsys, "status")
+    assert "def:Syn.Pair: reviewed" in text and "SECRET-DEF-REVIEW" not in text
+
+
 def test_author_json_begins_with_the_units_own_account(work, tmp_path, capsys):
     step(capsys, "read", UNIT)
     step(capsys, "lock", UNIT, str(tmp_path / "reading.md"))

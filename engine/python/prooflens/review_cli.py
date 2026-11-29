@@ -629,9 +629,12 @@ class Session:
                     if cl.get("spec") == u["name"]:
                         found += (cl.get("spec_review") or {}).get("current") or []
         else:
+            # A definition's review is on its declaration record (`manifest.decl_records`),
+            # where the queue reads its state; a structure's members each have their own.
+            store = self.site.store()
             for name in u.get("lean") or [u.get("name")]:
-                for rec in self.site.store_records(name) if name else []:
-                    found += (rec.get("review") or {}).get("current") or []
+                rec = store.get(name) if name else None
+                found += ((rec or {}).get("review") or {}).get("current") or []
         out = []
         for m in found:
             row = {"by": m.get("by"), "kind": m.get("kind"), "hash": m.get("hash")}
