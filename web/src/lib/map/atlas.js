@@ -50,6 +50,11 @@ export class Atlas {
     this.depth = d.depth;
     this.steps = d.steps;
     this.cols = this.split ? { depended_on_by: d.depended_on_by } : d;
+    // Maps shown side by side (lib/map/libraries.js): each declaration's library, the libraries,
+    // and how many declarations of its own library use each one, which sizes its point.
+    this.lib = Array.isArray(d.lib) ? Int32Array.from(d.lib) : null;
+    this.libraries = Array.isArray(doc.libraries) ? doc.libraries : null;
+    this.within = Array.isArray(d.within_users) ? Int32Array.from(d.within_users) : null;
     this.module = this.split ? null : d.module;
     this.name = new Array(this.n).fill(null);
     this.short = new Array(this.n).fill("");

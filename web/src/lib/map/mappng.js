@@ -70,8 +70,9 @@ export async function mapPng(scene, meta) {
   const png = new Uint8Array(await (await new Promise((done) => cv.toBlob(done, "image/png"))).arrayBuffer());
   const text = {
     Title: meta.title, Software: meta.software, Source: `release ${meta.release}`,
-    "machinechecked:release": meta.release, Description: meta.counts,
+    "machinechecked:release": meta.release, Description: meta.beside ? `${meta.counts}. ${meta.beside}` : meta.counts,
     ...(meta.commit ? { "machinechecked:commit": meta.commit } : {}),
+    ...(meta.neighbours ? { "machinechecked:neighbours": meta.neighbours } : {}),
   };
   return { bytes: withText(png, text), width: cv.width, height: cv.height, picture: P };
 }
