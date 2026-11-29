@@ -3026,7 +3026,14 @@ def cmd_inventory(a):
 
 
 def cmd_validate(a):
-    validate(json.loads(Path(a.file).read_text()), a.schema)
+    from .schemas import SchemaViolation, check
+    try:
+        check(json.loads(Path(a.file).read_text()), a.schema, a.file,
+              "claims" if a.schema == "inventory" else None)
+    except SchemaViolation as e:
+        sys.exit(str(e))
+    except ValueError as e:
+        sys.exit(f"{a.file} is not JSON ({e})")
     print(f"{a.file}: valid {a.schema}")
 
 
