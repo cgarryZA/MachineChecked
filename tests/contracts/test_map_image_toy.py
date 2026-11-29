@@ -19,16 +19,18 @@ def playwright_here() -> bool:
     node = shutil.which("node")
     if not node:
         return False
-    env = {**os.environ, "NODE_PATH": _node_path(node) + os.pathsep + str(ROOT / "web" / "node_modules")}
-    return subprocess.run([node, "-e", "require('playwright')"], env=env,
-                          capture_output=True).returncode == 0
+    # The Playwright of the reader's tests first, as the test gives it to the command.
+    env = {**os.environ, "NODE_PATH": str(ROOT / "web" / "node_modules") + os.pathsep + _node_path(node)}
+    launch = "require('playwright').chromium.launch().then((b) => b.close())"
+    return subprocess.run([node, "-e", launch], env=env, capture_output=True,
+                          timeout=120).returncode == 0
 
 
 @needs_lean
 @needs_tex
 def test_build_then_image_gives_the_toy_map(toy_mapped, tmp_path, capsys, monkeypatch):
     if not playwright_here():
-        pytest.skip("no Node with Playwright on this machine")
+        pytest.skip("no Node with Playwright and its browser on this machine")
     index, _, cfg = build(toy_mapped)
     assert index.get("atlas"), index.get("atlas_unavailable")
     out = tmp_path / "map.png"

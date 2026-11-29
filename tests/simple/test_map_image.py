@@ -111,6 +111,11 @@ def test_the_command_line_is_poster_cjs_s_usage():
     ("node:internal\n  throw err;\nTimeoutError: page.waitForFunction: Timeout 60000ms exceeded.",
      "the reference map tool's poster.cjs failed: TimeoutError: page.waitForFunction: "
      "Timeout 60000ms exceeded."),
+    ("node:internal/process/promises:394\n    triggerUncaughtException(err, true);\n    ^\n\n"
+     "browserType.launch: Executable doesn't exist at /x/headless_shell\n    at poster.cjs:36:34 {\n"
+     "  name: 'Error'\n}",
+     "the reference map tool's poster.cjs failed: browserType.launch: Executable doesn't exist at "
+     "/x/headless_shell"),
 ])
 def test_a_failure_of_poster_cjs_is_said_in_its_own_line(tmp_path, monkeypatch, said, expect):
     monkeypatch.setattr(mapimage.shutil, "which", lambda name: "/usr/bin/node")

@@ -15,6 +15,7 @@ import functools
 import http.server
 import json
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -133,8 +134,11 @@ def map_image(site: Path, out: Path, width: int = 1600, height: int = 900, scale
         said = ran.stderr or ran.stdout
         if "Cannot find module 'playwright'" in said:
             raise MapImageError(NEEDS_PLAYWRIGHT)
+        # Node's own report: the line that names the error (`TimeoutError: …`,
+        # `browserType.launch: …`), not the stack or the error's fields after it.
         lines = [ln.strip() for ln in said.splitlines() if ln.strip()]
-        first = next((ln for ln in lines if "Error" in ln), lines[0] if lines else "no output")
+        first = next((ln for ln in lines if re.match(r"[\w.]+: \S", ln) and not ln.startswith("name: ")),
+                     lines[-1] if lines else "no output")
         raise MapImageError(f"the reference map tool's poster.cjs failed: {first[:300]}")
     w, h = png_size(out.read_bytes())
     return {"out": out, "width": w, "height": h, "release": index["release"]}
