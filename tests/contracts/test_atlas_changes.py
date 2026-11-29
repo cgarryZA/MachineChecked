@@ -102,6 +102,22 @@ def test_the_change_report_names_the_change_and_the_claims_it_reopens(tmp_path):
     assert ch["B.top"]["claims_reopened"] == [] and cmp["claims_reopened"] == ["C1"]
 
 
+def test_a_declaration_that_moved_and_changed_names_the_claims_it_reopens(tmp_path):
+    snap1, g, doc, snap2 = pair(tmp_path)
+    rep = report(declarations=[{"name": "A.move", "change": "statement", "claims": ["C9"]}],
+                 claims=[{"claim": "C9", "evidence": [
+                     {"name": "A.move", "outcome": "reopened",
+                      "because": [{"dependency": "lean", "name": "A.move"}]}]}])
+    cmp = ac.compare(snap1, snap2, doc, g.find, g.users, rep)
+    validate(cmp, "atlas-changes")
+    (m,) = cmp["moved"]
+    assert (m["change"], m["basis"], m["claims_reopened"]) == ("statement", "changes", ["C9"])
+    assert cmp["claims_reopened"] == ["C9"]
+    # A declaration that only moved reopens nothing.
+    plain = ac.compare(snap1, snap2, doc, g.find, g.users, report())
+    assert plain["moved"][0]["claims_reopened"] == []
+
+
 def test_a_declaration_moved_down_its_file_is_not_marked(tmp_path):
     """The source digest is of the declaration's own lines, not of where they are: a line
     inserted above it changes nothing of it."""

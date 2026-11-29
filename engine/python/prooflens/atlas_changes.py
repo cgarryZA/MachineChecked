@@ -7,9 +7,9 @@ position in both arrangements and its cluster. The evidence record itself is unc
 id, and the releases it names, are those of a build without a map.
 
 A comparison (`machinechecked/atlas-changes@1`, `data/atlas-changes/<k>.json`) is of the later
-release with one earlier one: the release before first (the pair of `data/changes.json`), then
-the other stored releases, newest first, up to LIMIT. Each draws on the change report of its
-own pair (`changes.py`):
+release with one earlier one: the release before it (the pair of `data/changes.json`), then the
+release before that, and so on (`changes.previous_release`), up to LIMIT. Each draws on the
+change report of its own pair (`changes.py`):
 
 - a declaration of the later map that the earlier one does not have is added; one the earlier
   map has and the later does not is removed, drawn where it was; one with the same name in
@@ -42,8 +42,8 @@ NOTE = ("A mark is what changed in Lean between the two releases: the change rep
         "the change report reopens.")
 NO_MAP = ("The map cannot be compared with release {release}: that release was built before "
           "releases kept their map.")
-OVER = ("The map is compared with the {limit} most recent earlier releases only; compare with "
-        "release {release} with `machinechecked changes --from {release}`.")
+OVER = ("The map is compared with the {limit} releases before it only; compare with release "
+        "{release} with `machinechecked changes --from {release}`.")
 
 
 def _digest(text: str | None) -> str | None:
@@ -109,30 +109,32 @@ def load(out_dir: Path | None, eid: str | None) -> dict | None:
 
 
 def pairs(out_dir: Path, release: str | None, before: dict):
-    """The earlier releases the map of `release` is compared with, newest first and the
-    release before (whose change report is `before`, as `data/changes.json` has it) first:
-    each `(release, change report, why not)`. The report of any other pair is the one
-    `machinechecked changes --from RELEASE --to release` prints (`changes.between`). Only the
-    first LIMIT are compared; a release whose evidence is the later one's is left out."""
+    """The earlier releases the map of `release` is compared with, each `(release, change
+    report, why not)`: the release before it, as `data/changes.json` has it (`before`, the
+    report of that pair), then the release before that one, and so on
+    (`changes.previous_release` each time), at most LIMIT, each once and never `release`
+    itself. The report of any pair after the first is the one `machinechecked changes --from
+    RELEASE --to release` prints (`changes.between`). The chain is what `previous_release`
+    makes of the store's record of builds, so the same release gives the same list however
+    the store has grown since, and a build that reproduces an earlier release is compared as
+    that release."""
     from . import changes as chg
     from . import evidence as ev
-    from .util import read_json
     first = (before.get("from") or {}).get("release")
-    mine = (before.get("to") or {}).get("evidence")
     out = [(first, before, None)]
     seen = {first, release}
-    rels = [read_json(p) for p in ev.releases(out_dir)]
-    names = [r.get("release") for r in rels]
-    if release in names:
-        rels = rels[:names.index(release)]
-    for r in reversed(rels):
-        name = r.get("release")
-        if name in seen or r.get("evidence") == mine:
-            continue
+    name = first
+    while True:
+        try:
+            name = chg.previous_release(out_dir, name) if name else None
+        except (ev.EvidenceError, KeyError, TypeError, ValueError, OSError):
+            name = None
+        if name is None or name in seen:
+            break
         seen.add(name)
         if len(out) >= LIMIT:
             out.append((name, None, OVER.format(limit=LIMIT, release=name)))
-            continue
+            break
         why = ev.release_unavailable(out_dir, name)
         if why:
             out.append((name, None, f"The map cannot be compared with release {name}: {why}."))
@@ -238,7 +240,9 @@ def compare(old: dict, new: dict, doc: dict, find, users: list[list[int]],
         "changed": changed,
         "moved": [{"i": j, "from_module": a["module"][at[b["name"][j]]],
                    "change": change[j][0] if j in change else None,
-                   "basis": change[j][1] if j in change else None} for j in moved],
+                   "basis": change[j][1] if j in change else None,
+                   "claims_reopened": sorted(claims_of.get(j, ())) if j in change else []}
+                  for j in moved],
         "removed": [{"name": a["name"][i], "kind": a["kind"][i], "module": a["module"][i],
                      **{k: a[k][i] for k in ("x", "y", "apart_x", "apart_y")},
                      "cluster": old["clusters"][a["cluster"][i]]} for i in removed],

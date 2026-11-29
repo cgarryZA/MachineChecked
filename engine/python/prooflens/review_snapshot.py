@@ -121,6 +121,23 @@ def _selected(data: Path, pdf: bool) -> dict[str, bytes]:
     return dict(sorted(out.items()))
 
 
+# Keys of the index that name the other releases of the work directory, not this build's
+# review material: the map's comparisons with earlier releases list them (`atlas_changes.py`).
+# A snapshot holds none of them, nor the files they name.
+HISTORY = ("atlas_changes",)
+
+
+def _without_release_history(files: dict[str, bytes]) -> None:
+    """Leave out of the index of `files` (in place) the keys that name the work directory's
+    earlier releases (`HISTORY`), which change with every release while the review material
+    stays the same; no review step reads them."""
+    index = json.loads(files[INDEX])
+    if any(k in index for k in HISTORY):
+        for k in HISTORY:
+            index.pop(k, None)
+        files[INDEX] = _json_bytes(index)
+
+
 def _without_workspace_content(files: dict[str, bytes]) -> list[str]:
     """Leave out of `files` (in place) what the site data holds from the author's workspaces,
     saying what was left out: the index's semantic summary (it counts the findings of the
@@ -219,6 +236,7 @@ def pack(data: Path, out: Path, pdf: bool = False, tool: str = "unknown",
         raise SnapshotError(f"{out} exists and is neither an empty directory nor a review "
                             "snapshot: give a new name")
     files = _selected(data, pdf)
+    _without_release_history(files)
     left_out = _without_workspace_content(files)
     _compact(files)
     paper_text = {pid: {"included": True, "because": why} for pid, why in (kept_text or {}).items()}

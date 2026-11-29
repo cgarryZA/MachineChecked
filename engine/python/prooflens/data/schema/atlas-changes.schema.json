@@ -133,7 +133,8 @@
           "i",
           "from_module",
           "change",
-          "basis"
+          "basis",
+          "claims_reopened"
         ],
         "properties": {
           "i": {
@@ -157,6 +158,12 @@
               "map",
               null
             ]
+          },
+          "claims_reopened": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       }

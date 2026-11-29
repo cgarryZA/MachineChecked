@@ -433,6 +433,8 @@ def public_map(cfg: Config, data: Path, release: str, paper: str | None,
         return keys
     cmp["changed"] = [{**c, "claims_reopened": [k for k in c["claims_reopened"] if k in claims]}
                       for c in cmp["changed"]]
+    cmp["moved"] = [{**m, "claims_reopened": [k for k in m["claims_reopened"] if k in claims]}
+                    for m in cmp["moved"]]
     cmp["claims_reopened"] = [k for k in cmp["claims_reopened"] if k in claims]
     cmp["counts"]["claims_reopened"] = len(cmp["claims_reopened"])
     write_json(data.parent / first["path"], cmp, indent=None)

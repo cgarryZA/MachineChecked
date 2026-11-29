@@ -527,15 +527,18 @@ none) and `doc`, the docstring.
 `atlas_changes.py`): the map's comparisons with earlier releases. The index lists them as
 `atlas_changes`, newest first, each `{from, path}` (the release compared with and its file) or
 `{from, unavailable}` (why that release cannot be compared, in a sentence: it kept no map facts,
-its evidence was pruned, or it is beyond the limit). The first entry is the release before, the
-same pair as `data/changes.json`; the others are the earlier stored releases, each compared
-through its own change report, the one `machinechecked changes --from RELEASE --to LATER --json`
-prints. Only the 10 most recent earlier releases are compared; older ones are listed as beyond
-the limit. Measured: a comparison takes about 13 ms for a synthetic project of 5,000
-declarations and is about 50 KB there (most of it `reached`), and about 1 KB on the toy example.
-Each is written with the map, in either form of the map: declarations are referred to by the
-later map's numbers, and a removed one by its name. No status, fingerprint or gate reads them.
-An export carries only the first, the comparison whose change summary (`changes.json`) it
+its evidence was pruned, or it is beyond the limit). The first is the release before, the pair
+of `data/changes.json` (`changes.previous_release`); the next is the release before that one,
+and so on, each once, never the release itself, at most 10. So the list is a function of the
+release and the record of builds up to it: a release made later, or a store that has grown
+since, does not change it, and a build that reproduces an earlier release is compared as that
+release. Each comparison draws on the change report of its own pair, the one `machinechecked
+changes --from RELEASE --to LATER --json` prints. Measured: a comparison takes about 13 ms for a
+synthetic project of 5,000 declarations and is about 50 KB there (most of it `reached`), and
+about 1 KB on the toy example. Each is written with the map, in either form of the map:
+declarations are referred to by the later map's numbers, and a removed one by its name. No
+status, fingerprint or gate reads them, and a review snapshot holds neither the files nor the
+list. An export carries only the first, the comparison whose change summary (`changes.json`) it
 publishes, with `claims_reopened` naming only claims the export publishes; the comparisons with
 older releases stay out of an export, and with `lean = false` for any paper it carries none of
 them.
@@ -546,7 +549,7 @@ them.
 | `counts` | `added`, `removed`, `moved`, `changed`, `reached`, `claims_reopened` |
 | `added` | the later map's declarations the earlier map has no declaration of that name for |
 | `changed` | each `{i, change, basis, depended_on_by, claims_reopened}`: `basis` `changes` when the change report lists the declaration (then `change` is its `statement` or `proof`), else `map`, when the two maps' digests of its printed statement (`statement`) or only of its source lines (`source`) differ; `claims_reopened` the claims whose reopened or dropped evidence the report gives this declaration for (the declaration reviewed, or the Lean dependency named) |
-| `moved` | each `{i, from_module, change, basis}`: the same name in another module, with its change if it also changed (null otherwise); a moved declaration is not also added and removed |
+| `moved` | each `{i, from_module, change, basis, claims_reopened}`: the same name in another module, with its change and the claims it reopens, attributed as for `changed`, if it also changed (null and empty otherwise); a moved declaration is not also added and removed |
 | `removed` | each `{name, kind, module, x, y, apart_x, apart_y, cluster}` as the earlier map placed it, `cluster` its label there |
 | `reached` | the declarations that depend on a changed or moved-and-changed declaration in the later map, the changed ones left out |
 | `claims_reopened` | every claim a `changed` or `moved` entry names |

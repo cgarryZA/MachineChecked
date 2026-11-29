@@ -341,17 +341,17 @@ recorded).
 **On the map of the formalisation.** The site data carries the same comparison for the map
 ([GETTING_STARTED](GETTING_STARTED.md#see-the-formalisation-as-a-map)), to draw in place
 (`data/atlas-changes/`), with the release before and with each earlier release a reader may
-choose (the 10 most recent): the declarations added, removed (drawn where they were) and moved
-to another module (never shown as removed and added), and the changed ones, each with what
-depends on it and the claims whose evidence the change reopens, with a count per cluster. Each
-comparison draws on the change report of its own two releases, the one `machinechecked changes
---from R1 --to R2 --json` prints: a declaration it lists is marked with its words (`statement`,
-or only its `proof`); any other declaration is marked from the two maps (its printed statement,
-or only its source lines, differ: the text of those lines, not where they are, so a declaration
-moved down its file is not marked). The claims are the report's, by the declaration it names. A
-build keeps its map's facts beside its evidence (`maps/` in the work directory, pruned with it);
-a release built before builds kept them is listed as not comparable, with why. The map's marks
-change no status.
+choose (the release before that, and so on, up to 10): the declarations added, removed (drawn
+where they were) and moved to another module (never shown as removed and added), and the changed
+ones, each with what depends on it and the claims whose evidence the change reopens, with a
+count per cluster. Each comparison draws on the change report of its own two releases, the one
+`machinechecked changes --from R1 --to R2 --json` prints: a declaration it lists is marked with
+its words (`statement`, or only its `proof`); any other declaration is marked from the two maps
+(its printed statement, or only its source lines, differ: the text of those lines, not where
+they are, so a declaration moved down its file is not marked). The claims are the report's, by
+the declaration it names. A build keeps its map's facts beside its evidence (`maps/` in the work
+directory, pruned with it); a release built before builds kept them is listed as not comparable,
+with why. The map's marks change no status.
 
 `--map` gives the **version map** instead: each claim of the earlier paper revision matched to
 the later one by its passage, whatever the two inventories call it, as `unchanged`, `moved`
