@@ -13,7 +13,7 @@ You need a Lean project with a `lakefile`, Python 3.11 or later, and a working L
 lake build
 ```
 
-MachineChecked reads the built declarations and reports which modules need building. A library may keep its sources in a folder of its own (`srcDir` in `lakefile.toml` or `lakefile.lean`, written as a string or as strings joined with `/`); MachineChecked reads each module's source there.
+MachineChecked reads the built declarations and reports which modules need building. A library may keep its sources in a folder of its own (`srcDir` in `lakefile.toml` or `lakefile.lean`, written as a string or as strings joined with `/`); MachineChecked reads each module's source there. A library's modules are those its `roots` and `globs` name, as Lake defines them (a library `ToyExamples` with `roots = ["Demo"]` holds `Demo` and `Demo.*`), or those under its own name when it gives neither; when a `lakefile.lean` computes them, the build says so in a note.
 
 For a LaTeX paper, install TeX Live with `latexmk`. Some papers also need `xelatex` or `lualatex`. For a PDF, install Poppler (`pdftohtml`, `pdfinfo`). The web reader is included.
 
@@ -700,6 +700,9 @@ states: that takes a reviewer. Where a declaration sits says nothing of whether 
 - The map is a display: it changes no status, and no status is computed from it. Building with
   the map, with clusters named by hand or with no map gives the same statuses, which a test
   checks.
+- An export carries the map whole, with only the claims it publishes. With `lean = false` for
+  any paper it carries no map at all, and its index says why; an export of one paper of several
+  carries none either ([PUBLICATION_POLICY.md](PUBLICATION_POLICY.md)).
 
 ## Share or publish
 
