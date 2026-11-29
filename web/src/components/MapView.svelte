@@ -24,7 +24,7 @@
   let host = $state(), left = $state(), right = $state(), bar = $state();
   let scene = $state.raw(null);
   let mode = $state(["steps", "depth", "claim"].includes(route.color) ? route.color : "cluster");
-  let labels = $state(true), edges = $state(false), grey = $state(false), chain = $state(false);
+  let labels = $state(true), edges = $state(true), grey = $state(false), chain = $state(false);
   let focus = $state(-1), selected = $state(-1), act = $state(null), open = $state(false);
   let q = $state(""), cursor = $state(0), hover = $state(null), said = $state("");
   // The table instead of the drawing: chosen, or where WebGL is not available.
@@ -33,7 +33,19 @@
   // The presentation view: nothing but the map, with a caption unless it is bare (`&present`).
   const present = $derived(table ? null : route.present);
   let caption = $state();
-  let dark = $state(matchMedia("(prefers-color-scheme: dark)").matches);
+  // The map's look: a night sky by default, whatever the reader's theme; the address's `theme`
+  // wins, else the viewer's last choice, kept in this browser when it can be.
+  const LOOK_KEY = "machinechecked-map-look";
+  const storedLook = () => { try { const v = localStorage.getItem(LOOK_KEY); return v === "light" || v === "dark" ? v : null; } catch { return null; } };
+  let look = $state(route.look || storedLook() || "dark");
+  $effect(() => { if (route.look) look = route.look; });
+  const dark = $derived(look === "dark");
+  function setLook(l) {
+    look = l;
+    try { localStorage.setItem(LOOK_KEY, l); } catch { /* the choice is not kept */ }
+    remember();
+  }
+  $effect(() => { look; untrack(() => tick().then(() => scene?.readTheme())); });
   let phone = $state(matchMedia("(max-width: 820px)").matches);
   const fmt = (n) => Number(n).toLocaleString("en-US");
   const plural = (n, one, many = one + "s") => `${fmt(n)} ${n === 1 ? one : many}`;
@@ -42,11 +54,10 @@
 
   // The colours follow the reader's theme and width.
   $effect(() => {
-    const scheme = matchMedia("(prefers-color-scheme: dark)"), narrow = matchMedia("(max-width: 820px)");
-    const s = () => { dark = scheme.matches; scene?.readTheme(); };
+    const narrow = matchMedia("(max-width: 820px)");
     const w = () => { phone = narrow.matches; };
-    scheme.addEventListener("change", s); narrow.addEventListener("change", w);
-    return () => { scheme.removeEventListener("change", s); narrow.removeEventListener("change", w); };
+    narrow.addEventListener("change", w);
+    return () => narrow.removeEventListener("change", w);
   });
 
   $effect(() => {
@@ -142,7 +153,7 @@
     const h = host.getBoundingClientRect();
     if (present) {
       const c = caption?.getBoundingClientRect();
-      scene.setPadding({ l: 32, r: 32, t: 32, b: c ? h.bottom - c.top + 16 : 32 });
+      scene.setPadding({ l: 40, r: 40, t: 40, b: c ? h.bottom - c.top + 16 : 40 });
       scene.setObstacles(c ? [{ l: c.left - h.left, r: c.right - h.left, t: c.top - h.top, b: c.bottom - h.top }] : []);
       return;
     }
@@ -198,6 +209,7 @@
     if (asTable) query.set("as", "table");
     if (claimFor) query.set("for", claimFor);
     if (p) query.set("present", p === "bare" ? "bare" : "");
+    if (route.look) query.set("theme", look);
     const s = query.toString();
     return href(index.release, "map") + (s ? "?" + s : "");
   }
@@ -249,7 +261,7 @@
   }
   function pick(i) { q = ""; select(i, true); }
 
-  const palette = $derived(code && A ? code.clusterPalette(A.clusters.length, dark) : []);
+  const palette = $derived(code && A ? code.clusterPalette(A.clusters, A.doc.clusters?.families, dark) : []);
   const swatch = (k) => (palette[k] ? `rgb(${palette[k].join(",")})` : "var(--faint)");
   const counts = $derived(A?.doc.counts);
   const mains = $derived(A?.doc.main_results);
@@ -270,7 +282,7 @@
   const pinned = $derived(A?.doc.project?.commit ? A.doc.project.commit.slice(0, 12) : null);
 </script>
 
-<div class="map-view" class:phone>
+<div class="map-view" class:phone data-look={look}>
   {#if error}
     <p class="state" role="alert">The map could not be shown: {error}</p>
   {:else if !A}
@@ -322,6 +334,7 @@
         <p class="counts"><b>{fmt(counts.declarations)}</b> declarations · <b>{fmt(counts.dependencies)}</b> uses between them</p>
         <div class="switches">
           <button class="switch" type="button" onclick={() => showTable(true)}>Show as a table</button>
+          <button class="switch look-btn" type="button" aria-pressed={!dark} onclick={() => setLook(dark ? "light" : "dark")} title="Draw the map dark, as a night sky, or light, on paper">{dark ? "Light" : "Dark"}</button>
           <button class="switch present-btn" type="button" onclick={() => setPresent(true)} title="Only the map and a caption, for a talk or a picture; Esc leaves">Present <kbd>P</kbd></button>
         </div>
         <div class="search">
@@ -450,23 +463,44 @@
 </div>
 
 <style>
+  /* The map has its own look, dark (a night sky) or light (paper), whatever the reader's theme:
+     inside it the reader's colour variables take the look's values, so that its panels, cards
+     and status chips are drawn for it. */
   .map-view {
-    --map-grid: color-mix(in srgb, var(--border) 45%, var(--bg));
-    --map-grid-strong: color-mix(in srgb, var(--border) 80%, var(--bg));
-    --map-shadow: 0 1px 2px rgba(20, 20, 18, .06), 0 8px 28px rgba(20, 20, 18, .08);
     position: relative; height: 100%; min-height: 420px; overflow: hidden; font-size: 13px; line-height: 1.45;
+    background: var(--map-sky); color: var(--text);
   }
-  @media (prefers-color-scheme: dark) {
-    :global(:root:not([data-theme="light"])) .map-view { --map-shadow: 0 1px 2px rgba(0,0,0,.3), 0 10px 30px rgba(0,0,0,.35); }
+  .map-view[data-look="dark"] {
+    --map-sky: #0a1222; --map-sky-2: #0f1a31; --map-ink: #e9eef7; --map-ink-2: #a9b5c9; --map-ink-3: #6d7b93; --map-gold: #e9c46a;
+    --map-shadow: 0 18px 50px rgba(0, 0, 0, .45);
+    --bg: #0a1222; --surface: #111b2f; --surface-2: #17233b; --text: #e9eef7; --muted: #a9b5c9; --faint: #98a4b8;
+    --border: #26344d; --accent: #e9c46a; --on-accent: #1a1405; --accent-soft: rgba(233, 196, 106, .16); --focus: #e9c46a;
+    --st-accepted: #5cbf86; --st-proved: #6f9fdc; --st-refuted: #b38ad8; --st-open: #e0a84a; --st-malformed: #e07070;
+    --st-unspecified: #8d8a82; --st-out-of-scope: #4a4e4c; --tier-violation: #e07070; --tier-warning: #e0a84a; --tier-obligation: #6f9fdc;
+    color-scheme: dark;
   }
-  :global(:root[data-theme="dark"]) .map-view { --map-shadow: 0 1px 2px rgba(0,0,0,.3), 0 10px 30px rgba(0,0,0,.35); }
+  .map-view[data-look="light"] {
+    --map-sky: #f6f4ee; --map-sky-2: #fbfaf6; --map-ink: #141a27; --map-ink-2: #4c5567; --map-ink-3: #8a909d; --map-gold: #946300;
+    --map-shadow: 0 14px 40px rgba(20, 30, 52, .14);
+    --bg: #f6f4ee; --surface: #ffffff; --surface-2: #f0ede6; --text: #141a27; --muted: #4c5567; --faint: #5f6573;
+    --border: #dcd8ce; --accent: #946300; --on-accent: #ffffff; --accent-soft: rgba(148, 99, 0, .12); --focus: #946300;
+    --st-accepted: #2e7d4f; --st-proved: #2f5f9e; --st-refuted: #7a4ea3; --st-open: #b7791f; --st-malformed: #b33a3a;
+    --st-unspecified: #8d8a82; --st-out-of-scope: #c9c5bb; --tier-violation: #b33a3a; --tier-warning: #8a5b14; --tier-obligation: #2f5f9e;
+    color-scheme: light;
+  }
   .map-canvas {
     position: absolute; inset: 0; touch-action: none;
-    background-color: var(--bg);
-    background-image: linear-gradient(var(--map-grid-strong) 1px, transparent 1px), linear-gradient(90deg, var(--map-grid-strong) 1px, transparent 1px),
-      linear-gradient(var(--map-grid) 1px, transparent 1px), linear-gradient(90deg, var(--map-grid) 1px, transparent 1px);
-    background-size: 120px 120px, 120px 120px, 24px 24px, 24px 24px;
+    background: radial-gradient(120% 90% at 55% 45%, var(--map-sky-2), var(--map-sky) 70%);
   }
+  .map-canvas :global(.map-labels) { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+  .map-canvas :global(.map-labels span) {
+    position: absolute; left: 0; top: 0; white-space: nowrap; will-change: transform;
+    text-shadow: 0 0 2px var(--map-sky), 0 0 5px var(--map-sky), 0 0 10px var(--map-sky);
+  }
+  .map-canvas :global(.l-cluster) { font: 500 9px/11px var(--sans); letter-spacing: .1em; text-transform: uppercase; }
+  .map-canvas :global(.l-star) { font: 600 13.5px/16px var(--serif); color: var(--map-gold); letter-spacing: .005em; }
+  .map-canvas :global(.l-name) { font: 400 9.5px/12px var(--mono); color: var(--map-ink-2); }
+  .map-canvas :global(.map-labels.quiet .l-cluster), .map-canvas :global(.l-name.quiet) { opacity: .45; }
   .map-canvas :global(canvas) { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
   .map-canvas :global(.map-overlay) { cursor: grab; }
   .state { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; padding: 16px; text-align: center; }

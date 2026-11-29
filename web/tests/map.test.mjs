@@ -8,6 +8,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { exposureOf } from "../src/lib/review.js";
+import { writeAtlas } from "./fixtures/make_atlas.mjs";
 
 export async function mapTests({ check, origin, root, dir, atlas, text, release, python, frames, claims: TOYCLAIMS, browserPath }) {
   const base = `${origin}/${dir}/`;
@@ -105,8 +106,8 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
       `https://github.com/example/toy/blob/${atlas.project.commit}/Toy/Acceptance.lean#L${line}`);
     // A docstring with markup in it is shown as its text.
     const marked = N.findIndex((_, k) => (text.doc[k] || "").includes("<img"));
-    await clickPoint(pg, N[marked]);
-    await pg.waitForFunction((n) => document.querySelector(".map-card")?.dataset.decl === n, N[marked]);
+    await open(pg, `?decl=${encodeURIComponent(N[marked])}`);
+    await pg.waitForFunction((n) => document.querySelector(".map-card")?.dataset.decl === n && document.querySelector(".map-card .doc"), N[marked]);
     // Its marks are drawn, and the rest is its text: the tags are shown, not read.
     assert.equal(await card(pg).locator(".doc").textContent(), text.doc[marked].replace(/\*\*|\*|`/g, ""));
     assert.equal(await card(pg).locator(".doc img, .doc b").count(), 0);
@@ -204,6 +205,9 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
       return s.A.name.filter((_, i) => { if (s.A.cluster[i] !== k) return false; const [x, y] = s.toScreen(i); return x > b.l && x < b.r && y > b.t && y < b.b; });
     }));
     assert.deepEqual(hidden, []);
+    // Labels are type over the map, each a text node.
+    assert.ok(await pg.locator(".map-labels .l-cluster").count() > 0);
+    assert.equal(await pg.locator(".map-labels span *").count(), 0);
     // Choosing a cluster brings it forward.
     await pg.locator(".clusters button").first().click();
     assert.equal(await scene(pg, (s) => s.state.focus), 0);
@@ -459,6 +463,52 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
     assert.equal(await pg.locator("[data-caption]").count(), 0);
     assert.deepEqual(await visibleControls(pg), []);
   });
+
+  // The drawing against the prototype's (#817): the same synthetic document of 5,000
+  // declarations, drawn alone in each look at a laptop's width and a phone's, measured as the
+  // reference was (fixtures/map-reference.json says how it was made).
+  const REF = JSON.parse(fs.readFileSync(new URL("./fixtures/map-reference.json", import.meta.url), "utf8"));
+  const skyDir = `${dir}-sky`;
+  fs.cpSync(path.join(root, dir), path.join(root, skyDir), { recursive: true });
+  writeAtlas(path.join(root, skyDir), { declarations: REF.declarations, seed: REF.seed });
+  for (const look of ["dark", "light"]) for (const size of Object.keys(REF.sizes)) {
+    const [w, h] = REF.sizes[size];
+    await check(`the map's drawing matches the prototype's, ${look}, at ${w} px`, w, async (pg) => {
+      await pg.goto(`${origin}/${skyDir}/#/r/${release}/map?present=bare&theme=${look}`);
+      await pg.waitForSelector(".map-canvas[data-drawn]");
+      await pg.addStyleTag({ content: ".map-labels{display:none!important}" });
+      await pg.waitForTimeout(800);
+      const png = await pg.screenshot();
+      const got = await pg.evaluate(async (b64) => {
+        const img = new Image(); img.src = "data:image/png;base64," + b64; await img.decode();
+        const c = document.createElement("canvas"); c.width = img.width; c.height = img.height;
+        const x = c.getContext("2d"); x.drawImage(img, 0, 0);
+        const d = x.getImageData(0, 0, c.width, c.height).data, W = c.width, H = c.height;
+        const lum = (k) => 0.2126 * d[k] + 0.7152 * d[k + 1] + 0.0722 * d[k + 2];
+        const regions = [];
+        for (let ry = 0; ry < 3; ry++) for (let rx = 0; rx < 3; rx++) {
+          const ls = [];
+          for (let y = Math.floor(ry * H / 3); y < Math.floor((ry + 1) * H / 3); y += 2) for (let xx = Math.floor(rx * W / 3); xx < Math.floor((rx + 1) * W / 3); xx += 2) ls.push(lum(4 * (y * W + xx)));
+          ls.sort((a, b) => a - b);
+          regions.push({ mean: ls.reduce((s, v) => s + v, 0) / ls.length, peak: ls[Math.floor(0.995 * (ls.length - 1))] });
+        }
+        let sat = 0, all = 0;
+        for (let k = 0; k < d.length; k += 8) { all++; if (d[k] >= 250 || d[k + 1] >= 250 || d[k + 2] >= 250) sat++; }
+        return { ground: [d[0], d[1], d[2]], regions, saturated: sat / all };
+      }, png.toString("base64"));
+      const ref = REF.stats[`${look}-${size}`];
+      ref.ground.forEach((v, k) => assert.ok(Math.abs(got.ground[k] - v) <= 2, `ground ${got.ground} against ${ref.ground}`));
+      // Mean brightness within 2 levels or 5%, the brightest within 8%, in each ninth of the page.
+      ref.regions.forEach((r, k) => {
+        const g = got.regions[k];
+        assert.ok(Math.abs(g.mean - r.mean) <= Math.max(2, 0.05 * Math.abs(r.mean - ref.regions[2].mean)), `region ${k} mean ${g.mean.toFixed(2)} against ${r.mean}`);
+        assert.ok(Math.abs(g.peak - r.peak) <= Math.max(6, 0.08 * r.peak), `region ${k} peak ${g.peak.toFixed(1)} against ${r.peak}`);
+      });
+      assert.ok(Math.abs(got.saturated - ref.saturated) <= Math.max(0.0015, 0.3 * ref.saturated), `saturated share ${got.saturated} against ${ref.saturated}`);
+      // At a phone's width the middle is not burnt out.
+      if (w < 500) assert.ok(got.regions[4].peak < 250 || look === "light", `middle peak ${got.regions[4].peak}`);
+    }, h);
+  }
 
   // A browser without WebGL: every canvas refuses a WebGL context.
   const withoutWebGL = (pg) => pg.addInitScript(() => {

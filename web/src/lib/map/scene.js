@@ -1,6 +1,7 @@
-// The map itself: the points and their tree links drawn with WebGL (lib/map/gl.js), and above
-// them, on a 2D canvas, what is few and must be crisp: the chain being shown, the selection, the
-// main results' stars and the labels. Every label is drawn as text on the canvas, never as HTML.
+// The map itself, a night sky (or, in the light look, paper): every declaration a point of light
+// and every use a thread, drawn with WebGL (lib/map/gl.js); above them, on a 2D canvas, what is
+// few and must be crisp (the chain being shown, the selection, the main results' gold stars);
+// and above that, the labels as type laid over the map, each a text node, never HTML.
 //
 // The scene draws what it is told (`set`), and tells its owner what the reader chose
 // (`onSelect`), what is under the pointer (`onHover`) and that the view moved (`onView`).
@@ -8,13 +9,31 @@
 import { GL } from "./gl.js";
 import { clusterPalette, rampTable, parseColor, css, MARKS } from "./colours.js";
 
-const MIN_PX = 1.5, MAX_PX = 9;
+// A point's radius in pixels: never under MIN_PX; at most 2.6 at overview, growing to 7 as the
+// reader zooms in.
+const MIN_PX = 0.55, MAX_PX = 7;
+const maxPx = (zin) => Math.min(MAX_PX, 2.6 + 1.3 * zin);
 // The least radius, in pixels, of a declaration a claim names, in the claim colouring.
 const CLAIM_PX = 4.5;
 // Names appear once the reader has zoomed in this far past the whole map (a factor of 2^k).
-const NAMES_AT = 1.7;
-const MAX_NAMES = 60;
-// A cluster this small has its label beside its points, not over them.
+const NAMES_AT = 2;
+const MAX_NAMES = 70;
+// The opacities were chosen with the map at about TUNED_AT pixels to a unit. Further off, the
+// same marks share fewer pixels and their light piles up, so each kind is dimmed by how much it
+// crowds: threads (which shorten) in proportion, points (which do not shrink below a visible
+// size) faster, their halos faster still. Each is a pass's opacity: zooming recomputes nothing.
+const TUNED_AT = 7.5;
+// A WebGL line is one pixel wide: a thread drawn thinner is drawn at that share of its opacity.
+const TREE_W = 0.7, WEB_W = 0.6;
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+// A pass's opacity is applied as its 2.2nd root, as the prototype's drawing library applies a
+// layer's opacity, so that the same numbers give the same picture.
+const shown = (g) => g ** (1 / 2.2);
+export function gainsAt(k) {
+  return { thread: shown(clamp(k ** 1.2, 0.08, 1.15)), marked: shown(clamp(k, 0.45, 1.35)),
+           point: shown(clamp(k ** 1.6, 0.12, 1)), halo: (zin) => shown(clamp(k * k, 0.05, 1) / (1 + 0.35 * zin)) };
+}
+// A cluster this small has its name under its points, never over them.
 const SMALL = 24;
 
 export class NoWebGL extends Error {}
@@ -41,8 +60,13 @@ class Scene {
       throw new NoWebGL("This browser cannot draw the map (WebGL is not available).");
     }
     this.ctx = this.overlay.getContext("2d");
+    this.labelBox = document.createElement("div");
+    this.labelBox.className = "map-labels";
+    this.labelBox.setAttribute("aria-hidden", "true");
+    host.append(this.labelBox);
+    this.labelEls = new Map();
     this.on(this.canvas, "webglcontextlost", (e) => { e.preventDefault(); this.lost = true; this.cb.onLost?.(); });
-    this.state = { mode: "cluster", labels: true, edges: false, grey: false, focus: -1, selected: -1, highlight: null };
+    this.state = { mode: "cluster", labels: true, edges: true, grey: false, focus: -1, selected: -1, highlight: null };
     this.pad = { l: 16, r: 16, t: 16, b: 16 };
     this.view = { cx: 0, cy: 0, scale: 1 };
     this.base = 1;
@@ -65,17 +89,23 @@ class Scene {
     const A = this.A, n = A.n;
     this.pos = new Float32Array(2 * n);
     this.size = new Float32Array(n);
-    this.unit = spacing(A);
     for (let i = 0; i < n; i++) {
       this.pos[2 * i] = A.x[i]; this.pos[2 * i + 1] = A.y[i];
       this.size[i] = this.radius(i);
     }
     this.colors = new Uint8Array(4 * n);
     this.base_rgb = new Uint8Array(3 * n);
-    const tree = [];
-    for (let i = 0; i < n; i++) if (A.tree[i] >= 0) tree.push(i, A.tree[i]);
+    // Each declaration's thread to the one it hangs from draws the bursts; every other use is a
+    // fainter thread.
+    const tree = [], web = [];
+    for (let i = 0; i < n; i++) {
+      if (A.tree[i] >= 0) tree.push(i, A.tree[i]);
+      for (let e = A.usesOff[i]; e < A.usesOff[i + 1]; e++) { const j = A.usesTo[e]; if (A.tree[j] !== i) web.push(i, j); }
+    }
     this.treePairs = Uint32Array.from(tree);
     this.treePos = this.pairPositions(this.treePairs);
+    this.webPairs = Uint32Array.from(web);
+    this.webPos = this.pairPositions(this.webPairs);
     this.gl.setPoints(this.pos, this.size, this.colors);
     // Spatial index for picking: a grid of cells holding the declarations whose points lie in them.
     const b = A.bounds, w = Math.max(1e-6, b.x1 - b.x0), h = Math.max(1e-6, b.y1 - b.y0);
@@ -93,9 +123,9 @@ class Scene {
     for (let i = 0; i < n; i++) this.small[A.cluster[i]]?.push(i);
   }
 
+  // A point's radius in map units (the layout's units, #815): by how many declarations use it.
   radius(i) {
-    const used = Math.min(this.A.usedByCount[i], 120);
-    return this.unit * (0.16 + 0.07 * Math.sqrt(used) + (this.A.mainSet.has(i) ? 0.2 : 0));
+    return 0.085 + 0.032 * Math.sqrt(Math.min(this.A.usedByCount[i], 140)) + (this.A.mainSet.has(i) ? 0.1 : 0);
   }
 
   pairPositions(pairs) {
@@ -107,20 +137,22 @@ class Scene {
   readTheme() {
     const cs = getComputedStyle(this.host);
     const v = (name) => cs.getPropertyValue(name).trim();
-    this.dark = cs.getPropertyValue("color-scheme").includes("dark");
+    this.dark = this.host.closest("[data-look]")?.dataset.look !== "light";
     const marks = MARKS[this.dark ? "dark" : "light"];
+    this.fonts = { sans: v("--sans") || "system-ui, sans-serif", mono: v("--mono") || "monospace", serif: v("--serif") || "serif" };
     this.T = {
-      text: parseColor(v("--text")), surface: parseColor(v("--surface")), dim: parseColor(marks.dim),
-      star: marks.star, starEdge: marks.starEdge,
-      sans: v("--sans") || "system-ui, sans-serif", mono: v("--mono") || "monospace", serif: v("--serif") || "serif",
-      palette: clusterPalette(this.A.clusters.length, this.dark),
+      text: parseColor(v("--map-ink") || v("--text")), sky: parseColor(v("--map-sky") || v("--bg")),
+      dim: parseColor(marks.dim), gold: marks.star,
+      palette: clusterPalette(this.A.clusters, this.A.doc.clusters?.families, this.dark),
       // The reader's status colours (theme.css), for the claim colouring; each is drawn beside
       // its status's words in the legend and on the card.
       status: Object.fromEntries(["accepted", "proved", "refuted", "open", "malformed", "unspecified", "out-of-scope"]
         .map((k) => [k, parseColor(v(`--st-${k}`))]).concat([["declared", parseColor(v("--accent"))], ["caution", parseColor(v("--tier-warning"))]])),
-      // What a claim's declarations rest on: between the text and the page, apart from both.
-      support: mix(parseColor(v("--text")), parseColor(v("--bg")), 0.45),
     };
+    // What a claim's declarations rest on: between the ink and the sky, apart from both.
+    this.T.support = mix(this.T.text, this.T.sky, 0.45);
+    for (const el of this.labelEls.values()) el.remove();
+    this.labelEls.clear();
     this.recolor();
   }
 
@@ -138,58 +170,56 @@ class Scene {
     return T.palette[A.cluster[i]] || T.dim;
   }
 
+  // How strongly a declaration is drawn: all of it when highlighted, a trace of it when something
+  // else is.
+  presence(i) {
+    const s = this.state;
+    if (s.highlight) return this.mark[i] ? 1 : 0.1;
+    if (s.focus >= 0 && this.A.cluster[i] !== s.focus) return 0.12;
+    return 1;
+  }
+
   recolor() {
     const A = this.A, n = A.n, s = this.state, hl = s.highlight, c = this.colors;
     const mark = this.mark;
     mark.fill(0);
     if (hl) { for (const j of hl.nodes) mark[j] = 1; if (s.selected >= 0) mark[s.selected] = 1; }
+    this.pres = this.pres || new Float32Array(n);
     for (let i = 0; i < n; i++) {
-      const rgb = this.baseColor(i);
+      const rgb = this.baseColor(i), p = this.presence(i);
+      this.pres[i] = p;
       this.base_rgb[3 * i] = rgb[0]; this.base_rgb[3 * i + 1] = rgb[1]; this.base_rgb[3 * i + 2] = rgb[2];
-      let a = 235;
-      if (hl) a = mark[i] ? 255 : 26;
-      else if (s.focus >= 0 && A.cluster[i] !== s.focus) a = 30;
-      c[4 * i] = rgb[0]; c[4 * i + 1] = rgb[1]; c[4 * i + 2] = rgb[2]; c[4 * i + 3] = a;
+      c[4 * i] = rgb[0]; c[4 * i + 1] = rgb[1]; c[4 * i + 2] = rgb[2]; c[4 * i + 3] = Math.round(255 * p);
     }
     this.gl.setPointColors(c);
-    // Tree links take the colour of the declaration that hangs from them, faintly.
-    const tp = this.treePairs, tc = new Uint8Array(4 * tp.length);
-    const ta = hl ? 10 : this.dark ? 120 : 105;
-    for (let k = 0; k < tp.length; k += 2) {
-      const i = tp[k], a = s.focus >= 0 && A.cluster[i] !== s.focus ? 14 : ta;
-      for (const e of [k, k + 1]) {
-        tc[4 * e] = this.base_rgb[3 * i]; tc[4 * e + 1] = this.base_rgb[3 * i + 1]; tc[4 * e + 2] = this.base_rgb[3 * i + 2]; tc[4 * e + 3] = a;
+    // Threads take the colour of the declaration they leave: those of the bursts at 23% (58 of 255
+    // in the dark, a little more on paper), drawn 0.7 px wide; every other use far fainter, 0.6 px.
+    const lines = (pairs, alpha) => {
+      const out = new Uint8Array(4 * pairs.length);
+      for (let k = 0; k < pairs.length; k += 2) {
+        const i = pairs[k], a = Math.round(alpha(i, pairs[k + 1]));
+        for (const e of [k, k + 1]) { out[4 * e] = this.base_rgb[3 * i]; out[4 * e + 1] = this.base_rgb[3 * i + 1]; out[4 * e + 2] = this.base_rgb[3 * i + 2]; out[4 * e + 3] = a; }
       }
-    }
-    this.gl.setLines("tree", this.treePos, tc);
-    if (s.edges && !hl) this.allEdges(); else this.gl.clearLines("all");
+      return out;
+    };
+    if (!hl) {
+      const t = this.dark ? 58 : 70;
+      this.gl.setLines("tree", this.treePos, lines(this.treePairs, (i) => TREE_W * t * this.pres[i]));
+    } else this.gl.clearLines("tree");
+    if (s.edges && !hl) {
+      const w = this.dark ? 9 : 12;
+      this.gl.setLines("web", this.webPos, lines(this.webPairs, (i, j) => WEB_W * w * this.pres[i] * this.pres[j]));
+    } else this.gl.clearLines("web");
     if (hl && hl.edges.length && !hl.thick) {
-      const pairs = Uint32Array.from(hl.edges), pc = new Uint8Array(4 * pairs.length);
-      const a = pairs.length > 3000 ? 90 : 170;
+      const pairs = Uint32Array.from(hl.edges), a = pairs.length > 3000 ? 70 : 150;
+      const pc = new Uint8Array(4 * pairs.length);
       for (let k = 0; k < pairs.length; k += 2) {
         const j = pairs[k + 1];
-        for (const e of [k, k + 1]) { pc[4 * e] = this.base_rgb[3 * j]; pc[4 * e + 1] = this.base_rgb[3 * j + 1]; pc[4 * e + 2] = this.base_rgb[3 * j + 2]; pc[4 * e + 3] = a; }
+        for (const e of [k, k + 1]) { pc[4 * e] = this.base_rgb[3 * j]; pc[4 * e + 1] = this.base_rgb[3 * j + 1]; pc[4 * e + 2] = this.base_rgb[3 * j + 2]; pc[4 * e + 3] = Math.round(0.8 * a); }
       }
       this.gl.setLines("hl", this.pairPositions(pairs), pc);
     } else this.gl.clearLines("hl");
     this.request();
-  }
-
-  // Every use, faintly: built once, coloured by the user.
-  allEdges() {
-    const A = this.A;
-    if (!this.allPos) {
-      const pairs = new Uint32Array(2 * A.usesTo.length);
-      for (let i = 0, k = 0; i < A.n; i++) for (let e = A.usesOff[i]; e < A.usesOff[i + 1]; e++) { pairs[k++] = i; pairs[k++] = A.usesTo[e]; }
-      this.allPairs = pairs;
-      this.allPos = this.pairPositions(pairs);
-    }
-    const p = this.allPairs, c = new Uint8Array(4 * p.length), a = this.dark ? 34 : 30;
-    for (let k = 0; k < p.length; k += 2) {
-      const i = p[k];
-      for (const e of [k, k + 1]) { c[4 * e] = this.base_rgb[3 * i]; c[4 * e + 1] = this.base_rgb[3 * i + 1]; c[4 * e + 2] = this.base_rgb[3 * i + 2]; c[4 * e + 3] = a; }
-    }
-    this.gl.setLines("all", this.allPos, c);
   }
 
   // ---- state from the owner ------------------------------------------------------------------
@@ -227,7 +257,7 @@ class Scene {
   fitted() {
     const b = this.A.bounds, p = this.pad;
     const fw = Math.max(120, this.w - p.l - p.r), fh = Math.max(120, this.h - p.t - p.b);
-    const scale = Math.min(fw / Math.max(1e-3, b.x1 - b.x0), fh / Math.max(1e-3, b.y1 - b.y0)) * 0.94;
+    const scale = Math.min(fw / Math.max(1e-3, b.x1 - b.x0), fh / Math.max(1e-3, b.y1 - b.y0));
     const cx = (b.x0 + b.x1) / 2 - (p.l - p.r) / 2 / scale, cy = (b.y0 + b.y1) / 2 - (p.t - p.b) / 2 / scale;
     return { cx, cy, scale };
   }
@@ -300,8 +330,9 @@ class Scene {
     const v = this.view;
     return [(this.A.x[i] - v.cx) * v.scale + this.w / 2, (this.A.y[i] - v.cy) * v.scale + this.h / 2];
   }
+  zin() { return Math.max(0, Math.log2(this.view.scale / this.base)); }
   pxRadius(i) {
-    const r = Math.max(MIN_PX, Math.min(MAX_PX, this.size[i] * this.view.scale));
+    const r = Math.max(MIN_PX, Math.min(maxPx(this.zin()), this.size[i] * this.view.scale));
     const k = this.state.mode === "claim" ? this.state.claimKind?.[i] : null;
     return k && k !== "support" ? Math.max(CLAIM_PX, r) : r;
   }
@@ -310,7 +341,7 @@ class Scene {
   pick(px, py) {
     const v = this.view, g = this.grid, A = this.A;
     const wx = v.cx + (px - this.w / 2) / v.scale, wy = v.cy + (py - this.h / 2) / v.scale;
-    const reach = (MAX_PX + 5) / v.scale;
+    const reach = (MAX_PX + CLAIM_PX + 5) / v.scale;
     const c0 = Math.max(0, Math.floor((wx - reach - g.x0) / g.cell)), c1 = Math.min(g.gx - 1, Math.floor((wx + reach - g.x0) / g.cell));
     const r0 = Math.max(0, Math.floor((wy - reach - g.y0) / g.cell)), r1 = Math.min(g.gy - 1, Math.floor((wy + reach - g.y0) / g.cell));
     let best = -1, bestD = Infinity;
@@ -319,11 +350,12 @@ class Scene {
       const cell = c + g.gx * r;
       for (let k = g.start[cell]; k < g.start[cell + 1]; k++) {
         const i = g.items[k];
-        const d = Math.hypot((A.x[i] - wx) * v.scale, (A.y[i] - wy) * v.scale) - this.pxRadius(i);
-        if (d < bestD) { bestD = d; best = i; }
+        // The nearest centre among the points within a few pixels of the pointer.
+        const d = Math.hypot((A.x[i] - wx) * v.scale, (A.y[i] - wy) * v.scale);
+        if (d <= this.pxRadius(i) + 5 && d < bestD) { bestD = d; best = i; }
       }
     }
-    return bestD <= 5 ? best : -1;
+    return best;
   }
 
   // The declarations whose points are in view.
@@ -431,16 +463,21 @@ class Scene {
 
   render() {
     if (this.lost) return;
-    const s = this.state, hl = s.highlight;
-    this.gl.draw(this.view, ["tree", "all", "hl"], [MIN_PX, MAX_PX]);
+    const s = this.state, hl = s.highlight, dark = this.dark;
+    const zin = this.zin(), G = gainsAt(this.view.scale / TUNED_AT), lit = dark ? 1 : 0.8;
+    const passes = [{ lines: "web", gain: G.thread }, { lines: "tree", gain: G.thread }, { lines: "hl", gain: G.marked }];
+    // A soft halo under each point, in the dark: 3.4 times its radius, at 6%.
+    if (dark) passes.push({ points: true, sizeMul: 3.4, px: [1.6, 9 + 1.5 * zin], alpha: 15 / 255, floor: 0, gain: G.halo(zin) });
+    passes.push({ points: true, sizeMul: 1, px: [MIN_PX, maxPx(zin)], alpha: (165 / 255) * lit, floor: 0.14, gain: G.point });
+    this.gl.draw(this.view, passes, dark);
     const ctx = this.ctx, dpr = this.dpr;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, this.w, this.h);
-    if (hl?.thick) this.drawChain(hl.nodes);
+    if (hl?.thick) this.drawChain(hl.nodes, G.marked);
     if (s.selected >= 0) {
       const [x, y] = this.toScreen(s.selected);
-      ctx.beginPath(); ctx.arc(x, y, this.pxRadius(s.selected) + 3.5, 0, 2 * Math.PI);
-      ctx.lineWidth = 2; ctx.strokeStyle = css(this.T.text); ctx.stroke();
+      ctx.beginPath(); ctx.arc(x, y, Math.max(6, this.pxRadius(s.selected) + 2), 0, 2 * Math.PI);
+      ctx.lineWidth = 1; ctx.strokeStyle = css(this.T.text, 0.86); ctx.stroke();
     }
     // In the claim colouring the few declarations claims name are what the reader looks for: they
     // are drawn again above every other point, at least CLAIM_PX across at any zoom, and ringed.
@@ -453,33 +490,39 @@ class Scene {
         const r = Math.max(CLAIM_PX, this.pxRadius(i)), c = this.baseColor(i);
         ctx.beginPath(); ctx.arc(x, y, r, 0, 2 * Math.PI);
         ctx.fillStyle = css(c); ctx.fill();
-        ctx.lineWidth = 1.5; ctx.strokeStyle = css(this.T.surface); ctx.stroke();
+        ctx.lineWidth = 1.5; ctx.strokeStyle = css(this.T.sky); ctx.stroke();
         ctx.beginPath(); ctx.arc(x, y, r + 3, 0, 2 * Math.PI);
         ctx.lineWidth = 1.5; ctx.strokeStyle = css(c, 0.8); ctx.stroke();
       }
     }
-    for (const m of this.A.main) this.drawStar(m, m === this.A.star ? 15 : 8);
-    this.placed = (this.obstacles || []).map((b) => ({ ...b }));
-    if (s.labels) {
-      if (this.A.star != null) this.drawStarLabel(this.A.star);
-      this.drawClusterLabels();
-      this.drawNames();
+    // The main results: small gold stars, the first larger, with a faint glow in the dark.
+    for (const m of this.A.main) {
+      const big = m === this.A.star;
+      if (dark) {
+        const [x, y] = this.toScreen(m);
+        ctx.globalCompositeOperation = "lighter";
+        ctx.beginPath(); ctx.arc(x, y, big ? 13 : 8, 0, 2 * Math.PI);
+        ctx.fillStyle = css(parseColor(this.T.gold), 26 / 255); ctx.fill();
+        ctx.globalCompositeOperation = "source-over";
+      }
+      this.drawStar(m, big ? 8 : 5);
     }
-    this.drawGrid();
+    this.placeLabels();
     // Drawn at least once: a still image may be taken (`machinechecked image`).
     if (!this.host.dataset.drawn) this.host.dataset.drawn = "1";
   }
 
-  drawChain(nodes) {
+  drawChain(nodes, gain) {
     const ctx = this.ctx;
     ctx.lineCap = "round"; ctx.lineJoin = "round";
-    for (const [w, a] of [[5, 0.25], [2.4, 0.95]]) {
-      ctx.beginPath();
-      nodes.forEach((i, k) => { const [x, y] = this.toScreen(i); if (k) ctx.lineTo(x, y); else ctx.moveTo(x, y); });
-      ctx.lineWidth = w;
-      ctx.strokeStyle = a < 0.5 ? css(this.T.surface, 0.9) : css(this.T.text, 0.85);
-      ctx.stroke();
+    ctx.lineWidth = 1.6;
+    if (this.dark) ctx.globalCompositeOperation = "lighter";
+    for (let k = 1; k < nodes.length; k++) {
+      const [x0, y0] = this.toScreen(nodes[k - 1]), [x1, y1] = this.toScreen(nodes[k]);
+      ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1);
+      ctx.strokeStyle = css(this.baseColor(nodes[k]), Math.min(1, (150 / 255) * gain)); ctx.stroke();
     }
+    ctx.globalCompositeOperation = "source-over";
   }
 
   drawStar(i, r) {
@@ -491,103 +534,117 @@ class Scene {
       ctx.lineTo(x + rr * Math.cos(a), y + rr * Math.sin(a));
     }
     ctx.closePath();
-    ctx.fillStyle = this.T.star; ctx.fill();
-    ctx.lineWidth = r > 10 ? 1.6 : 1.1; ctx.strokeStyle = this.T.starEdge; ctx.lineJoin = "round"; ctx.stroke();
+    ctx.fillStyle = this.T.gold; ctx.fill();
   }
 
-  // A label in a box, unless it would cover one already placed. Returns its box, or null.
-  label(text, x, y, { font, size, anchor = "middle", pad = [6, 3], alpha = 1, bg = 0.88, force = false }) {
-    const ctx = this.ctx;
-    ctx.font = `${font}`;
-    const w = ctx.measureText(text).width + 2 * pad[0], h = size + 2 * pad[1];
+  // ---- labels --------------------------------------------------------------------------------
+  // Type laid over the map, placed in order of importance: the starred theorem, then clusters by
+  // size, then (once the reader has zoomed in) declarations by use. One that would cover another,
+  // or a panel, waits for a closer view. Each label is a span whose text is set as text.
+
+  measure(text, font, spacing = 0) {
+    this.ctx.font = font;
+    return this.ctx.measureText(text).width + spacing * text.length;
+  }
+
+  // A label's box at (x, y), anchored at its middle, start or end; null when it would cover one
+  // already placed (unless forced) or lies off the map.
+  place(w, h, x, y, anchor, force) {
     let left = anchor === "middle" ? x - w / 2 : anchor === "end" ? x - w : x;
     // A centred label (a cluster's) is moved along its line to stay whole on a narrow screen.
     if (anchor === "middle" && w < this.w - 8) left = Math.max(4, Math.min(this.w - 4 - w, left));
-    x = anchor === "middle" ? left + w / 2 : x;
     const box = { l: left, r: left + w, t: y - h / 2, b: y + h / 2 };
     if (box.r < 0 || box.l > this.w || box.b < 0 || box.t > this.h) return null;
-    if (!force && this.placed.some((p) => box.l < p.r + 3 && box.r > p.l - 3 && box.t < p.b + 2 && box.b > p.t - 2)) return null;
+    if (!force && this.placed.some((p) => box.l < p.r + 6 && box.r > p.l - 6 && box.t < p.b + 4 && box.b > p.t - 4)) return null;
     this.placed.push(box);
-    ctx.fillStyle = css(this.T.surface, bg * alpha);
-    roundRect(ctx, box.l, box.t, w, h, 4); ctx.fill();
-    ctx.fillStyle = css(this.T.text, alpha);
-    ctx.textBaseline = "middle"; ctx.textAlign = "left";
-    ctx.fillText(text, left + pad[0], y + 0.5);
     return box;
   }
 
-  // Cluster labels, the largest cluster first; one that would cover a label already placed waits
-  // until the reader zooms in.
-  drawClusterLabels() {
-    const s = this.state, v = this.view, alpha = s.highlight ? 0.55 : 1;
+  placeLabels() {
+    const s = this.state, A = this.A, v = this.view, zin = this.zin();
+    this.placed = (this.obstacles || []).map((b) => ({ ...b }));
     this.clusterBoxes = [];
-    const order = this.A.clusters.map((c, k) => k).sort((a, b) => this.A.clusters[b].size - this.A.clusters[a].size || a - b);
-    for (const k of order) {
-      if (s.focus >= 0 && k !== s.focus) continue;
-      const c = this.A.clusters[k], font = `500 12.5px ${this.T.sans}`;
-      let x = (c.x - v.cx) * v.scale + this.w / 2, y = (c.y - v.cy) * v.scale + this.h / 2;
-      const members = this.small[k];
-      if (members?.length) {
-        // Over a small cluster's points the label would hide them: it goes above them instead.
-        this.ctx.font = font;
-        const hw = this.ctx.measureText(String(c.label)).width / 2 + 10, hh = 14;
-        let top = Infinity, l = Infinity, r = -Infinity, covers = false;
-        for (const i of members) {
-          const [px, py] = this.toScreen(i), pr = this.pxRadius(i);
-          top = Math.min(top, py - pr); l = Math.min(l, px); r = Math.max(r, px);
-          if (Math.abs(px - x) < hw + pr && Math.abs(py - y) < hh + pr) covers = true;
-        }
-        if (covers) { x = (l + r) / 2; y = top - 14; }
+    const out = [];
+    if (s.labels) {
+      // The starred main result, to the right of its star; on the left when the right would run
+      // off the map or under a panel.
+      if (A.star != null) {
+        const i = A.star, [x, y] = this.toScreen(i), font = `600 13.5px ${this.fonts.serif}`;
+        const w = this.measure(A.short[i], font) + 2, h = 16;
+        const free = (l) => l >= 4 && l + w <= this.w - 4 &&
+          !(this.obstacles || []).some((b) => l < b.r && l + w > b.l && y - h / 2 < b.b && y + h / 2 > b.t);
+        const right = free(x + 13) || !free(x - 13 - w);
+        const box = this.place(w, h, right ? x + 13 : x - 13, y, right ? "start" : "end", true);
+        this.starLabel = box;
+        if (box) out.push({ key: "s", kind: "l-star", text: A.short[i], box });
       }
-      const box = this.label(String(c.label), x, y, { font, size: 12.5, alpha });
-      if (box) this.clusterBoxes[k] = box;
+      // Cluster names under their bursts, fewer when the map is small on the screen.
+      const b = A.bounds, across = Math.min(this.w, (b.x1 - b.x0) * v.scale);
+      const most = Math.round(clamp(across / 130, 3, 10) + 10 * zin);
+      const order = A.clusters.map((c, k) => k).sort((a, c) => A.clusters[c].size - A.clusters[a].size || a - c);
+      let shown = 0;
+      for (const k of order) {
+        if (s.focus >= 0 ? k !== s.focus : shown >= most) continue;
+        const c = A.clusters[k], text = String(c.label).toUpperCase(), font = `500 9px ${this.fonts.sans}`;
+        const w = this.measure(text, font, 0.9) + 2, h = 11;
+        let x = (c.x - v.cx) * v.scale + this.w / 2, y = (c.y + 0.7 * c.r - v.cy) * v.scale + this.h / 2;
+        // Over a small cluster's points the name would hide them: it goes under them instead.
+        const members = this.small[k];
+        if (members?.length) {
+          let bottom = -Infinity, l = Infinity, r = -Infinity, covers = false;
+          for (const i of members) {
+            const [px, py] = this.toScreen(i), pr = this.pxRadius(i);
+            bottom = Math.max(bottom, py + pr); l = Math.min(l, px); r = Math.max(r, px);
+            if (Math.abs(px - x) < w / 2 + pr && Math.abs(py - y) < h / 2 + pr) covers = true;
+          }
+          if (covers) { x = (l + r) / 2; y = bottom + 9; }
+        }
+        const box = this.place(w, h, x, y, "middle", false);
+        if (!box) continue;
+        shown++;
+        this.clusterBoxes[k] = box;
+        out.push({ key: "c" + k, kind: "l-cluster", text: c.label, box, color: css(mix(this.T.palette[k], this.T.text, this.dark ? 0.5 : 0.7)) });
+      }
+      // Declarations' names once the reader has zoomed in two levels (or a highlight is shown):
+      // the highlighted first, then main results, then the most used.
+      if (zin >= NAMES_AT || s.highlight) {
+        const mark = this.mark, hl = s.highlight;
+        let seen = this.inView();
+        if (hl && zin < NAMES_AT) seen = seen.filter((i) => mark[i]);
+        seen.sort((a, c) => (c === s.selected) - (a === s.selected) || (hl ? mark[c] - mark[a] : 0) ||
+          A.mainSet.has(c) - A.mainSet.has(a) || A.usedByCount[c] - A.usedByCount[a] || a - c);
+        let names = 0;
+        const font = `400 9.5px ${this.fonts.mono}`;
+        for (const i of seen) {
+          if (names >= MAX_NAMES) break;
+          if (i === A.star) continue;
+          const [x, y] = this.toScreen(i), r = this.pxRadius(i) + 5, w = this.measure(A.short[i], font) + 2;
+          // To the right of its point; on the left when that runs off the map or under a panel.
+          const right = x + r + w <= this.w - 4 && !(this.obstacles || []).some((o) => x + r < o.r && x + r + w > o.l && y - 7 < o.b && y + 7 > o.t);
+          const box = this.place(w, 12, right ? x + r : x - r, y, right ? "start" : "end", false);
+          if (!box) continue;
+          names++;
+          out.push({ key: "n" + i, kind: "l-name", text: A.short[i], box, quiet: hl && !mark[i] });
+        }
+      }
     }
-  }
-
-  // The starred main result's name, to the right of its star; on the left when the right would
-  // run off the map or under a panel.
-  drawStarLabel(i) {
-    const [x, y] = this.toScreen(i), font = `600 19px ${this.T.serif}`;
-    this.ctx.font = font;
-    const w = this.ctx.measureText(this.A.short[i]).width + 14, h = 25;
-    const free = (l) => l >= 4 && l + w <= this.w - 4 &&
-      !(this.obstacles || []).some((b) => l < b.r && l + w > b.l && y - h / 2 < b.b && y + h / 2 > b.t);
-    const right = free(x + 20) || !free(x - 20 - w);
-    this.starLabel = this.label(this.A.short[i], right ? x + 20 : x - 20, y, { font, size: 19, anchor: right ? "start" : "end", pad: [7, 3], force: true });
-  }
-
-  // Once the reader has zoomed in: the names of the declarations in view, the highlighted and
-  // the most used first, as many as fit without covering one another.
-  drawNames() {
-    const s = this.state, hl = s.highlight;
-    if (this.view.scale < this.base * 2 ** NAMES_AT && !hl) return;
-    const A = this.A, mark = this.mark;
-    let seen = this.inView();
-    // With a highlight, only what it names.
-    if (hl) seen = seen.filter((i) => mark[i]);
-    seen.sort((a, b) => (b === s.selected) - (a === s.selected) || A.usedByCount[b] - A.usedByCount[a] || a - b);
-    let shown = 0;
-    for (const i of seen) {
-      if (shown >= MAX_NAMES) break;
-      if (i === A.star) continue;
-      const [x, y] = this.toScreen(i), r = this.pxRadius(i) + 5;
-      const opts = { font: `500 11px ${this.T.mono}`, size: 11, pad: [4, 2], bg: 0.8 };
-      // To the right of its point; on the left when that runs off the map or under a panel.
-      this.ctx.font = opts.font;
-      const w = this.ctx.measureText(A.short[i]).width + 8;
-      const right = x + r + w <= this.w - 4 && !(this.obstacles || []).some((b) => x + r < b.r && x + r + w > b.l && y - 9 < b.b && y + 9 > b.t);
-      if (this.label(A.short[i], right ? x + r : x - r, y, { ...opts, anchor: right ? "start" : "end" })) shown++;
+    // The spans: made once for each label, moved with every change of view.
+    const keep = new Set(out.map((l) => l.key));
+    for (const [key, el] of this.labelEls) if (!keep.has(key)) { el.remove(); this.labelEls.delete(key); }
+    for (const l of out) {
+      let el = this.labelEls.get(l.key);
+      if (!el) {
+        el = document.createElement("span");
+        el.className = l.kind;
+        el.textContent = l.text;
+        if (l.color) el.style.color = l.color;
+        this.labelBox.append(el);
+        this.labelEls.set(l.key, el);
+      }
+      el.classList.toggle("quiet", !!l.quiet);
+      el.style.transform = `translate(${l.box.l.toFixed(1)}px, ${l.box.t.toFixed(1)}px)`;
     }
-  }
-
-  // The squared paper moves and scales with the map, its squares between one size and twice it.
-  drawGrid() {
-    const v = this.view, z = Math.log2(v.scale / this.base), f = z - Math.floor(z);
-    const minor = 24 * 2 ** f, major = minor * 5;
-    const ox = (this.w / 2 - v.cx * v.scale), oy = (this.h / 2 - v.cy * v.scale);
-    const st = this.host.style;
-    st.backgroundSize = `${major}px ${major}px, ${major}px ${major}px, ${minor}px ${minor}px, ${minor}px ${minor}px`;
-    st.backgroundPosition = [major, major, minor, minor].map((m) => `${mod(ox, m)}px ${mod(oy, m)}px`).join(", ");
+    this.labelBox.classList.toggle("quiet", !!s.highlight);
   }
 
   destroy() {
@@ -595,28 +652,9 @@ class Scene {
     this.ro.disconnect();
     for (const off of this.offs || []) off();
     this.gl.destroy();
-    this.canvas.remove(); this.overlay.remove();
+    this.canvas.remove(); this.overlay.remove(); this.labelBox.remove();
   }
-}
-
-// The map's own unit of length: the median length of a tree link, or, with none, the side of the
-// square each declaration would have if they were spread evenly. Points are sized in it, so
-// that their size does not depend on the units the layout chose.
-function spacing(A) {
-  const ls = [];
-  for (let i = 0; i < A.n && ls.length < 20000; i++) {
-    const p = A.tree[i];
-    if (p >= 0) ls.push(Math.hypot(A.x[i] - A.x[p], A.y[i] - A.y[p]));
-  }
-  ls.sort((a, b) => a - b);
-  const b = A.bounds, even = Math.sqrt(Math.max(1e-6, (b.x1 - b.x0) * (b.y1 - b.y0)) / Math.max(1, A.n));
-  return ls.length >= 8 ? ls[ls.length >> 1] : even;
 }
 
 const mix = (a, b, t) => a.map((x, k) => Math.round(x * t + b[k] * (1 - t)));
-const mod = (a, m) => ((a % m) + m) % m;
-function roundRect(ctx, x, y, w, h, r) {
-  ctx.beginPath();
-  ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
-  ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
-}
+

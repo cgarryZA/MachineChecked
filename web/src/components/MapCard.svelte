@@ -123,7 +123,7 @@
     {#if hl.list.length > LIST_MAX}<p class="faint small">and {fmt(hl.list.length - LIST_MAX)} more{table ? "" : ", drawn on the map"}</p>{/if}
   {/if}
   <div class="foot">
-    <span>{plural(A.column("external", i) || 0, "constant")} outside the project{#if A.column("folded", i)} · {plural(A.column("folded", i), "generated constant")} folded in{/if}{#if A.column("sorry", i)} · mentions <code>sorryAx</code>{/if}</span>
+    <span>{plural(A.column("external", i) || 0, "constant")} outside the project{A.column("folded", i) ? ` · ${plural(A.column("folded", i), "generated constant")} folded in` : ""}{#if A.column("sorry", i)}{" · mentions "}<code>sorryAx</code>{/if}</span>
   </div>
 </section>
 
