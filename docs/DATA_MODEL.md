@@ -544,6 +544,44 @@ part. A reader reads `form` first; one that reads only
 the single form says that the map needs a newer reader. `inspect --all` reads both forms. A
 project of more than 250,000 declarations gets no map; `atlas_unavailable` says so.
 
+**What the project uses outside it** (`machinechecked/atlas-outside@1`,
+`atlas-outside.schema.json`, written by `atlas_outside.py`): `data/atlas-outside.json`, written
+when the configuration names neighbouring libraries (`[[atlas.neighbours]]`, each `library`,
+the first component of its module names, and `atlas`, the address of its atlas document) or
+asks for the outer ring (`[atlas] outside = true`, or `--outside` in zero configuration). The
+index names it as `atlas_outside`, or why there is none as `atlas_outside_unavailable` (its
+Lean request failed, its facts were not extracted, or it holds more than 20,000 declarations or
+2,000,000 uses, about four times what a public formalisation of 5,625 declarations on Mathlib
+has: 5,409 outside declarations used 515,461 times, 9.4 MB, which added 20 s to a cold index of
+about 1,190 s).
+Without either setting neither key is there and `atlas.json` is as it always is; with one,
+`atlas.json` names the part as `outside` (`"data/atlas-outside.json"`, in the first part of a
+map stored in parts), so that a reader with only a map's address finds it, and differs in
+nothing else. It is derived from the probe's `outside` request, asked in the sessions that index the
+modules when the build asks for it (in sessions of its own only for modules whose index is
+already stored), and kept per module in the facts store.
+
+| Field | Content |
+|---|---|
+| `release`, `rule` | the release of the map it belongs to, and the sentence of what it holds |
+| `scope` | `neighbours` (only the named libraries' declarations) or `all` (with the ring) |
+| `neighbours` | as configured, each `library`, `atlas` (the address, given as the configuration gives it: untrusted until fetched and checked), `package`, `url` and `commit` (the package of the project's `lake-manifest.json` whose sources hold the library's root module, its address and the revision the manifest pins; each null when it cannot be determined: no package or several hold it, or it is a local package with no revision) and `declarations` (how many of its declarations the project uses) |
+| `counts` | `declarations`, `ring` (those on the ring: of libraries not named as neighbours), `uses` (pairs of a project declaration and an outside one), `using` (project declarations that use any) |
+| `kinds`, `modules` | the codes `declarations.kind` and `declarations.module` index |
+| `libraries` | in order, the neighbours first as named, then the others by name: each `name` (the first component of the modules, `Lean core` for `Init`, `Std`, `Lean` and `Lake`), `neighbour`, `size`, `from` (its first number here), `x`, `y`, `apart_x`, `apart_y` (the middle of its arc of the ring in each arrangement, for its name; null for a neighbour) and `modules`, each top-level module (two components) with its `name`, `size`, `from` and the middle of its arc the same way |
+| `declarations` | `name`, `kind`, `module`, and for a ring declaration `x`, `y` (together) and `apart_x`, `apart_y` (apart). The ring lies beyond the map in each arrangement by the largest cluster's extent; each library, and each of its top-level modules, is an arc in this order from the top, anticlockwise, with a gap between libraries (0.06 radians) and a smaller one between modules (0.015), each arc in proportion to its size and none less than 0.05 radians; inside an arc, rows of declarations half a unit apart, outwards. Null for a neighbour's, which its own map places. With the map in parts (above) this part stays one file of its own. Numbered from 0, ordered by library, top-level module, module and name |
+own. Numbered from 0, ordered by library, top-level module, module and name |
+| `used_by` | `offsets`, `targets`, `statement`: for outside declaration `j`, the map's declarations that use it, with 1 where the statement mentions it |
+| `uses` | `offsets`, `targets`, `statement`: for the map's declaration `i` (one entry per declaration of the map), the outside declarations it uses |
+
+An outside declaration is folded as the map folds the project's (`folding.py`): a constructor
+or a recursor stands for its inductive type; an auxiliary recursor, a `noConfusion` or a
+structure's field for the type it was made for; any other constant a reader does not know by
+name (a `match_1`, a `_proof_1`) for its nearest prefix that is one. Its statement, docstring
+and what it uses are not read. A project declaration's `external` count in the map counts the
+constants its own terms mention, so it can differ from its uses here, which count each folded
+declaration once. A neighbour's declarations carry no claim or status of this audit.
+
 ## What changed on the map (`machinechecked/atlas-changes@1`), derived
 
 `data/atlas-changes/<k>.json` of a site (`atlas-changes.schema.json`, written by

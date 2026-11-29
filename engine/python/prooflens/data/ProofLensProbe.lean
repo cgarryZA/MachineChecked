@@ -65,8 +65,8 @@ structure Query where
   facts_nodes : Option Nat := none
   facts_items : Option Nat := none
   /-- The modules whose declarations the module-wide requests (`index`, `moddocs`, `refs`,
-  `atlas`) walk: the session's own, not every project module it imports; all of them if
-  none. -/
+  `atlas`, `outside`) walk: the session's own, not every project module it imports; all of
+  them if none. -/
   walk_modules : Option (Array String) := none
   deriving FromJson, Inhabited
 
@@ -3596,6 +3596,91 @@ def atlasRecords (h : IO.FS.Handle) (roots : Array Name) (statements : Bool)
   emit h (Json.mkObj [("record", "atlas"), ("name", ""), ("errors", Json.arr #[]),
     ("count", toJson count), ("statements", toJson statements)])
 
+/-! ## The map's outer ring: what the project uses from outside it
+
+An `outside` request answers, for every constant declared in the project's libraries, the
+constants outside them its statement and its value mention directly, each as the constant a
+reader knows it by (`outsideOwner`), with its kind, its module and whether the statement
+mentions it: an `atlas-outside` record per project constant that mentions any, then an
+`outside` record with the number of distinct outside constants. Nothing of what those
+constants in turn use is read. The test of which modules are the project's is made once per
+session (`scopeTest`), not once per constant. -/
+
+/-- The nearest prefix of `n` that is a constant a reader knows by name, if any. -/
+partial def outsidePrefix (env : Environment) : Name → Option Name
+  | .str p _ => step p
+  | .num p _ => step p
+  | .anonymous => none
+where
+  step (p : Name) : Option Name :=
+    if p.isAnonymous then none
+    else if env.contains p && userFacing p then some p
+    else outsidePrefix env p
+
+/-- The constant a reader knows an outside constant by, folded as the map folds the project's
+(`folding.py`): a constructor or a recursor stands for its inductive type, an auxiliary
+recursor (`casesOn`, `brecOn`, …), a `noConfusion` or a structure's field for the type it was
+made for, any other
+constant a reader does not know by name (a `match_1`, a `_proof_1`) for its nearest prefix
+that is one, else itself. -/
+partial def outsideOwner (env : Environment) (n : Name) : Name :=
+  match env.find? n with
+  | some (.ctorInfo c) => outsideOwner env c.induct
+  | some (.recInfo _) => if env.contains n.getPrefix then outsideOwner env n.getPrefix else n
+  | _ =>
+    if (isAuxRecursor env n || isNoConfusion env n || (env.getProjectionFnInfo? n).isSome)
+        && env.contains n.getPrefix then
+      outsideOwner env n.getPrefix
+    else if userFacing n then n else (outsidePrefix env n).getD n
+
+def outsideRecords (h : IO.FS.Handle) (roots : Array Name)
+    (walk : Name → Bool := fun _ => true) : MetaM Unit := do
+  let env ← getEnv
+  let inside ← scopeTest roots
+  -- Each distinct outside constant is folded once, and each folded declaration described once
+  -- (its name, kind and module as text): a project mentions a few tens of thousands of
+  -- distinct outside constants, hundreds of thousands of times.
+  let mut owner : Std.HashMap Name Name := {}
+  let mut described : Std.HashMap Name Json := {}
+  for n in ← projectConstants roots walk do
+    let some ci := env.find? n | continue
+    let (st, va) := statementAndValueConsts ci
+    -- Each outside declaration once, with whether the statement mentions it.
+    let mut outs : Array Name := #[]
+    let mut added : Std.HashSet Name := {}
+    let mut inStatement : Std.HashSet Name := {}
+    for (cs, isSt) in [(st, true), (va, false)] do
+      for c in cs do
+        if inside c then continue
+        let o ← match owner[c]? with
+          | some o => pure o
+          | none => do
+            let o := outsideOwner env c
+            owner := owner.insert c o
+            pure o
+        if isSt then inStatement := inStatement.insert o
+        unless added.contains o do
+          added := added.insert o
+          outs := outs.push o
+    if outs.isEmpty then continue
+    let mut entries : Array Json := #[]
+    for o in outs do
+      let d ← match described[o]? with
+        | some d => pure d
+        | none => do
+          let kind := match env.find? o with | some oi => kindOf oi | none => "unknown"
+          let d := Json.arr #[Json.str o.toString, Json.str kind,
+            Json.str (moduleOf env o).toString]
+          described := described.insert o d
+          pure d
+      entries := entries.push (match d with
+        | .arr xs => Json.arr (xs.push (toJson (inStatement.contains o)))
+        | other => other)
+    emit h (Json.mkObj [("record", "atlas-outside"), ("name", n.toString),
+      ("module", (moduleOf env n).toString), ("outside", Json.arr entries)])
+  emit h (Json.mkObj [("record", "outside"), ("name", ""), ("errors", Json.arr #[]),
+    ("count", toJson described.size)])
+
 /-- The constant a type denies and the form of the denial, when the type is `¬ S` or
 `S → False` with `S` a constant; nothing is unfolded. -/
 def deniedConst (ty : Expr) : Option (Name × String) :=
@@ -4074,6 +4159,7 @@ open ProofLensProbe in
               ("errors", toJson #["missing"])])
         | "refs" => refsRecords h roots used walk
         | "atlas" => atlasRecords h roots (r.statements.getD false) walk
+        | "outside" => outsideRecords h roots walk
         | "negations" => negationRecords h roots (r.names.getD #[])
         | "apps" => appsRecords h roots used r.name.toName r.callers
         | _ => pure ())

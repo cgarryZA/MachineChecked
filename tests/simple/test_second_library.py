@@ -1,6 +1,7 @@
 """A project's libraries are each indexed in a session of their own (#840); a session emits
 records for its own modules only (#856). On a synthetic Lake package with a library `Main` of
-40 modules and a library `Examples` of 2 modules that import `Main`."""
+40 modules and a library `Examples` of 2 modules that import `Main`. The index's sessions ask
+the map's outside request too (`outside`), which is module-wide like the others."""
 
 import json
 import shutil
@@ -46,13 +47,13 @@ def index(root, work, monkeypatch):
     def counted(root_, modules, libs, requests, *a, **k):
         recs = real(root_, modules, libs, requests, *a, **k)
         per = Counter(r.get("module") for r in recs
-                      if r.get("record") in ("index", "refs", "atlas-decl"))
+                      if r.get("record") in ("index", "refs", "atlas-decl", "atlas-outside"))
         seen.append((sorted(modules), dict(per)))
         return recs
     monkeypatch.setattr(simple, "run_simple_probe", counted)
     libs = lib_names(root)
     built, unbuilt = simple.built_modules(root, libs)
-    lean = simple.LeanFacts(root, libs, built, unbuilt, work, log=lambda m: None)
+    lean = simple.LeanFacts(root, libs, built, unbuilt, work, log=lambda m: None, outside=True)
     with lean.store.lock(None):
         lean.index(set())
     return seen
@@ -103,7 +104,8 @@ def test_the_store_is_the_same_as_when_every_session_walked_every_module(tmp_pat
     monkeypatch.setattr(simple, "run_simple_probe", everything)
     libs = __import__("prooflens.probe", fromlist=["lib_names"]).lib_names(root)
     built, unbuilt = simple.built_modules(root, libs)
-    lean = simple.LeanFacts(root, libs, built, unbuilt, tmp_path / "old", log=lambda m: None)
+    lean = simple.LeanFacts(root, libs, built, unbuilt, tmp_path / "old", log=lambda m: None,
+                            outside=True)
     with lean.store.lock(None):
         lean.index(set())
     new, old = stored(tmp_path / "new"), stored(tmp_path / "old")
