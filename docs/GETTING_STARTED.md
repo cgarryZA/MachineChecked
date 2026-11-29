@@ -590,6 +590,17 @@ panel at a time, and <kbd>Esc</kbd> closes it:
   chain** are on request.
 - **Clusters** lists the clusters and their sizes, and what is unused by the main results it
   names; choose a cluster to bring it forward.
+- **Spread the clusters apart** (or <kbd>E</kbd>) moves the map from its picture, where clusters
+  that use one another sit close and their branches cross, to an arrangement where every cluster
+  has room; each cluster moves as one piece, and a chosen declaration stays in the middle.
+  Apart, a long thread, or one that ends at a much-used declaration, is fainter. `&view=apart`
+  in the address opens the map apart.
+- **Save the map as a PDF** writes the map as it is now (arrangement, colouring, look and what
+  is highlighted) as a one-page PDF drawn as lines and discs, sharp at any size, with the caption
+  of the presentation view. Its type is in the standard Helvetica and Times faces, which hold
+  Latin characters only: any other character in a name is written as "?". The PDF names the
+  release and the project's commit in its document information. It is not offered where the
+  map is shown inside another page.
 - The last two tools are **Present** and the choice between the night sky and paper.
 - Choose a point to open its card: its docstring and statement, its kind, length, module and
   source at the commit the map was computed from, and what it uses (marking the uses in its
@@ -620,6 +631,24 @@ panel at a time, and <kbd>Esc</kbd> closes it:
 
 The map's code is loaded only when the view opens; a one-file bundle carries it.
 
+The map is shown only with the audit it was built with: its release must be the audit's, and
+the project commit and repository it was made from the audit's (an audit read from elsewhere
+names them in its descriptor). Otherwise the Map view, its table, the presentation view, the PDF
+and `machinechecked image` show no map and say which of the three differs, with both values: a
+status is joined to a declaration by its claim, and a map of another build could put it on a
+declaration this audit never assessed. A map that names no commit, of a project outside Git, is
+shown.
+
+A large map comes in parts. The reader draws it from its first part, which holds the positions
+and the numbers drawn; the names follow in chunks, and a card fetches its own chunk of
+statements; its counts of what a declaration uses and what uses it come from the map's columns.
+Each half of the dependencies is fetched when a list on the card, a highlight, the claim
+colouring or the table first needs it, and the list says so while it loads. Above the map's budget of dependencies, **Every use** is not offered,
+and the panel says why; the tree links and the chosen declaration's dependencies are still
+drawn. A part left from another build (of another release) is refused, and the map says which.
+A test writes a map of 100,000 declarations and a million uses with the engine's writer and
+opens it within 10 seconds.
+
 **Present** (or <kbd>P</kbd>) shows only the map and a caption: the project, its counts of
 declarations and dependencies, and its repository. <kbd>Esc</kbd> leaves. The address keeps it:
 `&present` with the caption, `&present=bare` without. To save that view as a picture for a paper,
@@ -629,6 +658,7 @@ a talk or a README:
 machinechecked build
 machinechecked image --out map.png                      # 3200 × 1800, dark
 machinechecked image --out map.png --theme light --bare --width 1200 --height 675 --scale 1
+machinechecked image --out map.png --view apart          # the clusters spread apart
 ```
 
 `image` opens the last build's map in a headless Chrome or Chromium already on the machine (set
@@ -692,8 +722,31 @@ overlap. Each cluster is turned to point away from the middle of the map by the 
 both, so going from one to the other moves it without changing its shape. One new lemma leaves
 every other cluster where it was, in both, unless its own cluster's extent crosses a step;
 inside its cluster, a new lemma that nothing there uses joins the head and can reshuffle it.
-For 100,000 synthetic declarations with 600,000 uses the map takes about 11 seconds and
-480 MB on one core; for 5,000 declarations, under a second.
+**Size.** Measured on synthetic projects with ten uses per declaration, on one core:
+
+| Declarations | Map built in | Memory | Stored as | Loaded first | In all | Opens in the reader | Reader's memory |
+|---|---|---|---|---|---|---|---|
+| 5,000 | under 1 s | 50 MB | one file | 1.3 MB | 1.4 MB | 2.2 s | 13 MB |
+| 100,000 | 17 s | 580 MB | parts | 5.6 MB | 30 MB | 1.4 s | 49 MB |
+| 250,000 | 100 s | 1.4 GB | parts | 14 MB | 80 MB | not measured | not measured |
+| 500,000 | 7 min | 2.7 GB | parts | 29 MB | 163 MB | no map: above the limit | |
+| 1,000,000 | not measured | | | | | no map: above the limit | |
+
+The reader's times are from opening the Map view to its first drawing, in a headless Chromium
+drawing in software (no graphics card), at 1300 × 860; its memory is the page's JavaScript heap
+with its arrays once the map is open. At 5,000 the map draws every use; at 100,000 its
+million uses are above the budget, so it draws the tree links only, which is why it opens
+sooner. A graphics card draws far faster.
+
+A map of more than 20,000 declarations is stored in parts: the reader loads the positions and
+the numbers it colours by first, a chunk of names or of statements when a card needs it, and
+each half of the dependencies when a list on a card or a highlight first needs it; above
+200,000 dependencies it draws the tree links and the selection's dependencies, not all of them
+at once. Above 250,000
+declarations `view` and `build` write no map, and the index says why (`atlas_unavailable`):
+the exact counts of what each declaration rests on and of what rests on it take time that
+grows with the square of the project's size (n²), while every other step of the map grows in
+proportion to it.
 
 In a Lake project with no paper, `view` and `build` show the map alone. `machinechecked inspect
 --all` prints the same measures from the last build, for scripts and agents

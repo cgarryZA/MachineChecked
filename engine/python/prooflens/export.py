@@ -390,10 +390,11 @@ def public_map(cfg: Config, data: Path, release: str, paper: str | None,
     (`atlas_unavailable`). A map prints every declaration's name, statement and docstring: it is
     published only when every paper publishes its Lean (a declaration's name is Lean text),
     and only in an export of the whole audit, or of its one paper. It is the map the build
-    wrote for this release; its claims are those the export publishes. With `with_changes`
-    (the export carries `changes.json`), the map's comparison with the release before goes with
-    it, naming only the claims the export publishes, or the reason the build gave for having
-    none; the comparisons with older releases stay out of an export."""
+    wrote for this release, with every part of a map stored in parts; its claims are those the
+    export publishes. With `with_changes` (the export carries `changes.json`), the map's
+    comparison with the release before goes with it, naming only the claims the export
+    publishes, or the reason the build gave for having none; the comparisons with older
+    releases stay out of an export."""
     from .util import read_json
     if not all(p.publish.lean for p in cfg.papers):
         return {"atlas_unavailable": NO_LEAN_MAP}
@@ -413,6 +414,19 @@ def public_map(cfg: Config, data: Path, release: str, paper: str | None,
             f"The map of release {release} is not in the working directory: run "
             f"`machinechecked site --release {release}` or build again, then export.")}
     doc = {**doc, "claims": [c for c in doc.get("claims") or [] if c["id"] in claims]}
+    parts = []
+    if doc.get("form") == "split":
+        # A map stored in parts goes with every part, each as the build wrote it.
+        p = doc["parts"]
+        parts = [*p["names"], p["columns"], p["uses"], p["used_by"], *(text.get("files") or [])]
+        try:
+            copies = {path: read_json(site.parent / path) for path in parts}
+        except (OSError, ValueError):
+            return {"atlas_unavailable": (
+                f"The parts of the map of release {release} are not all in the working "
+                f"directory: run `machinechecked site --release {release}`, then export.")}
+        for path, part in copies.items():
+            write_json(data.parent / path, part, indent=None)
     write_json(data / "atlas.json", doc, indent=None)
     write_json(data / "atlas-text.json", text, indent=None)
     keys = {"atlas": "data/atlas.json"}

@@ -378,3 +378,46 @@ def test_a_directory_of_many_small_families_joins_them_to_the_clusters_they_use(
     fams = d["clusters"]["families"]
     assert sorted(k for f in fams for k in f["clusters"]) == list(range(len(C)))
     assert [f["size"] for f in fams] == sorted((f["size"] for f in fams), reverse=True)
+
+
+# -- the split form (#821) -------------------------------------------------------------------
+
+def test_the_split_form_holds_the_same_arrays_in_parts():
+    """Split into chunks of 50, the document a reader loads first holds the drawing columns
+    (both arrangements among them) and no names or edges; joined again, it is the single form,
+    and the text chunks are the text document's arrays, in order."""
+    d, text = doc_of(project(120))
+    first, text_index, parts = atlas.split(d, text, chunk=50)
+    validate(first, "atlas")
+    validate(text_index, "atlas-text")
+    assert first["form"] == "split" and "edges" not in first
+    assert set(first["declarations"]) == set(atlas.DRAWN)
+    assert {"apart_x", "apart_y"} <= set(first["declarations"])
+    assert first["parts"]["chunk"] == 50 and len(first["parts"]["names"]) == 3
+    assert first["edge_budget"]["all_edges_limit"] == atlas.ALL_EDGES_LIMIT
+    assert [parts[p]["from"] for p in first["parts"]["names"]] == [0, 50, 100]
+    assert set(parts[first["parts"]["columns"]]).isdisjoint(first["declarations"])
+    # The direct counts, exactly the differences of the offsets the parts carry.
+    uo, bo = d["edges"]["uses"]["offsets"], d["edges"]["used_by"]["offsets"]
+    assert first["declarations"]["users"] == [bo[i + 1] - bo[i] for i in range(120)]
+    assert parts[first["parts"]["columns"]]["direct_uses"] == [uo[i + 1] - uo[i]
+                                                              for i in range(120)]
+    assert len(first["declarations"]) == 11
+    assert not {"users", "direct_uses"} & set(d["declarations"])
+    assert atlas.joined(first, parts.__getitem__) == d
+    assert all(part["release"] == "r-1" for part in parts.values())
+    stale = {**parts, first["parts"]["uses"]: {**parts[first["parts"]["uses"]], "release": "r-0"}}
+    with pytest.raises(ValueError, match="r-0"):
+        atlas.joined(first, stale.__getitem__)
+    assert text_index["chunk"] == 50 and len(text_index["files"]) == 3
+    for f in ("statement", "statement_cut", "doc"):
+        assert [v for p in text_index["files"] for v in parts[p][f]] == text[f]
+    with pytest.raises(Exception):
+        validate({**first, "edges": d["edges"]}, "atlas")
+    with pytest.raises(Exception):
+        validate({**d, "form": "split"}, "atlas")
+
+
+def test_a_small_project_keeps_the_single_form():
+    d, _ = doc_of(project(120))
+    assert d["form"] == "single" and atlas.joined(d, None) is d

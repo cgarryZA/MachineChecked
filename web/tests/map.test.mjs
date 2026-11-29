@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
+import zlib from "node:zlib";
 import { pathToFileURL } from "node:url";
 import { exposureOf } from "../src/lib/review.js";
 import { writeAtlas } from "./fixtures/make_atlas.mjs";
@@ -237,11 +238,127 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
     await first.click();
     await pg.waitForFunction((n) => document.querySelector(".map-card")?.dataset.decl === n, target);
     assert.match(await pg.evaluate(() => location.hash), new RegExp(`decl=${target.replace(/\./g, "\\.")}`));
+    // The link is pinned to the release, like the reader's other links.
+    assert.ok((await pg.evaluate(() => location.hash)).startsWith(`#/r/${release}/map?`));
     await pg.goBack();
     await pg.waitForFunction(() => document.querySelector(".map-card")?.dataset.decl === "Toy.Acceptance.thm_bound");
     // A name the map does not have opens it with no card.
     await open(pg, "?decl=No.Such.declaration");
     assert.equal(await card(pg).count(), 0);
+  });
+
+  // Records where the map is between its arrangements at every frame until it rests.
+  const recordMove = (pg) => pg.evaluate(() => new Promise((done) => {
+    const s = document.querySelector(".map-canvas").__scene, out = [], t0 = performance.now();
+    const step = () => {
+      out.push({ t: performance.now() - t0, mix: s.mixT, web: s.webShown });
+      if (performance.now() - t0 > 4000 || (out.length > 3 && !s.anim)) done(out); else requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  }));
+
+  await check("E moves the map between its two arrangements, each cluster as one piece", 1300, async (pg) => {
+    await open(pg);
+    const tool = pg.getByRole("button", { name: "Spread the clusters apart" });
+    assert.equal(await tool.getAttribute("aria-pressed"), "false");
+    assert.equal(await scene(pg, (s) => s.mixT), 0);
+    const rec = recordMove(pg);
+    await pg.keyboard.press("e");
+    // A frame in the middle: every declaration is the same share of the way, so each cluster
+    // has moved as one piece.
+    await pg.waitForFunction(() => { const m = document.querySelector(".map-canvas").__scene.mixT; return m > 0.3 && m < 0.7; });
+    const mid = await scene(pg, (s) => {
+      const [a, b] = s.A.at, m = s.mixT;
+      let worst = 0;
+      for (let i = 0; i < s.A.n; i++) worst = Math.max(worst, Math.abs(s.X[i] - (a.x[i] + (b.x[i] - a.x[i]) * m)), Math.abs(s.Y[i] - (a.y[i] + (b.y[i] - a.y[i]) * m)));
+      return { m, worst };
+    });
+    assert.ok(mid.worst < 1e-3, JSON.stringify(mid));
+    const frames = await rec;
+    // Its start, its middle and its end, on one clock of about 1.3 seconds.
+    assert.ok(frames[0].mix < 0.1, "starts together: " + frames[0].mix);
+    assert.ok(frames.some((f) => f.mix > 0.2 && f.mix < 0.8), "passes through the middle");
+    assert.ok(frames.every((f, k) => !k || f.mix >= frames[k - 1].mix), "moves one way: " + frames.map((f) => f.mix.toFixed(3)).join(" "));
+    assert.ok(frames.some((f) => f.web === 0), "the threads between clusters fade out on the way");
+    const end = frames[frames.length - 1];
+    assert.equal(end.mix, 1);
+    assert.equal(end.web, 1);
+    assert.ok(end.t > 1000 && end.t < 2500, "takes about 1.3 s: " + end.t);
+    // Apart, every declaration is where the atlas document puts it.
+    const [x, y] = await scene(pg, (s, k) => [s.X[k], s.Y[k]], thmBound);
+    assert.ok(Math.abs(x - atlas.declarations.apart_x[thmBound]) < 1e-4 && Math.abs(y - atlas.declarations.apart_y[thmBound]) < 1e-4);
+    assert.equal(await scene(pg, (s, k) => s.pick(...s.toScreen(k)), thmBound), thmBound);
+    const back = pg.getByRole("button", { name: "Bring the clusters together" });
+    assert.equal(await back.getAttribute("aria-pressed"), "true");
+    assert.match(await pg.evaluate(() => location.hash), /[?&]view=apart/);
+    await back.click();
+    await pg.waitForFunction(() => { const s = document.querySelector(".map-canvas").__scene; return s.mixT === 0 && !s.anim; });
+    assert.doesNotMatch(await pg.evaluate(() => location.hash), /view=apart/);
+  });
+
+  // The PDF the page writes, read back with pdf.js (the reader's own PDF renderer).
+  const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  const fmtN = (v) => Number(v).toLocaleString("en-US");
+  for (const look of ["dark", "light"]) for (const view of ["together", "apart"]) {
+    await check(`the map saves itself as a one-page PDF, ${look}, ${view}`, 1300, async (pg) => {
+      await open(pg, `?theme=${look}${view === "apart" ? "&view=apart" : ""}&decl=Toy.Acceptance.thm_bound&hl=uses`);
+      await card(pg).waitFor();
+      const [dl] = await Promise.all([pg.waitForEvent("download"), pg.getByRole("button", { name: "Save the map as a PDF" }).click()]);
+      const slug = atlas.project.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+      assert.equal(dl.suggestedFilename(), `${slug}-atlas${view === "apart" ? "-apart" : ""}${look === "light" ? "-light" : ""}.pdf`);
+      const bytes = fs.readFileSync(await dl.path());
+      assert.equal(bytes.toString("latin1", 0, 8), "%PDF-1.4");
+      assert.match(bytes.toString("latin1"), /\/Filter \/FlateDecode/, "one compressed content stream");
+      const doc = await pdfjs.getDocument({ data: new Uint8Array(bytes), isEvalSupported: false, verbosity: 0 }).promise;
+      assert.equal(doc.numPages, 1);
+      const page = await doc.getPage(1);
+      // The page is the map of that arrangement at 8 points to a unit, with room for the caption.
+      const D = atlas.declarations, xs = view === "apart" ? D.apart_x : D.x, ys = view === "apart" ? D.apart_y : D.y;
+      const w = Math.ceil((Math.max(...xs) - Math.min(...xs)) * 8 + 120), h = Math.ceil((Math.max(...ys) - Math.min(...ys)) * 8 + 164);
+      // (Wider when the caption is wider than the map.)
+      assert.ok(page.view[2] >= w - 1 && Math.abs(page.view[3] - h) <= 1, `${page.view} against ${w} × ${h}`);
+      const items = (await page.getTextContent()).items;
+      for (const t of items) assert.ok(t.transform[4] >= 0 && t.transform[4] + t.width <= page.view[2] + 0.5, `on the page: ${t.str}`);
+      // Spaced capitals come back a letter at a time: the text is compared without its spaces.
+      const words = (await page.getTextContent()).items.map((t) => t.str).join("").replace(/\s+/g, "");
+      assert.ok(words.includes(atlas.project.name.replace(/\s+/g, "")), words);
+      assert.ok(words.includes(`${fmtN(atlas.counts.declarations)}DECLARATIONS·${fmtN(atlas.counts.dependencies)}DEPENDENCIES`), words);
+      const { info } = await doc.getMetadata();
+      assert.equal(info.Custom?.MachineCheckedRelease, release);
+      if (atlas.project.commit) assert.equal(info.Custom?.MachineCheckedCommit, atlas.project.commit);
+      // In the dark look the light of the main results' glow adds up (Screen); on paper it does not.
+      const at = bytes.indexOf("stream\n") + 7, length = +/\/Length (\d+)/.exec(bytes.toString("latin1"))[1];
+      const raw = zlib.inflateSync(bytes.subarray(at, at + length)).toString("latin1");
+      assert.equal(/\/BM \/Screen/.test(bytes.toString("latin1")), look === "dark");
+      assert.match(raw, /\/Bg sh/, "the ground is a radial shading");
+      await doc.destroy();
+    });
+  }
+
+  await check("the PDF is not offered where the map is shown inside another page", 1300, async (pg) => {
+    await pg.setContent(`<iframe src="${mapHref()}" style="width:1200px;height:800px"></iframe>`);
+    const f = pg.frames().find((x) => x !== pg.mainFrame());
+    await f.waitForFunction(() => document.querySelector(".map-canvas")?.__scene);
+    assert.equal(await f.locator(".pdf-btn").count(), 0);
+    await open(pg);
+    assert.equal(await pg.locator(".pdf-btn").count(), 1);
+  });
+
+  await check("?view=apart opens the map apart, and a chosen declaration stays in the middle as it moves", 1300, async (pg) => {
+    await open(pg, "?view=apart");
+    assert.equal(await scene(pg, (s) => s.mixT), 1);
+    await open(pg, "?decl=Toy.Acceptance.thm_bound&view=apart");
+    await card(pg).waitFor();
+    const rest = () => pg.waitForFunction(() => !document.querySelector(".map-canvas").__scene.anim);
+    await rest();
+    const before = await scene(pg, (s, k) => [s.toScreen(k), s.view.scale / s.base], thmBound);
+    await pg.keyboard.press("e");
+    await pg.waitForFunction(() => document.querySelector(".map-canvas").__scene.mixT === 0);
+    await rest();
+    const after = await scene(pg, (s, k) => [s.toScreen(k), s.view.scale / s.base], thmBound);
+    assert.ok(Math.hypot(after[0][0] - before[0][0], after[0][1] - before[0][1]) < 2, JSON.stringify([before, after]));
+    assert.ok(Math.abs(after[1] - before[1]) < 1e-6, "at the closeness it had");
+    assert.equal(await card(pg).getAttribute("data-decl"), "Toy.Acceptance.thm_bound");
   });
 
   await check("while the map is open the reader's header takes its look, and leaving gives the theme back", 1300, async (pg) => {
@@ -704,7 +821,7 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
     await card(pg).waitFor({ state: "detached" });
   });
 
-  await check("with reduced motion the map jumps to a declaration instead of flying", 1300, async (pg) => {
+  await check("with reduced motion the map jumps to a declaration, and between its arrangements, instead of moving", 1300, async (pg) => {
     await pg.emulateMedia({ reducedMotion: "reduce" });
     await open(pg);
     const box = await findBox(pg);
@@ -717,6 +834,11 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
     assert.deepEqual(await scene(pg, (s) => ({ ...s.view })), a, "no motion after the jump");
     const [x, y] = await scene(pg, (s, n) => s.toScreen(s.A.find(n)), "Toy.triangle");
     assert.ok(x > 0 && y > 0, "it is in view");
+    // Spreading the clusters apart is a jump too.
+    await pg.getByRole("button", { name: "Spread the clusters apart" }).click();
+    assert.equal(await scene(pg, (s) => s.mixT), 1);
+    await frames(pg, 3);
+    assert.equal(await scene(pg, (s) => s.anim), 0);
   });
 
   // A one-file bundle opened from disk: the map's code comes from the page itself.
@@ -783,6 +905,19 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
     assert.equal(text["machinechecked:release"], release);
     assert.equal(text["machinechecked:commit"], atlas.project.commit);
     assert.equal(text.Description, CAPTION, "the caption's counts are the atlas's");
+    // The look asked for is the one drawn: the first pixel of the first row is the ground.
+    const corner = (file) => {
+      const b = fs.readFileSync(file), idat = [];
+      for (let at = 8; at < b.length;) { const n = b.readUInt32BE(at); if (b.toString("latin1", at + 4, at + 8) === "IDAT") idat.push(b.subarray(at + 8, at + 8 + n)); at += 12 + n; }
+      const raw = zlib.inflateSync(Buffer.concat(idat));
+      return (raw[1] + raw[2] + raw[3]) / 3;
+    };
+    assert.ok(corner(out) > 200, "light: " + corner(out));
+    const apartOut = path.join(root, `${dir}-map-apart.png`);
+    const apartMade = spawnSync(python, ["-m", "prooflens", "image", "--site", path.join(root, dir), "--out", apartOut,
+      "--width", "800", "--height", "450", "--scale", "1", "--view", "apart"], { encoding: "utf8", env: { ...process.env, CHROMIUM: browserPath } });
+    assert.equal(apartMade.status, 0, apartMade.stderr);
+    assert.ok(corner(apartOut) < 40, "dark: " + corner(apartOut));
     // Without a browser, it says what it needs and makes no picture.
     const none = spawnSync(python, ["-m", "prooflens", "image", "--site", path.join(root, dir), "--out", out + ".none.png"],
       { encoding: "utf8", env: { ...process.env, CHROMIUM: path.join(root, "no-such-browser") } });
@@ -803,6 +938,239 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
     assert.equal(await pg.getByRole("link", { name: "Map", exact: true }).count(), 0);
     await pg.goto(`${origin}/${dir}-none/#/r/${release}/map`);
     await pg.getByText(index.atlas_unavailable).waitFor();
+  });
+
+  // ---- a map that is not this audit's (#845) ----------------------------------------------
+  const otherMap = (name, change) => {
+    const to = path.join(root, `${dir}-${name}`);
+    fs.cpSync(path.join(root, dir), to, { recursive: true });
+    const f = path.join(to, "data/atlas.json"), doc = JSON.parse(fs.readFileSync(f, "utf8"));
+    fs.writeFileSync(f, JSON.stringify(change(doc)));
+    return to;
+  };
+  const shortCommit = atlas.project.commit.slice(0, 7);
+  for (const [name, change, said] of [
+    ["release", (d) => ({ ...d, release: "r-another-build" }), `This map was made for another release (r-another-build) than this audit (${release}), so it is not shown.`],
+    ["commit", (d) => ({ ...d, project: { ...d.project, commit: "def5678".padEnd(40, "0") } }), `This map was made from another commit of the project (def5678) than this audit (${shortCommit}), so it is not shown.`],
+    ["repository", (d) => ({ ...d, project: { ...d.project, repository: "someone/else" } }), "This map was made from another repository (someone/else) than this audit (example/toy), so it is not shown."],
+  ]) {
+    await check(`a map made from another ${name} than the audit's is not shown, and the reader says why`, 1300, async (pg) => {
+      const site = otherMap(`other-${name}`, change);
+      const at = `${origin}/${path.basename(site)}/#/r/${release}`;
+      for (const q of ["", "?as=table", "?present", "?decl=Toy.Acceptance.thm_bound"]) {
+        await pg.goto("about:blank");
+        await pg.goto(`${at}/map${q}`);
+        const alert = pg.locator("[data-map-refused]");
+        await alert.waitFor();
+        assert.equal(await alert.getAttribute("role"), "alert");
+        assert.equal((await alert.textContent()).trim(), said);
+        if (name === "commit") assert.match(said, /another (project )?commit/);
+        assert.equal(await pg.locator(".map-canvas, .table-pane, .map-card").count(), 0, q);
+        assert.equal(await pg.getByRole("button", { name: "Save the map as a PDF" }).count(), 0);
+      }
+      // The Map button stays, and the rest of the audit works.
+      await pg.goto(`${at}/read/T/${encodeURIComponent("T:thm:bound")}`);
+      await pg.waitForSelector(".claim-view h1");
+      assert.equal(await pg.getByRole("link", { name: "Map", exact: true }).count(), 1);
+      // The image command refuses it too, with the same words, and saves nothing.
+      const out = path.join(root, `${name}-refused.png`);
+      const made = spawnSync(python, ["-m", "prooflens", "image", "--site", site, "--out", out], { encoding: "utf8", env: { ...process.env, CHROMIUM: browserPath } });
+      assert.equal(made.status, 2);
+      assert.ok(made.stderr.includes(said), made.stderr);
+      assert.ok(!fs.existsSync(out));
+    });
+  }
+
+  await check("read from elsewhere, an audit's descriptor decides whose map it is", 1300, async (pg) => {
+    const site = otherMap("descriptor", (d) => d);
+    const desc = JSON.parse(fs.readFileSync(path.join(site, "audit.json"), "utf8"));
+    fs.writeFileSync(path.join(site, "audit.json"), JSON.stringify({ ...desc, release, formalisation: { repository: "example/toy", commit: "abc1234".padEnd(40, "0") } }));
+    await pg.goto(`${origin}/toy/?audit=${encodeURIComponent(`${origin}/${path.basename(site)}/`)}#/r/${release}/map`);
+    const alert = pg.locator("[data-map-refused]");
+    await alert.waitFor();
+    assert.equal((await alert.textContent()).trim(), `This map was made from another commit of the project (${shortCommit}) than this audit (abc1234), so it is not shown.`);
+    assert.equal(await pg.locator(".map-canvas").count(), 0);
+  });
+
+  await check("a map that names no commit, of a project outside Git, is drawn", 1300, async (pg) => {
+    const site = otherMap("no-commit", (d) => ({ ...d, project: { ...d.project, commit: null } }));
+    await pg.goto(`${origin}/${path.basename(site)}/#/r/${release}/map`);
+    await pg.waitForSelector(".map-canvas[data-drawn]");
+    assert.equal(await pg.locator("[data-map-refused]").count(), 0);
+  });
+
+  // ---- a map stored in parts (the split form) ----------------------------------------------
+  // Written by the engine's own writer (fixtures/split_site.py: `atlas.document`, then
+  // `atlas.split`) from a seeded synthetic project, into a copy of the toy's site. `stale`
+  // names parts to rewrite as if left from another build.
+  const splitSite = (name, { declarations, uses = 3, chunk = 4096, seed = 7, stale = [], from = dir }) => {
+    const to = path.join(root, `${dir}-${name}`);
+    fs.cpSync(path.join(root, from), to, { recursive: true });
+    const made = spawnSync(python, [new URL("./fixtures/split_site.py", import.meta.url).pathname, to, String(declarations), String(uses), String(chunk), String(seed)],
+      { encoding: "utf8", env: process.env, maxBuffer: 1 << 26 });
+    assert.equal(made.status, 0, made.stderr);
+    for (const p of stale) {
+      const f = path.join(to, p), part = JSON.parse(fs.readFileSync(f, "utf8"));
+      fs.writeFileSync(f, JSON.stringify({ ...part, release: "r-another-build" }));
+    }
+    const read = (p) => JSON.parse(fs.readFileSync(path.join(to, p), "utf8"));
+    const first = read("data/atlas.json");
+    const names = first.parts.names.flatMap((p) => read(p).name);
+    return { first, made: JSON.parse(made.stdout), atlas: { ...first, declarations: { ...first.declarations, name: names } } };
+  };
+  const SMALL = splitSite("split-small", { declarations: 48, chunk: 7 });
+  const smallHref = (q = "") => `${origin}/${dir}-split-small/#/r/${release}/map${q}`;
+  const smallStar = SMALL.atlas.main_results.star;
+
+  await check("a map in parts is drawn, named, searched and opened like a map in one file", 1300, async (pg) => {
+    const asked = [];
+    pg.on("request", (r) => asked.push(new URL(r.url()).pathname));
+    await pg.goto(smallHref());
+    await pg.waitForSelector(".map-canvas[data-drawn]");
+    // The names arrive in chunks, and the main result is named on the map.
+    await pg.locator(".l-star").filter({ hasText: SMALL.atlas.declarations.name[smallStar].split(".").pop() }).waitFor();
+    assert.equal(asked.filter((u) => u.includes("/data/atlas/names/")).length, SMALL.first.parts.names.length);
+    // Within the edge budget every use is drawn.
+    await panel(pg, "Colours and layers");
+    assert.equal(await pg.getByLabel("Every use").isDisabled(), false);
+    await pg.waitForFunction(() => document.querySelector(".map-canvas").__scene.webPairs.length > 0);
+    // Search, and the card with its statement and what it uses.
+    const sought = SMALL.atlas.declarations.name[47];
+    const box = await findBox(pg);
+    await box.fill(sought);
+    await box.press("Enter");
+    await card(pg).waitFor();
+    assert.equal(await card(pg).getAttribute("data-decl"), sought);
+    await card(pg).locator("pre.statement").waitFor();
+    // A link, the table, and the presentation view.
+    // A link to a declaration in the last chunk of names.
+    const last = SMALL.atlas.declarations.name[44];
+    await pg.goto(smallHref(`?decl=${encodeURIComponent(last)}`));
+    await pg.waitForFunction((n) => document.querySelector(".map-card")?.dataset.decl === n, last);
+    await pg.getByRole("button", { name: "Show as a table", exact: true }).click();
+    await pg.locator(".table-pane tbody tr").first().waitFor();
+    assert.ok(await pg.locator(".table-pane tbody tr").count() > 0);
+    await pg.goto("about:blank");
+    await pg.goto(smallHref("?present"));
+    await pg.waitForSelector(".map-canvas[data-drawn]");
+    assert.match(await pg.locator("[data-caption]").textContent(), new RegExp(`${SMALL.atlas.counts.declarations} declarations`));
+  });
+
+  await check("a map in parts saves itself as a PDF, its main results named", 1300, async (pg) => {
+    await pg.goto(smallHref());
+    await pg.waitForSelector(".map-canvas[data-drawn]");
+    const [dl] = await Promise.all([pg.waitForEvent("download"), pg.getByRole("button", { name: "Save the map as a PDF" }).click()]);
+    const doc = await pdfjs.getDocument({ data: new Uint8Array(fs.readFileSync(await dl.path())), isEvalSupported: false, verbosity: 0 }).promise;
+    assert.equal(doc.numPages, 1);
+    const words = (await (await doc.getPage(1)).getTextContent()).items.map((t) => t.str).join("").replace(/\s+/g, "");
+    assert.ok(words.includes(SMALL.atlas.declarations.name[smallStar].split(".").pop()), words);
+    await doc.destroy();
+  });
+
+  await check("a part left from another build is refused, and the map says why", 1300, async (pg) => {
+    splitSite("split-stale", { declarations: 48, chunk: 7, stale: ["data/atlas/names/1.json"] });
+    await pg.goto(`${origin}/${dir}-split-stale/#/r/${release}/map`);
+    await pg.waitForSelector(".map-canvas[data-drawn]");
+    const alert = pg.locator(".part-error[role=alert]");
+    await alert.waitFor();
+    const said = await alert.textContent();
+    assert.match(said, /data\/atlas\/names\/1\.json/);
+    assert.match(said, new RegExp(`release r-another-build, not to this map's release ${release}`));
+    assert.match(said, /left from another build/);
+  });
+
+  await check("in an independent review a map in parts is not fetched, not one part, until every unit has a verdict", 1300, async (pg) => {
+    const site = splitSite("review-split", { declarations: 48, chunk: 7, from: reviewDir });
+    const base = `${origin}/${dir}-review-split/`;
+    await keepWork(pg, reviewWork(["T:thm:bound"]));
+    const asked = [];
+    pg.on("request", (r) => asked.push(new URL(r.url()).pathname));
+    await pg.goto(`${base}#/r/${release}/map`);
+    await pg.locator("[data-map-closed]").waitFor();
+    await pg.waitForLoadState("networkidle");
+    const mapped = () => asked.filter((u) => /\/data\/atlas(-text)?\.json$|\/data\/atlas\//.test(u));
+    assert.deepEqual(mapped(), [], "nothing of the map before the queue is done");
+    // With a verdict for every unit, the map opens and its parts are fetched.
+    await pg.evaluate((w) => localStorage.setItem("prooflens-review:toy-paper", w), JSON.stringify(reviewWork(["T:thm:bound", "T:thm:even-add"])));
+    await pg.reload();
+    await pg.waitForSelector(".map-canvas[data-drawn]");
+    await pg.locator(".l-star").waitFor();
+    assert.ok(mapped().some((u) => u.endsWith("/data/atlas.json")));
+    assert.equal(mapped().filter((u) => u.includes("/data/atlas/names/")).length, site.first.parts.names.length);
+  });
+
+  await check("on a map in parts the keyboard alone reaches a declaration from the table and opens its card", 1300, async (pg) => {
+    const asked = [];
+    pg.on("request", (r) => asked.push(new URL(r.url()).pathname));
+    await pg.goto(smallHref("?as=table"));
+    await pg.locator(".map-table").waitFor();
+    // One that something uses, out of the first chunk.
+    const k = SMALL.first.declarations.users.findIndex((u, j) => j >= 14 && u > 0 && u < 10);
+    const sought = SMALL.atlas.declarations.name[k], short = sought.split(".").pop();
+    await tabTo(pg, (e) => e.placeholder === "Part of a name");
+    await pg.keyboard.type(sought);
+    await tabTo(pg, (e, n) => e.tagName === "A" && e.closest("tr")?.dataset.decl === n, sought);
+    await pg.keyboard.press("Enter");
+    await pg.waitForFunction((s) => document.activeElement?.matches(".map-card h2") && document.activeElement.textContent === s, short);
+    // Its chunk of names, and its own chunk of statements, were fetched.
+    assert.ok(asked.some((u) => u.endsWith(`/data/atlas/names/${Math.floor(k / 7)}.json`)));
+    assert.ok(asked.some((u) => u.endsWith(`/data/atlas/text/${Math.floor(k / 7)}.json`)));
+    await card(pg).locator("pre.statement").waitFor();
+    // What uses it, by keyboard too.
+    const users = SMALL.first.declarations.users[k];
+    {
+      await tabTo(pg, (e) => e.dataset?.act === "users");
+      await pg.keyboard.press("Enter");
+      assert.equal(await card(pg).locator("[data-list=users] a").count(), users);
+    }
+  });
+
+  // 100,000 declarations, written by the engine from a seeded project with ten uses each (never
+  // committed): their dependencies are above the budget for drawing every one at once.
+  const BIG = splitSite("split-big", { declarations: 100000, uses: 10, seed: 11 });
+  console.log(`the engine wrote 100,000 declarations in parts: ${BIG.made.seconds} s, ${BIG.made.peak_MB} MB at most`);
+  assert.ok(BIG.first.counts.dependencies > BIG.first.edge_budget.all_edges_limit, "above the budget");
+  const OPENS_WITHIN = 10000;
+  await check(`a map of 100,000 declarations in parts opens within ${OPENS_WITHIN / 1000} s, and a card fetches one chunk of statements and no dependency`, 1300, async (pg) => {
+    const asked = [];
+    pg.on("request", (r) => asked.push(new URL(r.url()).pathname));
+    const t0 = Date.now();
+    await pg.goto(`${origin}/${dir}-split-big/#/r/${release}/map`);
+    await pg.waitForSelector(".map-canvas[data-drawn]", { timeout: OPENS_WITHIN });
+    const opened = Date.now() - t0;
+    assert.ok(opened < OPENS_WITHIN, `opened in ${opened} ms`);
+    // Above the budget, every use is refused with the reason, and no dependency is fetched yet.
+    await panel(pg, "Colours and layers");
+    assert.equal(await pg.getByLabel("Every use").isDisabled(), true);
+    assert.equal((await pg.locator("[data-edge-budget]").textContent()).trim(), BIG.first.edge_budget.reason);
+    assert.ok(!asked.some((u) => /\/data\/atlas\/(uses|used-by)\.json$/.test(u)), "no dependency before it is needed");
+    assert.ok(!asked.some((u) => u.includes("/data/atlas/text/")), "no statement before a card");
+    // Choosing a declaration fetches exactly one chunk of statements: its own.
+    await pg.keyboard.press("Escape");
+    const [i, x, y] = await scene(pg, (s) => {
+      const c = s.inView().filter((j) => s.A.usedByCount[j] > 0 && s.A.usedByCount[j] < 400), k = c[Math.floor(c.length / 2)], [px, py] = s.toScreen(k);
+      return [s.pick(px, py), px, py];
+    });
+    const before = asked.length, box = await pg.locator(".map-canvas").boundingBox();
+    await pg.mouse.click(box.x + x, box.y + y);
+    await card(pg).waitFor({ timeout: 20000 });
+    assert.equal(await card(pg).getAttribute("data-decl"), BIG.atlas.declarations.name[i]);
+    const texts = asked.slice(before).filter((u) => u.includes("/data/atlas/text/"));
+    assert.deepEqual(texts.map((u) => u.split("/").pop()), [`${Math.floor(i / 4096)}.json`]);
+    // The card fetches no dependency: its counts come from the map's columns.
+    const deps = () => asked.filter((u) => /\/data\/atlas\/(uses|used-by)\.json$/.test(u)).map((u) => u.split("/").pop());
+    assert.deepEqual(deps(), []);
+    const users = BIG.first.declarations.users[i];
+    assert.equal((await card(pg).locator("[data-act=users] em").textContent()).trim(), users ? users.toLocaleString("en-US") : "none");
+    // Opening what uses it fetches that half of the dependencies, once, and lists them.
+    assert.ok(users > 0, "a declaration something uses");
+    {
+      await card(pg).locator("[data-act=users]").click();
+      await card(pg).locator("[data-list=users] li").first().waitFor({ timeout: 20000 });
+      assert.equal(await card(pg).locator("[data-list=users] li").count(), Math.min(users, 400));
+      assert.deepEqual(deps(), ["used-by.json"]);
+      await pg.waitForFunction(() => document.querySelector(".map-canvas").__scene.state.highlight?.nodes?.length);
+    }
   });
 }
 
@@ -845,6 +1213,30 @@ export async function toyMapTests({ check, origin, root, reader }) {
     await pg.waitForFunction((n) => document.querySelector(".map-card")?.dataset.decl === n && document.querySelector(".map-card .statement"), N[want]);
     assert.equal(await card(pg).locator(".statement").textContent(), text.statement[want]);
     assert.deepEqual(outside, []);
+  });
+
+  await check("at 400 px wide the middle of the toy example's own map is not burnt out", 400, async (pg) => {
+    await pg.goto(`${base}/map?present=bare&theme=dark`);
+    await pg.waitForSelector(".map-canvas[data-drawn]");
+    await pg.addStyleTag({ content: ".map-labels{display:none!important}" });
+    await pg.waitForTimeout(500);
+    const png = await pg.screenshot();
+    const got = await pg.evaluate(async (b64) => {
+      const img = new Image(); img.src = "data:image/png;base64," + b64; await img.decode();
+      const c = document.createElement("canvas"); c.width = img.width; c.height = img.height;
+      const x = c.getContext("2d"); x.drawImage(img, 0, 0);
+      // The middle third of the picture, each way: its share of white; and the brightest pixel
+      // of the whole, to show the map is drawn.
+      const lum = (d, k) => 0.2126 * d[k] + 0.7152 * d[k + 1] + 0.0722 * d[k + 2];
+      const w = Math.floor(c.width / 3), h = Math.floor(c.height / 3), mid = x.getImageData(w, h, w, h).data;
+      const all = x.getImageData(0, 0, c.width, c.height).data;
+      let peak = 0, white = 0;
+      for (let k = 0; k < all.length; k += 4) peak = Math.max(peak, lum(all, k));
+      for (let k = 0; k < mid.length; k += 4) if (lum(mid, k) > 250) white++;
+      return { peak, white: white / (mid.length / 4) };
+    }, png.toString("base64"));
+    assert.ok(got.white < 0.002, `burnt out: ${JSON.stringify(got)}`);
+    assert.ok(got.peak > 20, `something is drawn: ${JSON.stringify(got)}`);
   });
 
   await check("on the toy example's own map, a status is exactly the one the claim's page shows", 1300, async (pg) => {

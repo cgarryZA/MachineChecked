@@ -185,6 +185,28 @@ class _Pipe:
                 pass
 
 
+def map_mismatch(atlas: dict, index: dict, descriptor: dict | None = None) -> str | None:
+    """Why the map is not the site's own, in the reader's words (`web/src/lib/map/atlas.js`,
+    `mapMismatch`), or None: its release must be the index's, and the project commit and
+    repository it was made from those of the audit (its descriptor, when the site has one, else
+    the index). A map that names no commit is drawn."""
+    audit = (descriptor or {}).get("formalisation") or index.get("project") or {}
+    mine = atlas.get("project") or {}
+    if atlas.get("release") != index.get("release"):
+        return (f"This map was made for another release ({atlas.get('release') or 'none'}) than "
+                f"this audit ({index.get('release') or 'none'}), so it is not shown.")
+    a, b = (mine.get("commit") or ""), (audit.get("commit") or "")
+    if a and not (len(a) >= 7 and len(b) >= 7 and (a.lower().startswith(b.lower())
+                                                   or b.lower().startswith(a.lower()))):
+        return (f"This map was made from another commit of the project ({a[:7]}) than this audit "
+                f"({b[:7] or 'none'}), so it is not shown.")
+    if mine.get("repository") and \
+            str(mine["repository"]).lower() != str(audit.get("repository") or "").lower():
+        return (f"This map was made from another repository ({mine['repository']}) than this "
+                f"audit ({audit.get('repository') or 'none'}), so it is not shown.")
+    return None
+
+
 def why_it_stopped(written: str) -> str:
     """Why the browser stopped, in plain words, from what it wrote: its own fatal line when it
     wrote one (a crash dump follows it, which says nothing to a reader), else its first lines."""
@@ -251,7 +273,7 @@ def png_size(png: bytes) -> tuple[int, int]:
 
 
 def map_image(site: Path, out: Path, width: int = 1600, height: int = 900, scale: float = 2,
-              theme: str = "dark", bare: bool = False, timeout: float = 60) -> dict:
+              theme: str = "dark", bare: bool = False, timeout: float = 60, view: str = "together") -> dict:
     """Writes the site's map as a PNG of `width` × `height` CSS pixels at `scale` device pixels
     each. Returns the image's facts."""
     index = json.loads((site / "data" / "index.json").read_text(encoding="utf-8"))
@@ -259,6 +281,12 @@ def map_image(site: Path, out: Path, width: int = 1600, height: int = 900, scale
         raise MapImageError(index.get("atlas_unavailable") or "this site has no map: build it with "
                             "the Lean project built")
     atlas = json.loads((site / index["atlas"]).read_text(encoding="utf-8"))
+    descriptor = None
+    if (site / "audit.json").is_file():
+        descriptor = json.loads((site / "audit.json").read_text(encoding="utf-8"))
+    why = map_mismatch(atlas, index, descriptor)
+    if why:
+        raise MapImageError(why)
     if sys.platform == "win32":
         raise MapImageError("the map image is made on Linux or macOS; on Windows, open the Map "
                             "view, press P and take a screenshot")
@@ -268,7 +296,7 @@ def map_image(site: Path, out: Path, width: int = 1600, height: int = 900, scale
     handler = functools.partial(_Quiet, directory=str(site))
     httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
-    present = "present=bare" if bare else "present"
+    present = ("present=bare" if bare else "present") + f"&theme={theme}" + ("&view=apart" if view == "apart" else "")
     origin = f"http://127.0.0.1:{httpd.server_address[1]}"
     url = f"{origin}/#/r/{index['release']}/map?{present}"
     with tempfile.TemporaryDirectory(prefix="mc-map-image-") as profile:

@@ -5,6 +5,7 @@ stand-in). The picture itself is made and checked by the reader's browser tests
 
 import json
 import os
+import re
 import struct
 import sys
 import zlib
@@ -30,7 +31,7 @@ def site(tmp_path, atlas=True):
     index = {"release": "r-0001", "papers": [], "claims": []}
     if atlas:
         index["atlas"] = "data/atlas.json"
-        (d / "atlas.json").write_text(json.dumps({"schema": "machinechecked/atlas@1", "project": {"name": "toy"}}))
+        (d / "atlas.json").write_text(json.dumps({"schema": "machinechecked/atlas@1", "release": "r-0001", "project": {"name": "toy"}}))
     else:
         index["atlas_unavailable"] = "This audit does not publish its Lean, so it has no map."
     (d / "index.json").write_text(json.dumps(index))
@@ -204,3 +205,46 @@ def test_a_crash_is_reported_by_its_fatal_line_not_its_stack_trace():
     assert said.startswith("Trace/breakpoint trap Received signal 6")
     assert "dx:" not in said and "end of stack trace" not in said
     assert why_it_stopped("") == "it gave no reason"
+
+
+def test_the_image_command_needs_nothing_beyond_the_standard_library():
+    """It adds no dependency to an ordinary install: the module imports only the standard
+    library (the browser is found on the machine)."""
+    import ast
+    import prooflens.mapimage as m
+    tree = ast.parse(Path(m.__file__).read_text(encoding="utf-8"))
+    names = {a.name.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
+    names |= {n.module.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module and not n.level}
+    assert names - {"__future__"} <= set(sys.stdlib_module_names), names - set(sys.stdlib_module_names)
+
+
+@pytest.mark.parametrize("change, said", [
+    ({"release": "r-9999"}, "another release (r-9999) than this audit (r-0001)"),
+    ({"project": {"name": "toy", "commit": "def5678" + "0" * 33}}, "another commit of the project (def5678) than this audit (abc1234)"),
+    ({"project": {"name": "toy", "commit": "abc1234" + "0" * 33, "repository": "someone/else"}},
+     "another repository (someone/else) than this audit (example/toy)"),
+])
+def test_a_map_that_is_not_the_sites_own_is_refused_with_the_reason(tmp_path, monkeypatch, capsys, change, said):
+    s = site(tmp_path)
+    index = json.loads((s / "data" / "index.json").read_text())
+    index["project"] = {"name": "toy", "commit": "abc1234" + "0" * 33, "repository": "example/toy"}
+    (s / "data" / "index.json").write_text(json.dumps(index))
+    atlas_doc = {"schema": "machinechecked/atlas@1", "release": "r-0001",
+                 "project": {"name": "toy", "commit": "abc1234" + "0" * 33, "repository": "example/toy"}}
+    (s / "data" / "atlas.json").write_text(json.dumps({**atlas_doc, **change}))
+    monkeypatch.setenv("CHROMIUM", str(tmp_path / "no-such-browser"))
+    with pytest.raises(MapImageError, match=re.escape(said)):
+        map_image(s, tmp_path / "map.png")
+    with pytest.raises(SystemExit) as e:
+        cli.main(["image", "--site", str(s), "--out", str(tmp_path / "map.png")])
+    assert e.value.code == 2 and said in capsys.readouterr().err
+    assert not (tmp_path / "map.png").exists()
+
+
+def test_a_map_that_names_no_commit_is_the_sites_own():
+    from prooflens.mapimage import map_mismatch
+    index = {"release": "r-1", "project": {"commit": None, "repository": None}}
+    assert map_mismatch({"release": "r-1", "project": {"commit": None}}, index) is None
+    # The audit's descriptor is the authority when the site has one.
+    desc = {"formalisation": {"commit": "f" * 40, "repository": "a/b"}}
+    assert "another commit" in map_mismatch({"release": "r-1", "project": {"commit": "e" * 40}}, index, desc)

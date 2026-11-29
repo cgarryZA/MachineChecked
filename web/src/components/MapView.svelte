@@ -3,7 +3,7 @@
   // (`index.atlas`). The view, its code and its data are fetched only when it opens
   // (lib/mapload.js, lib/data.js). The map is a display: it shows no status of its own.
   import { untrack, tick } from "svelte";
-  import { loadAtlas, loadAtlasText, shownClaim } from "../lib/data.js";
+  import { loadAtlas, loadAtlasPart, shownClaim, auditInfo } from "../lib/data.js";
   import { recordMapExposure } from "../lib/mapgate.svelte.js";
   import * as mapCode from "../lib/map/atlasmap.js";
   import { route, href, follow } from "../lib/route.svelte.js";
@@ -52,6 +52,43 @@
     remember();
   }
   $effect(() => { look; untrack(() => tick().then(() => scene?.readTheme())); });
+  // Together (the picture) or apart (every cluster has room); the map moves between them.
+  let apart = $state(route.apart);
+  function setApart(on) {
+    if (!A?.hasApart || on === apart) return;
+    apart = on;
+    scene?.setApart(on);
+    remember();
+  }
+  // The address changing (Back, or a link) brings its arrangement; nothing else does.
+  let routeApart = route.apart;
+  $effect(() => { const r = route.apart; if (r !== routeApart) { routeApart = r; untrack(() => setApart(r)); } });
+
+  // The map as it is now, saved as a one-page vector PDF written in the page (lib/map/mappdf.js).
+  // A page shown inside another page may not be allowed to save a file, so it is not offered there.
+  const framed = (() => { try { return window.top !== window.self; } catch { return true; } })();
+  let saving = $state(false);
+  async function savePdf() {
+    if (!scene || saving) return;
+    saving = true;
+    try {
+      const project = A.doc.project || {};
+      const words = `${plural(counts.declarations, "declaration")} · ${plural(counts.dependencies, "dependency", "dependencies")}` +
+        (project.repository ? ` · ${project.repository}` : "");
+      if (parts) await Promise.all(A.main.map((m) => parts.nameOf(m)));
+      const { bytes } = await code.mapPdf(scene, { title: project.name || "Map", counts: words, release: index.release,
+        commit: project.commit || null, software: `MachineChecked ${A.doc.tool?.version || ""}`.trim() });
+      const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
+      const a = document.createElement("a");
+      const slug = String(project.name || "map").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "map";
+      a.href = url;
+      a.download = `${slug}-atlas${apart ? "-apart" : ""}${dark ? "" : "-light"}.pdf`;
+      document.body.append(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } finally {
+      saving = false;
+    }
+  }
   $effect(() => {
     const root = document.documentElement;
     root.dataset.mapLook = look;
@@ -61,7 +98,36 @@
   const fmt = (n) => Number(n).toLocaleString("en-US");
   const plural = (n, one, many = one + "s") => `${fmt(n)} ${n === 1 ? one : many}`;
 
-  loadAtlas(untrack(() => index)).then((doc) => { A = new code.Atlas(doc); }).catch((e) => { error = String(e.message || e); });
+  // A large map comes in parts (lib/map/parts.js): its first part is drawn at once; the names
+  // follow in chunks, and the rest is fetched when first needed. `got` counts what has arrived.
+  let parts = null, got = $state(0), gotEdges = $state(0), partError = $state(null);
+  const edgesGot = $derived(gotEdges);
+  const partFailed = (e) => { partError = String(e.message || e); };
+  // A map that is not this audit's (another release, commit or repository) is not drawn, and the
+  // view says which differs.
+  let refused = $state(null);
+  loadAtlas(untrack(() => index)).then((doc) => {
+    const why = code.mapMismatch(doc, untrack(() => index), auditInfo);
+    if (why) { refused = why; return; }
+    const a = new code.Atlas(doc);
+    if (a.split) {
+      parts = new code.Parts(a, loadAtlasPart, (what) => { if (what === "uses" || what === "used_by") gotEdges++; else got++; scene?.partArrived(what); });
+      parts.names().catch(partFailed);
+      // Within the budget every use is drawn, which needs the uses; above it they wait.
+      if (!parts.edgeBudget.all) edges = false;
+      else parts.half("uses").catch(partFailed);
+      loadAtlasPart(doc.text).then((t) => {
+        if (t && t.release !== doc.release) throw new Error(`The map's Lean text belongs to release ${t.release}, not to this map's release ${doc.release}: it was left from another build. Build the site again.`);
+        text = t ? new code.AtlasText(t, a.n) : null; textError = t ? null : "This map does not carry the Lean text.";
+      }).catch((e) => { textError = String(e.message || e); });
+    }
+    A = a;
+  }).catch((e) => { error = String(e.message || e); });
+  // Everything a card shows about declaration `i`: in a map in parts, its chunk of names and of
+  // Lean text, the other columns and the dependencies.
+  const readyFor = (i) => (!parts || i < 0 ? Promise.resolve()
+    : Promise.all([parts.nameOf(i), parts.columns(), text ? parts.text(text, i) : null]));
+  const budget = $derived(parts ? parts.edgeBudget : { all: true });
 
   // The colours follow the reader's theme and width.
   $effect(() => {
@@ -88,20 +154,27 @@
     scene = s;
     // The browser tests find points through it (web/tests/map.test.mjs).
     host.__scene = s;
-    untrack(() => { pad(); if (selected >= 0) flyTo(selected); });
+    untrack(() => { pad(); if (apart && A.hasApart) s.setApart(true, false); if (selected >= 0) flyTo(selected); });
     return () => { s.destroy(); scene = null; };
   });
 
   // The claims that name declarations of the map, each with its record as the claim's page shows
   // it. With none, the claim colouring is not offered.
-  const join = $derived(A ? new code.ClaimJoin(A, (id) => { const c = index.claims?.find((x) => x.id === id); return c ? shownClaim(c) : null; }) : null);
+  // (A map in parts fetches its dependencies when the claim colouring or a claim is shown, to
+  // mark what the claims' declarations rest on.)
+  $effect(() => {
+    if (!A || !parts) return;
+    const want = act ? [code.Atlas.HALF[act]] : mode === "claim" || claimFor ? ["uses", "used_by"] : [];
+    untrack(() => Promise.all(want.map((h) => parts.half(h))).catch(partFailed));
+  });
+  const join = $derived(A && gotEdges >= 0 ? new code.ClaimJoin(A, (id) => { const c = index.claims?.find((x) => x.id === id); return c ? shownClaim(c) : null; }) : null);
   const MODES = $derived(ALL_MODES.filter(([m]) => m !== "claim" || join?.any));
   $effect(() => { if (join && !join.any && mode === "claim") mode = "cluster"; });
   // A claim whose declarations and everything they depend on are shown (`?for=`).
   let claimFor = $state(route.forClaim);
   $effect(() => { claimFor = route.forClaim; });
   const focusClaim = $derived(join && claimFor ? join.highlight(claimFor) : null);
-  const highlight = $derived(A && selected >= 0 && act ? A.highlight(act, selected) : focusClaim ? focusClaim : A && chain ? A.longestChain() : null);
+  const highlight = $derived(gotEdges >= 0 && A && selected >= 0 && act ? A.highlight(act, selected) : focusClaim ? focusClaim : A && chain ? A.longestChain() : null);
   $effect(() => { scene?.set({ mode, labels, edges, grey, focus, selected, highlight, claimKind: join?.kind }); });
   // Opened for a claim, the map fits what it shows.
   let flownFor = null;
@@ -130,13 +203,18 @@
   // A declaration chosen by its link (or by Back and Forward).
   $effect(() => {
     const d = route.decl, m = route.mod;
+    got;   // a map in parts finds a name once its chunk has arrived
     if (!A) return;
     untrack(() => {
       const i = d ? A.find(d, m) : -1;
-      if (i === selected) return;
-      selected = i;
-      act = i >= 0 && ACTS.includes(route.hl) ? route.hl : null;
-      if (i >= 0) { if (phone) pop = null; flyTo(i); }
+      if (i === selected || (d && i < 0 && parts && !A.hasNames)) return;
+      const open = () => {
+        if (route.decl !== d) return;
+        selected = i;
+        act = i >= 0 && ACTS.includes(route.hl) ? route.hl : null;
+        if (i >= 0) { if (phone) pop = null; flyTo(i); }
+      };
+      if (i >= 0 && parts) readyFor(i).then(open, partFailed); else open();
     });
   });
 
@@ -153,8 +231,8 @@
 
   // The statements and docstrings, once a card first opens.
   $effect(() => {
-    if (!A || selected < 0 || text || textError) return;
-    untrack(() => loadAtlasText(A.doc).then((t) => { text = t ? new code.AtlasText(t, A.n) : null; textError = t ? null : "This map does not carry the Lean text."; },
+    if (!A || selected < 0 || text || textError || A.split) return;
+    untrack(() => loadAtlasPart(A.doc.text).then((t) => { text = t ? new code.AtlasText(t, A.n) : null; textError = t ? null : "This map does not carry the Lean text."; },
                                              (e) => { textError = String(e.message || e); }));
   });
 
@@ -207,6 +285,7 @@
       if (e.altKey || e.ctrlKey || e.metaKey || table) return;
       if (/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || "")) return;
       if (e.key === "p" || e.key === "P") { e.preventDefault(); setPresent(!present); }
+      else if (e.key === "e" || e.key === "E") { if (A?.hasApart) { e.preventDefault(); setApart(!apart); } }
       else if (e.key === "/" && !present) { e.preventDefault(); pop = "find"; tick().then(() => findBox?.focus()); }
       else if (e.key === "Escape" && present) { e.preventDefault(); e.stopPropagation(); setPresent(false); }
       else if (e.key === "Escape" && pop) { e.preventDefault(); e.stopPropagation(); pop = null; }
@@ -224,12 +303,22 @@
     if (claimFor) query.set("for", claimFor);
     if (p) query.set("present", p === "bare" ? "bare" : "");
     if (route.look) query.set("theme", look);
+    if (apart && A.hasApart) query.set("view", "apart");
     const s = query.toString();
     return href(index.release, "map") + (s ? "?" + s : "");
   }
   // Choosing a declaration is a step of the reader's history; a colouring or a highlight only
   // changes the link of the step.
+  let asked = 0;
   function select(i, fly, focusCard = false) {
+    // A map in parts first fetches what the card shows; the latest choice wins.
+    if (parts && i >= 0 && !(A.name[i] != null && A.hasColumns && (!text || text.has(i)))) {
+      const mine = ++asked;
+      said = "Loading the declaration…";
+      readyFor(i).then(() => { if (mine === asked) select(i, fly, focusCard); }, partFailed);
+      return;
+    }
+    asked++;
     if (i !== selected) act = null;
     selected = i;
     if (i >= 0) { if (phone) pop = null; said = `${A.short[i]}: ${A.kindOf(i)} in cluster ${A.clusterOf(i)?.label ?? ""}`; }
@@ -239,6 +328,9 @@
     if (i >= 0 && focusCard) tick().then(() => document.querySelector(".map-card h2")?.focus());
   }
   function showTable(on) { asTable = on; remember(); }
+  // The table lists every declaration with its names, columns and dependencies.
+  const tableReady = $derived(got + gotEdges >= 0 && A && (!A.split || (A.hasNames && A.hasColumns && A.hasEdges)));
+  $effect(() => { if (table && A && parts) untrack(() => Promise.all([parts.names(), parts.columns(), parts.edges()]).catch(partFailed)); });
   // The map's keys, while it has the focus: those of the scene, then N for the next declaration in
   // view (Shift+N the one before) and Esc to close the card.
   function mapKey(e) {
@@ -258,11 +350,13 @@
   function setAct(a) {
     act = act === a ? null : a;
     remember();
-    if (act && selected >= 0 && !table) tick().then(() => { if (highlight?.nodes?.length) scene?.fitTo([selected, ...highlight.nodes]); });
+    const fit = () => { if (act && highlight?.nodes?.length) scene?.fitTo([selected, ...highlight.nodes]); };
+    // (A map in parts fetches its dependencies first, and fits once they are here.)
+    if (act && selected >= 0 && !table) (parts ? parts.half(code.Atlas.HALF[act]) : Promise.resolve()).then(() => tick()).then(fit, partFailed);
   }
   const hrefOf = (j) => link(j, null);
 
-  const hits = $derived(A && q.trim().length >= 2 ? A.search(q, 40) : []);
+  const hits = $derived(got >= 0 && A && q.trim().length >= 2 ? A.search(q, 40) : []);
   $effect(() => { hits; cursor = 0; });
   function key(e) {
     if (!hits.length) { if (e.key === "Escape") q = ""; return; }
@@ -297,12 +391,15 @@
 </script>
 
 <div class="map-view" class:phone data-look={look}>
-  {#if error}
+  {#if refused}
+    <p class="state" role="alert" data-map-refused>{refused}</p>
+  {:else if error}
     <p class="state" role="alert">The map could not be shown: {error}</p>
   {:else if !A}
     <p class="state muted">Loading the map…</p>
   {:else}
     <p class="sr-only" aria-live="polite">{said}</p>
+    {#if partError}<p class="part-error" role="alert">{partError}</p>{/if}
     {#if table}
       <div class="table-pane" class:carded={selected >= 0}>
         <header class="table-head">
@@ -311,7 +408,11 @@
           {#if noGL}<p class="nogl" role="status">{noGL}</p>
           {:else}<button class="switch" type="button" onclick={() => showTable(false)}>Show the map</button>{/if}
         </header>
-        <MapTable {A} {selected} {hrefOf} {swatch} {hasMain} choose={(i) => select(i, false, true)} />
+        {#if tableReady}
+          <MapTable {A} {selected} {hrefOf} {swatch} {hasMain} choose={(i) => select(i, false, true)} />
+        {:else}
+          <p class="muted" role="status">Loading the names and dependencies of {fmt(counts.declarations)} declarations…</p>
+        {/if}
         <p class="note" data-map-note>{EDGE_NOTE} <a href={GUIDE} target="_blank" rel="noopener">What the map shows ↗</a></p>
       </div>
     {:else}
@@ -349,6 +450,14 @@
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h11M2.5 11.5h11" /><circle cx="6" cy="4.5" r="1.6" /><circle cx="10.5" cy="11.5" r="1.6" /></svg></button>
           <button class="tool" type="button" aria-label="Clusters" title="Clusters" aria-expanded={pop === "clusters"} aria-controls="pop-clusters" onclick={() => togglePop("clusters")}>
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4h7.5M6 8h7.5M6 12h7.5" /><circle cx="3" cy="4" r=".6" /><circle cx="3" cy="8" r=".6" /><circle cx="3" cy="12" r=".6" /></svg></button>
+          {#if A.hasApart}
+          <button class="tool" type="button" aria-label={apart ? "Bring the clusters together" : "Spread the clusters apart"} title={(apart ? "Bring the clusters together" : "Spread the clusters apart") + " ( E )"} aria-pressed={apart} onclick={() => setApart(!apart)}>
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 6 2.5 2.5M2.5 5.2V2.5h2.7M10 6l3.5-3.5M10.8 2.5h2.7v2.7M6 10l-3.5 3.5M2.5 10.8v2.7h2.7M10 10l3.5 3.5M13.5 10.8v2.7h-2.7" /></svg></button>
+          {/if}
+          {#if !framed && scene}
+          <button class="tool pdf-btn" type="button" aria-label="Save the map as a PDF" title="Save the map as it is now as a PDF" disabled={saving} onclick={savePdf}>
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5v7.5M4.8 7 8 10.2 11.2 7M3 12.5v1h10v-1" /></svg></button>
+          {/if}
           <button class="tool" type="button" aria-label="Show as a table" title="Show as a table" onclick={() => showTable(true)}>
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3.5h11v9h-11zM2.5 6.5h11M2.5 9.5h11M6.5 3.5v9" /></svg></button>
           <button class="tool present-btn" type="button" aria-label="Present: only the map and its caption" title="Show only the map ( P ); Esc brings the tools back" onclick={() => setPresent(true)}>
@@ -412,7 +521,8 @@
           <p class="eyebrow">Show</p>
           <div class="checks">
             <label><input type="checkbox" bind:checked={labels} /> Labels</label>
-            <label><input type="checkbox" bind:checked={edges} /> Every use</label>
+            <label><input type="checkbox" bind:checked={edges} disabled={!budget.all} /> Every use</label>
+            {#if !budget.all}<p class="small muted" data-edge-budget>{budget.reason}</p>{/if}
             <label><input type="checkbox" bind:checked={chain} disabled={!A.chain.length} onchange={() => { if (chain) tick().then(() => scene?.fitTo(A.chain)); }} /> Longest chain</label>
             <label><input type="checkbox" bind:checked={grey} disabled={!hasMain} /> Grey what the main results do not use</label>
           </div>
@@ -463,7 +573,7 @@
 
     <div class="col right" class:gone={!!present} bind:this={right}>
       {#if selected >= 0}
-        <MapCard {A} {index} {text} {textError} i={selected} {act} {setAct} {hrefOf} {swatch} {basis} {join} {claimHref}
+        <MapCard {A} {index} {text} {textError} i={selected} {act} {setAct} {hrefOf} {swatch} {basis} {join} {claimHref} {edgesGot}
           {table} go={(j) => select(j, true, true)} close={() => select(-1, false)} />
       {:else if claimFor}
         <section class="card claim-focus" aria-label="Claim shown on the map" data-claim={claimFor}>
@@ -520,6 +630,8 @@
     --st-unspecified: #8d8a82; --st-out-of-scope: #c9c5bb; --tier-violation: #b33a3a; --tier-warning: #8a5b14; --tier-obligation: #2f5f9e;
     color-scheme: light;
   }
+  .part-error { position: absolute; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 4; max-width: min(640px, calc(100% - 32px));
+    margin: 0; padding: 8px 12px; border-radius: 6px; background: var(--map-glass); border: 1px solid var(--st-malformed); color: var(--text); }
   .map-canvas {
     position: absolute; inset: 0; touch-action: none;
     background: radial-gradient(120% 90% at 55% 45%, var(--map-sky-2), var(--map-sky) 70%);

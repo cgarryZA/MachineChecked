@@ -240,3 +240,25 @@ def test_toy_three_releases_and_the_map_agrees_with_changes(toy, capsys):
     assert index["atlas_changes"] == [{"from": r2, "path": "data/atlas-changes/0.json"},
                                       {"from": r1, "unavailable": ac.NO_MAP.format(release=r1)}]
     assert not (data / "atlas-changes/1.json").exists()
+
+
+@needs_lean
+@needs_tex
+def test_a_map_stored_in_parts_keeps_its_facts_and_its_comparison(toy, capsys, monkeypatch):
+    """Above the split threshold (lowered to the toy's size) the kept facts and the comparison
+    are those of the map before it is split: the same marks as `changes --json`."""
+    monkeypatch.setattr(atlas, "SPLIT_FROM", 2)
+    monkeypatch.setattr(atlas, "CHUNK", 8)
+    _, _, cfg = build(toy)
+    data = cfg.out_dir / "site" / "data"
+    assert json.loads((data / "atlas.json").read_text())["form"] == "split"
+    edit(toy / "lean/Toy/Defs.lean", "∃ k, n = 2 * k", "∃ k, n = k + k")
+    index, _, cfg = build(toy)
+    rep = changes_json(toy, capsys)
+    assert (cfg.out_dir / "maps" / f"{rep['from']['evidence']}.json").is_file()
+    assert (cfg.out_dir / "maps" / f"{rep['to']['evidence']}.json").is_file()
+    assert index["atlas_changes"][0]["path"] == "data/atlas-changes/0.json"
+    first = json.loads((data / "atlas.json").read_text())
+    doc = atlas.joined(first, lambda p: json.loads((data.parent / p).read_text()))
+    assert "Toy.IsEven" in agrees(json.loads((data / "atlas-changes/0.json").read_text()),
+                                  rep, doc)
