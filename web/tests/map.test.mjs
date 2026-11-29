@@ -1269,6 +1269,113 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
     await doc.destroy();
   });
 
+  // Under this audit's title its own counts; every other map named with its own, never a total.
+  const ownDoc = JSON.parse(fs.readFileSync(path.join(LIB.ownDir, "data/atlas.json"), "utf8"));
+  const baseDoc = JSON.parse(fs.readFileSync(path.join(LIB.baseDir, "data/atlas.json"), "utf8"));
+  const besideSaid = `Beside it: ToyBase (${fmtN(baseDoc.counts.declarations)} declarations, ${fmtN(baseDoc.counts.dependencies)} dependencies, commit ${LIB.base.project.commit.slice(0, 7)})`;
+  await check("with a neighbour shown, the header, the panel, the caption and the files keep each map's own counts", 1300, async (pg) => {
+    await pg.goto(libHref("?with=ToyBase"));
+    await pg.waitForFunction((n) => document.querySelector(".map-canvas")?.__scene?.A.n === n, ownN + baseN, { timeout: 20000 });
+    const own = `${fmtN(ownDoc.counts.declarations)} declarations · ${fmtN(ownDoc.counts.dependencies)} dependencies`;
+    assert.equal((await pg.locator("header.title .counts").textContent()).trim(), own);
+    await panel(pg, "Libraries");
+    const made = await pg.locator("#pop-libraries [data-library-made]").allTextContents();
+    assert.equal(made[0], `This audit's map: ${fmtN(ownDoc.counts.declarations)} declarations, ${fmtN(ownDoc.counts.dependencies)} dependencies.`);
+    assert.equal(made[1], `Its own map, of ${LIB.base.project.repository} at commit ${LIB.base.project.commit.slice(0, 7)}, release ${LIB.base.release}: ${fmtN(baseDoc.counts.declarations)} declarations, ${fmtN(baseDoc.counts.dependencies)} dependencies. It carries none of this audit's claims or statuses.`);
+    // The threads between the pair, labelled, as many as are drawn.
+    const drawn = await scene(pg, (s) => s.bridgePairs.length / 2);
+    const plural = (n, w) => `${fmtN(n)} ${w}${n === 1 ? "" : "s"}`;
+    assert.equal(await pg.locator('#pop-libraries [data-threads="ToyBase"]').textContent(),
+      `${plural(drawn, "thread")} from ${ownDoc.project.name} to ToyBase: ${drawn === 1 ? "a use" : "uses"} of ToyBase's declarations.`);
+    // The card's sentence has its spaces.
+    const box = await findBox(pg);
+    await box.fill(LIB.base.names[3]);
+    await box.press("Enter");
+    await card(pg).waitFor();
+    assert.equal(await card(pg).locator("[data-outside-library]").textContent(),
+      `In the map of ToyBase, ${LIB.base.project.repository} at commit ${LIB.base.project.commit.slice(0, 7)}, the one ${ownDoc.project.name} was built against: outside this audit's project, it carries none of this audit's claims or statuses.`);
+    // The presentation caption: this audit's counts, then the other map with its own.
+    await pg.goto(libHref("?with=ToyBase&present"));
+    await pg.waitForFunction((n) => document.querySelector(".map-canvas")?.__scene?.A.n === n, ownN + baseN, { timeout: 20000 });
+    const spans = await pg.locator("[data-caption] > span").allTextContents();
+    assert.ok(spans.some((t) => t.startsWith(own)), spans.join(" | "));
+    assert.equal(await pg.locator("[data-caption-beside]").textContent(), besideSaid);
+    // The files: this audit's release and commit, the neighbour named with its commit.
+    await pg.goto(libHref("?with=ToyBase"));
+    await pg.waitForFunction((n) => document.querySelector(".map-canvas")?.__scene?.A.n === n, ownN + baseN, { timeout: 20000 });
+    const save = async (name) => { const [dl] = await Promise.all([pg.waitForEvent("download"), pg.getByRole("button", { name }).click()]); return fs.readFileSync(await dl.path()); };
+    const png = pngText(await save("Save the map as an image"));
+    assert.equal(png["machinechecked:release"], release);
+    assert.equal(png["machinechecked:commit"], ownDoc.project.commit);
+    assert.equal(png["machinechecked:neighbours"], `ToyBase ${LIB.base.project.commit}`);
+    assert.equal(png.Description, `${own}${ownDoc.project.repository ? ` · ${ownDoc.project.repository}` : ""}. ${besideSaid}`);
+    const doc = await pdfjs.getDocument({ data: new Uint8Array(await save("Save the map as a PDF")), isEvalSupported: false, verbosity: 0 }).promise;
+    const { info } = await doc.getMetadata();
+    assert.equal(info.Custom?.MachineCheckedRelease, release);
+    assert.equal(info.Custom?.MachineCheckedCommit, ownDoc.project.commit);
+    assert.equal(info.Custom?.MachineCheckedNeighbours, `ToyBase ${LIB.base.project.commit}`);
+    const words = (await (await doc.getPage(1)).getTextContent()).items.map((t) => t.str).join("").replace(/\s+/g, "");
+    assert.ok(words.includes(besideSaid.replace(/\s+/g, "")), words);
+    await doc.destroy();
+  });
+
+  // Every map shown is fitted in the room the title, the tools and an open panel leave, and no
+  // map's title covers them.
+  for (const width of [1440, 390]) {
+    await check(`with neighbours shown, every map is in the free room and its title clear of the interface, ${width} wide`, width, async (pg) => {
+      await pg.goto(libHref("?with=ToyBase,ToyCore"));
+      await pg.waitForFunction((n) => document.querySelector(".map-canvas")?.__scene?.A.n === n, ownN + baseN + LIB.core.names.length, { timeout: 20000 });
+      await panel(pg, "Libraries");
+      await frames(pg, 3);
+      await pg.waitForFunction(() => !document.querySelector(".map-canvas").__scene.anim);
+      await frames(pg, 2);
+      const c = await pg.locator(".map-canvas").boundingBox();
+      const rel = (b) => ({ l: b.x - c.x, t: b.y - c.y, r: b.x + b.width - c.x, b: b.y + b.height - c.y });
+      const ui = [];
+      for (const sel of ["header.title h1", "header.title .eyebrow", "header.title .counts", "header.title .tools", "#pop-libraries"]) {
+        const b = await pg.locator(sel).first().boundingBox();
+        if (b) ui.push([sel, rel(b)]);
+      }
+      const meets = (a, b) => a.l < b.r && a.r > b.l && a.t < b.b && a.b > b.t;
+      const titles = await pg.locator(".map-labels .l-title").evaluateAll((ls) => ls.map((l) => { const b = l.getBoundingClientRect(); return [l.textContent, b.x, b.y, b.width, b.height]; }));
+      for (const [text, x, y, w, h] of titles) for (const [sel, u] of ui) assert.ok(!meets(rel({ x, y, width: w, height: h }), u), `${text} is under ${sel}`);
+      // The free room: right of the title block and the panel, or below them.
+      const lb = ui.reduce((u, [, b]) => ({ r: Math.max(u.r, b.r), b: Math.max(u.b, b.b) }), { r: 0, b: 0 });
+      const centres = await scene(pg, (s) => s.A.libraries.map((L) => {
+        let x = 0, y = 0;
+        for (let i = L.from; i < L.to; i++) { const [px, py] = s.toScreen(i); x += px; y += py; }
+        return [L.name, x / (L.to - L.from), y / (L.to - L.from)];
+      }));
+      for (const [name, x, y] of centres) {
+        assert.ok(x > 0 && y > 0 && x < c.width && y < c.height, `${name} is on the screen: ${x}, ${y}`);
+        assert.ok(x > lb.r || y > lb.b, `${name}'s centre (${x}, ${y}) is clear of the title, the tools and the panel (${lb.r}, ${lb.b})`);
+      }
+    });
+  }
+
+  await check("the outer ring names its libraries and modules, and its row says how much it shows", 1300, async (pg) => {
+    await pg.goto(libHref());
+    await pg.waitForSelector(".map-canvas[data-drawn]");
+    await panel(pg, "Colours and layers");
+    await pg.getByLabel("Outside the project").check();
+    await pg.waitForFunction(() => document.querySelector(".map-canvas").__scene.state.ring?.on.length > 0);
+    const part = LIB.outside, others = part.libraries.filter((L) => !L.neighbour);
+    const plural = (n, one, many) => `${fmtN(n)} ${n === 1 ? one : many}`;
+    assert.equal((await pg.locator("[data-ring-layer]").textContent()).trim(),
+      `Outside the project: ${plural(part.counts.ring, "declaration", "declarations")} of ${plural(others.length, "library", "libraries")}`);
+    await pg.keyboard.press("Escape");
+    await frames(pg, 2);
+    await pg.waitForFunction(() => !document.querySelector(".map-canvas").__scene.anim);
+    await frames(pg, 2);
+    const named = await pg.locator(".map-labels .l-ring").allTextContents();
+    const groups = new Set(others.flatMap((L) => [L.name, ...(L.modules.length > 1 ? L.modules.map((m) => m.name) : [])]));
+    assert.ok(named.length > 0, "the ring's groups are named");
+    for (const t of named) assert.ok(groups.has(t), `${t} is a library or module of the ring`);
+    // Dimmer than the clusters' names.
+    const [ring, cluster] = await pg.evaluate(() => [".l-ring", ".l-cluster"].map((s) => getComputedStyle(document.querySelector(`.map-labels ${s}`)).color));
+    assert.notEqual(ring, cluster);
+  });
+
   await check("the outer ring is in the files when it is drawn", 1300, async (pg) => {
     await pg.goto(libHref());
     await pg.waitForSelector(".map-canvas[data-drawn]");
@@ -1409,7 +1516,7 @@ write_json(data / "atlas-text.json", index, indent=None)
     await frames(pg, 3);
     assert.ok((await pg.locator(".map-labels .l-title").allTextContents()).includes(html), "the title, as text");
     assert.equal(await pg.locator(".map-labels img, .map-labels b, #pop-libraries img, #pop-libraries b").count(), 0);
-    assert.ok((await pg.locator('#pop-libraries [data-library-made]').textContent()).includes(html));
+    assert.ok((await pg.locator('#pop-libraries li[data-library="ToyBase"] [data-library-made]').textContent()).includes(html));
     assert.equal(await pg.evaluate(() => window.__pwned), undefined);
   });
 

@@ -96,6 +96,7 @@ export async function mapPdf(scene, meta) {
     `/Function << /FunctionType 2 /Domain [0 1] /C0 [${rgb(sky2)}] /C1 [${rgb(T.sky)}] /N 1 >> /Extend [true true] >>`;
   const info = [`/Title ${textString(meta.title)}`, `/Subject ${textString(meta.counts)}`, `/Creator ${textString(meta.software)}`,
     `/Producer ${textString(meta.software)}`, `/MachineCheckedRelease ${textString(meta.release)}`]
+    .concat(meta.neighbours ? [`/MachineCheckedNeighbours ${textString(meta.neighbours)}`] : [])
     .concat(meta.commit ? [`/MachineCheckedCommit ${textString(meta.commit)}`] : []);
   const objects = [
     "<< /Type /Catalog /Pages 2 0 R >>",

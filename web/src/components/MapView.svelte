@@ -80,7 +80,8 @@
       if (parts) await Promise.all(A.main.map((m) => parts.nameOf(m)));
       if (kind === "png") await document.fonts.ready;
       const meta = { title: project.name || "Map", counts: words, release: index.release,
-        commit: project.commit || null, software: `MachineChecked ${A.doc.tool?.version || ""}`.trim() };
+        commit: project.commit || null, software: `MachineChecked ${A.doc.tool?.version || ""}`.trim(), beside: besideWords,
+        neighbours: libs.filter((r) => r.on && r.doc).map((r) => `${r.library} ${r.doc.project?.commit || "(no commit)"}`).join(", ") };
       const made = await (kind === "png" ? code.mapPng : code.mapPdf)(scene, meta);
       // The browser tests read the description each file was written from.
       host.__picture = { kind, picture: made.picture, width: made.width, height: made.height };
@@ -281,6 +282,16 @@
     remember();
   }
   const libraryOf = (i) => (A?.libraries && A.lib ? A.libraries[A.lib[i]] : null);
+  // A neighbour's map, in a sentence: whose it is, of which commit and release, with its own counts.
+  function madeLine(r) {
+    const p = r.doc.project || {}, c = r.doc.counts || {};
+    const of = p.repository || p.name || r.library, at = p.commit ? ` at commit ${String(p.commit).slice(0, 7)}` : "";
+    const sizes = Number.isInteger(c.declarations) ? `: ${plural(c.declarations, "declaration")}, ${plural(c.dependencies ?? 0, "dependency", "dependencies")}` : "";
+    return `Its own map, of ${of}${at}, release ${r.doc.release ?? "not named"}${sizes}. It carries none of this audit's claims or statuses.`;
+  }
+  const LIBRARIES_NOTE = "These are the maps of libraries this project builds on, as their own sites publish them. "
+    + "A thread between two maps means that Lean's term for a declaration of one mentions a declaration of the other; "
+    + "it is not evidence about either library.";
 
   // ---- the outer ring (#848) --------------------------------------------------------------
   // A layer, off by default: the declarations outside the project its declarations use, of the
@@ -310,7 +321,25 @@
       for (let e = u.offsets[selected]; e < u.offsets[selected + 1]; e++) if (isOn.has(u.targets[e])) links.push([selected, u.targets[e]]);
     }
     if (ringChosen >= 0) for (let e = b.offsets[ringChosen]; e < b.offsets[ringChosen + 1]; e++) links.push([b.targets[e], ringChosen]);
-    return { x: d.x, y: d.y, apart_x: d.apart_x, apart_y: d.apart_y, on, chosen: ringChosen, links };
+    // Its groups: each library, then its top-level modules when it has several.
+    const groups = [];
+    for (const L of outside.libraries) {
+      if (shownNames.has(L.name)) continue;
+      const items = on.filter((j) => j >= L.from && j < L.from + L.size);
+      if (!items.length) continue;
+      groups.push({ name: L.name, items });
+      if (L.modules.length > 1) for (const m of L.modules) {
+        const mi = items.filter((j) => j >= m.from && j < m.from + m.size);
+        if (mi.length) groups.push({ name: m.name, items: mi, module: true });
+      }
+    }
+    return { x: d.x, y: d.y, apart_x: d.apart_x, apart_y: d.apart_y, on, chosen: ringChosen, links, groups };
+  });
+  // The layer's row: what it shows, and how much, once the part is here.
+  const ringWords = $derived.by(() => {
+    if (!outside) return "Outside the project";
+    const libsOn = outside.libraries.filter((L) => !L.neighbour);
+    return `Outside the project: ${plural(outside.counts.ring, "declaration")} of ${plural(libsOn.length, "library", "libraries")}`;
   });
   // A ring point's card: what is known of it, and the project's declarations that use it.
   const ringCard = $derived.by(() => {
@@ -362,7 +391,7 @@
     scene = s;
     // The browser tests find points through it (web/tests/map.test.mjs).
     host.__scene = s;
-    untrack(() => { pad(); if (apart && A.hasApart) s.setApart(true, false); if (selected >= 0) flyTo(selected); });
+    untrack(() => { pad(); if (apart && A.hasApart) s.setApart(true, false); if (selected >= 0) flyTo(selected); else s.fit(false); });
     return () => { s.destroy(); scene = null; };
   });
 
@@ -485,9 +514,24 @@
       return;
     }
     const l = left?.getBoundingClientRect(), r = right?.getBoundingClientRect();
-    if (phone) scene.setPadding({ l: 12, r: 12, t: bar ? bar.getBoundingClientRect().bottom - h.top + 8 : 12, b: r && selected >= 0 ? h.bottom - r.top + 8 : 12 });
-    // The map runs under the title, as the prototype's does; labels keep clear of it.
-    else scene.setPadding({ l: 60, r: r && selected >= 0 ? h.right - r.left + 12 : 40, t: 40, b: 30 });
+    const several = !!(A?.libraries && A.libraries.length > 1);
+    // With several maps shown, all of them are fitted in the room free of the title, the tools
+    // and an open panel: to the right of them or below them, whichever is larger.
+    const lb = [...(left?.children || [])].map((e) => e.getBoundingClientRect()).filter((b) => b.width && b.height)
+      .reduce((u, b) => ({ r: Math.max(u.r, b.right - h.left), b: Math.max(u.b, b.bottom - h.top) }), { r: 0, b: 0 });
+    if (phone) scene.setPadding({ l: 12, r: 12, t: several ? lb.b + 8 : bar ? bar.getBoundingClientRect().bottom - h.top + 8 : 12, b: r && selected >= 0 ? h.bottom - r.top + 8 : 12 });
+    else {
+      const cardRoom = r && selected >= 0 ? h.right - r.left + 12 : 40;
+      // The map runs under the title, as the prototype's does; labels keep clear of it.
+      let room = { l: 60, r: cardRoom, t: 40, b: 30 };
+      if (several) {
+        const beside = { l: lb.r + 16, r: cardRoom, t: 40, b: 30 }, below = { l: 60, r: cardRoom, t: lb.b + 12, b: 30 };
+        const area = (p) => Math.max(0, h.width - p.l - p.r) * Math.max(0, h.height - p.t - p.b);
+        room = area(beside) >= area(below) ? beside : below;
+      }
+      scene.setPadding(room);
+    }
+    if (several && !scene.moved) scene.fit(false);
     const boxes = [...(left?.children || []), ...(right?.children || [])].map((e) => e.getBoundingClientRect())
       .filter((b) => b.width && b.height).map((b) => ({ l: b.left - h.left, r: b.right - h.left, t: b.top - h.top, b: b.bottom - h.top }));
     scene.setObstacles(boxes);
@@ -612,7 +656,25 @@
 
   const palette = $derived(code && A ? code.clusterPalette(A.clusters, A.doc.clusters?.families, dark) : []);
   const swatch = (k) => (palette[k] ? `rgb(${palette[k].join(",")})` : "var(--faint)");
-  const counts = $derived(A?.doc.counts);
+  // Under this audit's title the counts are always its own map's, whatever is shown beside it.
+  const counts = $derived(baseA?.doc.counts);
+  // The other maps shown, each named with its own counts and commit: in the caption and the files.
+  const besideWords = $derived(A?.libraries && A.libraries.length > 1
+    ? "Beside it: " + libs.filter((r) => r.on && r.doc).map((r) => {
+        const c = r.doc.counts || {}, at = r.doc.project?.commit ? `, commit ${String(r.doc.project.commit).slice(0, 7)}` : "";
+        return `${r.library} (${plural(c.declarations ?? r.doc.declarations.name.length, "declaration")}, ${plural(c.dependencies ?? 0, "dependency", "dependencies")}${at})`;
+      }).join("; ")
+    : "");
+  // The threads between each pair of maps shown, each pair named.
+  const threadsBetween = $derived.by(() => {
+    if (!A?.libraries || A.libraries.length < 2) return [];
+    const k = new Map();
+    for (let i = 0; i < A.n; i++) for (let e = A.usesOff[i]; e < A.usesOff[i + 1]; e++) {
+      const a = A.lib[i], b = A.lib[A.usesTo[e]];
+      if (a !== b) k.set(`${a}>${b}`, (k.get(`${a}>${b}`) || 0) + 1);
+    }
+    return [...k].map(([key, n]) => { const [a, b] = key.split(">").map(Number); return { from: A.libraries[a].title, to: A.libraries[b].name, n }; });
+  });
   const mains = $derived(A?.doc.main_results);
   const hasMain = $derived(!!A && A.main.length > 0);
   // Who or what chose the main results, in a phrase: "unused" is always relative to them.
@@ -668,6 +730,7 @@
         <div class="caption" bind:this={caption} data-caption>
           <b>{A.doc.project?.name || "Map"}</b>
           <span>{plural(counts.declarations, "declaration")} · {plural(counts.dependencies, "dependency", "dependencies")}{A.doc.project?.repository ? ` · ${A.doc.project.repository}` : ""}</span>
+          {#if besideWords}<span data-caption-beside>{besideWords}</span>{/if}
         </div>
       {/if}
       <button class="leave" type="button" onclick={() => setPresent(false)}>Leave the presentation (Esc)</button>
@@ -773,7 +836,7 @@
           <div class="checks">
             <label><input type="checkbox" bind:checked={labels} /> Labels</label>
             <label><input type="checkbox" bind:checked={edges} disabled={!budget.all} /> Every use</label>
-            {#if hasOutside}<label><input type="checkbox" bind:checked={ringOn} /> Outside the project</label>{/if}
+            {#if hasOutside}<label data-ring-layer><input type="checkbox" bind:checked={ringOn} /> {ringWords}</label>{/if}
             {#if !budget.all}<p class="small muted" data-edge-budget>{budget.reason}</p>{/if}
             <label><input type="checkbox" bind:checked={chain} disabled={!A.chain.length} onchange={() => { if (chain) tick().then(() => scene?.fitTo(A.chain)); }} /> Longest chain</label>
             <label><input type="checkbox" bind:checked={grey} disabled={!hasMain} /> Grey what the main results do not use</label>
@@ -798,22 +861,26 @@
           {#if outsideError}<p class="small" role="status" data-outside-error>{outsideError}</p>{/if}
           <ul class="libraries">
             <li data-library={baseLibrary}><button type="button" aria-pressed="true" disabled>{baseA?.doc.project?.name || baseLibrary}</button>
-              <span class="small muted">this audit's map</span></li>
+              <span class="small muted">this audit's map</span>
+              {#if counts}<p class="small" data-library-made>{`This audit's map: ${plural(counts.declarations, "declaration")}, ${plural(counts.dependencies, "dependency", "dependencies")}.`}</p>{/if}</li>
             {#each libs as r, k (r.library)}
               <li data-library={r.library}>
                 <button type="button" aria-pressed={r.on} disabled={r.state === "loading"} onclick={() => toggleLibrary(k)}>{r.library}</button>
                 <span class="small muted" data-library-state>{r.state === "loading" ? `${r.note || "loading"}…` : r.by ? `built on by ${r.by}` : "built on"}</span>
                 {#if r.on && r.doc}
-                  <p class="small" data-library-made>Its own map, of {r.doc.project?.repository || r.doc.project?.name || r.library}{#if r.doc.project?.commit} at commit <code>{String(r.doc.project.commit).slice(0, 7)}</code>{/if}, release {r.doc.release}. It carries none of this audit's claims or statuses.</p>
+                  <p class="small" data-library-made>{madeLine(r)}</p>
                 {/if}
                 {#if r.error}<p class="small" role="status" data-library-error>{r.error}</p>{/if}
               </li>
             {/each}
           </ul>
+          {#each threadsBetween as t (t.from + t.to)}
+            <p class="small" data-threads={t.to}>{`${plural(t.n, "thread")} from ${t.from} to ${t.to}: ${t.n === 1 ? "a use" : "uses"} of ${t.to}'s declarations.`}</p>
+          {/each}
           {#each notFound as nf (nf.from + nf.library)}
             <p class="small" role="status" data-not-found={nf.library}>{nf.words}</p>
           {/each}
-          {#if outside}<p class="note small">{outside.rule}.</p>{/if}
+          {#if outside}<p class="note small" data-libraries-note>{LIBRARIES_NOTE}</p>{/if}
         </section>
       {/if}
       {#if pop === "changes"}
@@ -979,6 +1046,8 @@
     text-shadow: 0 0 2px var(--map-sky), 0 0 5px var(--map-sky), 0 0 10px var(--map-sky);
   }
   .map-canvas :global(.l-cluster) { font: 500 9px/11px var(--sans); letter-spacing: .1em; text-transform: uppercase; }
+  .map-canvas :global(.l-ring) { font: 500 8.5px/11px var(--sans); letter-spacing: .1em; text-transform: uppercase; color: var(--map-ink-3); }
+  .map-canvas :global(.l-ring-module) { letter-spacing: .06em; opacity: .8; }
   .map-canvas :global(.l-title) { font: 400 15px/18px var(--serif); color: var(--map-ink-2); }
   .map-canvas :global(.l-star) { font: 600 13.5px/16px var(--serif); color: var(--map-gold); letter-spacing: .005em; }
   .map-canvas :global(.l-name) { font: 400 9.5px/12px var(--mono); color: var(--map-ink-2); }

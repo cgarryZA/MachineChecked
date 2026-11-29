@@ -36,6 +36,17 @@
   const named = $derived(join ? join.of(i) : []);
   const usedByClaims = $derived(join && !named.length ? join.usedBy(i) : []);
   const words = (roles) => roles.map((r) => ROLES[r] || r).join(", ");
+  // A neighbour's declaration: whose map it is from, and which revision of it.
+  const libraryLine = $derived.by(() => {
+    if (!library) return "";
+    const made = library.project?.commit ? String(library.project.commit) : null, pinned = library.pinned || null, by = library.pinnedBy || "this project";
+    const same = made && pinned && (made.startsWith(pinned) || pinned.startsWith(made));
+    const repo = library.project?.repository ? `, ${library.project.repository}` : "";
+    const which = made && pinned && !same ? `, made from another commit of it (${made.slice(0, 7)}) than the one ${by} was built against (${pinned.slice(0, 7)})`
+      : same ? ` at commit ${made.slice(0, 7)}, the one ${by} was built against`
+      : made ? ` at commit ${made.slice(0, 7)}; the revision of it ${by} was built against is not recorded` : "";
+    return `In the map of ${library.name}${repo}${which}: outside this audit's project, it carries none of this audit's claims or statuses.`;
+  });
   // The source at the commit the map was computed from; none outside Git, without a repository,
   // or for a private repository in a published audit.
   const project = $derived({ ...index, project: { ...(index.project || {}), commit: A.doc.project?.commit || null } });
@@ -108,10 +119,7 @@
     <p class="usedby" data-used-by>Used by {#each usedByClaims as c, k (c.id)}{k ? ", " : ""}<a href={claimHref(c)}>{c.record.number || c.id}</a>{/each}<span class="faint">: their Lean rests on it.</span></p>
   {/if}
   {#if library}
-    {@const made = library.project?.commit ? String(library.project.commit) : null}
-    {@const pinned = library.pinned || null}
-    {@const same = made && pinned && (made.startsWith(pinned) || pinned.startsWith(made))}
-    <p class="small" data-outside-library>In the map of {library.name}{#if library.project?.repository}, {library.project.repository}{/if}{#if made && pinned && !same}, made from another commit of it (<code>{made.slice(0, 7)}</code>) than the one {library.pinnedBy} was built against (<code>{pinned.slice(0, 7)}</code>){:else if same} at commit <code>{made.slice(0, 7)}</code>, the one {library.pinnedBy} was built against{:else if made} at commit <code>{made.slice(0, 7)}</code>; the revision of it {library.pinnedBy || "this project"} was built against is not recorded{/if}: outside this audit's project, it carries none of this audit's claims or statuses.</p>
+    <p class="small" data-outside-library>{libraryLine}</p>
   {/if}
   {#if change}
     <p class="change small" data-change={change.kind}>Since release {sinceRelease}: {change.words}.{#if change.claims?.length}{" "}The change reopens the evidence of{" "}{#each change.claims as id, k (id)}{k ? ", " : ""}{#if claimLink(id)}<a href={claimLink(id)}>{id}</a>{:else}{id}{/if}{/each}.{/if}</p>

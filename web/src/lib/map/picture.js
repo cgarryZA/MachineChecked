@@ -45,7 +45,8 @@ export function picture(scene, meta, floor) {
     B.x0 = Math.min(B.x0, x); B.x1 = Math.max(B.x1, x); B.y0 = Math.min(B.y0, y); B.y1 = Math.max(B.y1, y);
   }
   // The page is as wide as the map, or as its caption when that is wider; the map is centred.
-  const captionW = Math.max(helvetica(meta.counts.toUpperCase(), 7.5, 0.9), 0.5 * 19 * [...String(meta.title)].length);
+  const captionW = Math.max(helvetica(meta.counts.toUpperCase(), 7.5, 0.9), 0.5 * 19 * [...String(meta.title)].length,
+    meta.beside ? helvetica(meta.beside, 7.5, 0) : 0);
   const mapW = (B.x1 - B.x0) * U + 2 * LEFT;
   const W = Math.ceil(Math.max(mapW, LEFT - 26 + captionW + 40)), H = Math.ceil((B.y1 - B.y0) * U + TOP + BOTTOM);
   const left = LEFT + (W - mapW) / 2;
@@ -157,5 +158,8 @@ export function picture(scene, meta, floor) {
   say("serif", 19, 0, T.text, LEFT - 26, H - 52 - 0.34 * 19, meta.title, 1, 0.5 * 19 * [...String(meta.title)].length, false, false);
   const counts = meta.counts.toUpperCase();
   say("mono", 7.5, 0.9, mix(T.text, T.sky, 0.5), LEFT - 26, H - 34 - 0.34 * 7.5, counts, 1, helvetica(counts, 7.5, 0.9), false, false);
+  // The other maps shown, each named with its own counts and commit: never a total under this
+  // audit's name.
+  if (meta.beside) say("label", 7.5, 0, mix(T.text, T.sky, 0.5), LEFT - 26, H - 20 - 0.34 * 7.5, meta.beside, 1, helvetica(meta.beside, 7.5, 0), false, false);
   return { W, H, layers, texts, ground: T.sky, ground2: T.sky2 || T.sky, dark };
 }

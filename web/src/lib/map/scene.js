@@ -816,7 +816,8 @@ class Scene {
         A.libraries.forEach((L, k) => {
           const t = this.mixT, x = L.top[0][0] + (L.top[1][0] - L.top[0][0]) * t, y = L.top[0][1] + (L.top[1][1] - L.top[0][1]) * t;
           const text = String(L.title), font = `400 15px ${this.fonts.serif}`, w = this.measure(text, font) + 2;
-          const box = this.place(w, 18, (x - v.cx) * v.scale + this.w / 2, (y - v.cy) * v.scale + this.h / 2, "middle", true);
+          // (A title, like every label, never covers the title, the tools, a panel or the card.)
+          const box = this.place(w, 18, (x - v.cx) * v.scale + this.w / 2, (y - v.cy) * v.scale + this.h / 2, "middle", false);
           if (box) out.push({ key: "t" + k, kind: "l-title", text, box });
         });
       }
@@ -843,6 +844,22 @@ class Scene {
         shown++;
         this.clusterBoxes[k] = box;
         out.push({ key: "c" + k, kind: "l-cluster", text: c.label, box, color: css(mix(this.T.palette[k], this.T.text, this.dark ? 0.5 : 0.7)) });
+      }
+      // The outer ring's groups, each library and its top-level modules, named dimmer than the
+      // clusters, as many as there is room for.
+      if (s.ring?.groups?.length) {
+        const R = s.ring, font = `500 8.5px ${this.fonts.sans}`;
+        let named = 0;
+        for (const [k, g] of R.groups.entries()) {
+          if (named >= most) break;
+          let sx = 0, sy = 0;
+          for (const j of g.items) { const [x, y] = this.ringAt(R, j); sx += x; sy += y; }
+          const x = sx / g.items.length, y = sy / g.items.length, text = String(g.name), w = this.measure(text.toUpperCase(), font, 0.85) + 2;
+          const box = this.place(w, 11, x, y + (g.module ? 9 : -9), "middle", false);
+          if (!box) continue;
+          named++;
+          out.push({ key: "r" + k, kind: g.module ? "l-ring l-ring-module" : "l-ring", text, box });
+        }
       }
       // Declarations' names once the reader has zoomed in two levels (or a highlight is shown):
       // the highlighted first, then main results, then the most used.
