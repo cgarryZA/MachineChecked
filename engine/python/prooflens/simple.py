@@ -1058,8 +1058,10 @@ def probe_modules(root: Path, modules: list[str], libs: list[str], requests: lis
         if sessions is not None:
             sessions[label] = list(group)
         try:
+            # The module-wide requests walk the session's own modules, not every project
+            # module it imports (a library's session would otherwise do its imports' work).
             out = run_simple_probe(root, group, libs, requests, lake, work=work, log=log,
-                                   label=label, extra=extra)
+                                   label=label, extra={**(extra or {}), "walk_modules": group})
         except ViewError as e:
             if len(group) == 1:
                 failed[group[0]] = kept_failure(str(e))
@@ -1547,8 +1549,11 @@ class LeanFacts:
                         docs.setdefault(r["module"], []).append(_clean(r))
                     elif r["record"] == "refs":
                         refs.setdefault(r["module"], []).append(_clean(r))
+                # A session walks its own modules only (`walk_modules`), so it stores theirs;
+                # a module it only imports is stored by the session of its own library.
+                own = set(mods)
                 for m in graph:
-                    if m in built:
+                    if m in built and m in own:
                         self._put("index", m, st.environment([m], graph),
                                   records=per_mod.get(m, []), moddocs=docs.get(m, []),
                                   refs=_dedup(refs.get(m, [])),
@@ -1563,7 +1568,7 @@ class LeanFacts:
                     if r["record"] == "atlas-outside":
                         ring.setdefault(r["module"], []).append(_clean(r))
                 for m in graph:
-                    if m not in built:
+                    if m not in built or m not in mods:
                         continue
                     if errs:
                         # Kept with the module's environment, so that the build that reads the
