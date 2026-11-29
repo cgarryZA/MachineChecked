@@ -158,7 +158,7 @@
   // (A map in parts fetches its dependencies when the claim colouring or a claim is shown, to
   // mark what the claims' declarations rest on.)
   $effect(() => {
-    if (!parts) return;
+    if (!A || !parts) return;
     const want = act ? [code.Atlas.HALF[act]] : mode === "claim" || claimFor ? ["uses", "used_by"] : [];
     untrack(() => Promise.all(want.map((h) => parts.half(h))).catch(partFailed));
   });
@@ -325,7 +325,7 @@
   function showTable(on) { asTable = on; remember(); }
   // The table lists every declaration with its names, columns and dependencies.
   const tableReady = $derived(got + gotEdges >= 0 && A && (!A.split || (A.hasNames && A.hasColumns && A.hasEdges)));
-  $effect(() => { if (table && parts) untrack(() => Promise.all([parts.names(), parts.columns(), parts.edges()]).catch(partFailed)); });
+  $effect(() => { if (table && A && parts) untrack(() => Promise.all([parts.names(), parts.columns(), parts.edges()]).catch(partFailed)); });
   // The map's keys, while it has the focus: those of the scene, then N for the next declaration in
   // view (Shift+N the one before) and Esc to close the card.
   function mapKey(e) {
