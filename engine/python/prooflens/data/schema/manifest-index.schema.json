@@ -323,6 +323,14 @@
     },
     "semantic": {
       "$ref": "#/$defs/semantic"
+    },
+    "atlas": {
+      "type": "string",
+      "description": "The map of the formalisation (machinechecked/atlas@1), when the build wrote one."
+    },
+    "atlas_unavailable": {
+      "type": "string",
+      "description": "Why the build wrote no map, in a plain sentence."
     }
   },
   "$defs": {

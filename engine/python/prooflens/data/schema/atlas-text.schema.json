@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/cgarryZA/ProofLens/schema/atlas-text.schema.json",
+  "title": "The Lean text of a map",
+  "description": "Each declaration's statement as Lean prints it (cut at 4,000 characters, statement_cut 1) and its docstring, by the atlas document's declaration numbers. Shown as text.",
+  "type": "object",
+  "required": [
+    "schema",
+    "form",
+    "release",
+    "statement",
+    "statement_cut",
+    "doc"
+  ],
+  "properties": {
+    "schema": {
+      "const": "machinechecked/atlas-text@1"
+    },
+    "form": {
+      "enum": [
+        "single",
+        "split"
+      ]
+    },
+    "release": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "statement": {
+      "type": "array",
+      "items": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "statement_cut": {
+      "type": "array",
+      "items": {
+        "enum": [
+          0,
+          1
+        ]
+      }
+    },
+    "doc": {
+      "type": "array",
+      "items": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    }
+  }
+}

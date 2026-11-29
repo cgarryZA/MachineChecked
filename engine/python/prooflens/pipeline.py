@@ -249,7 +249,8 @@ def build(cfg: Config, release: str | None = None, skip_lean: bool = False,
     write_preview(site, index, chunks, store, pdfs, web_dist,
                   rq.prioritise(rq.assurance_queue(index, chunks, store, cfg.statement_authors),
                                 changes, claims=index["claims"]),
-                  changes=changes, content=found, work_dir=cfg.out_dir, root=cfg.lean_root)
+                  changes=changes, content=found, work_dir=cfg.out_dir, root=cfg.lean_root,
+                  atlas=atlas_facts(cfg, lake, log), atlas_clusters=atlas_clusters(cfg))
     for n in (found or {}).get("notes", []):
         log(f"note: {n}")
     log(f"evidence {eid[:12]}  release {rel}  site {site}")
@@ -654,9 +655,28 @@ def rebuild_site(cfg: Config, web_dist: Path | None = None, release: str | None 
     write_preview(site, index, chunks, store, pdf_paths(cfg, record["body"]), web_dist,
                   rq.prioritise(rq.assurance_queue(index, chunks, store, cfg.statement_authors),
                                 changes, claims=index["claims"]),
-                  changes=changes, content=found, work_dir=cfg.out_dir, root=cfg.lean_root)
+                  changes=changes, content=found, work_dir=cfg.out_dir, root=cfg.lean_root,
+                  atlas=atlas_facts(cfg), atlas_clusters=atlas_clusters(cfg))
     return {"release": rel["release"], "evidence": rel["evidence"], "site": site,
             "index": index, "content": found}
+
+
+def atlas_facts(cfg: Config, lake: str = "lake", log=None) -> dict:
+    """The map's facts from the facts store the content index reads and writes
+    (`content.build`), with no Lean session of its own, or why there are none."""
+    from . import atlas as atlas_mod
+    return atlas_mod.site_facts(cfg.lean_root, cfg.out_dir / "build", lake, log, reuse_only=True)
+
+
+def atlas_clusters(cfg: Config) -> list[dict] | None:
+    """The clusters the configuration names (`[[atlas.clusters]]`), if any."""
+    import tomllib
+    from . import atlas as atlas_mod
+    try:
+        raw = tomllib.loads(Path(cfg.path).read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return None
+    return atlas_mod.read_cluster_config((raw.get("atlas") or {}).get("clusters"))
 
 
 def release_changes(cfg: Config, release: str, notes: list | None = None) -> dict | None:
@@ -693,7 +713,8 @@ def write_preview(site: Path, index: dict, chunks: dict, store: dict, pdfs: dict
                   web_dist: Path | None, queue: dict | None = None,
                   expansions: dict | None = None, changes: dict | None = None,
                   content: dict | None = None, work_dir: Path | None = None,
-                  root: Path | None = None):
+                  root: Path | None = None, atlas: dict | None = None,
+                  atlas_clusters: list[dict] | None = None):
     """Write the reader and its data to `site`. Definitions expanded at their applications, and
     a declaration's equations after its first 64, are written on their own
     (`data/expansions/<key>.json`, `mf.split_expansions`), together with `expansions` already
@@ -702,7 +723,9 @@ def write_preview(site: Path, index: dict, chunks: dict, store: dict, pdfs: dict
     the paper-number check (`content.py`), as `data/retrieval.json` and `data/numbering.json`.
     An audit's index (not a paper page's) gets its semantic summary (`semantic.py`), computed from
     these records and the findings in force of the workspaces in `work_dir`, checked against
-    the data written (`with_workspace_findings`)."""
+    the data written (`with_workspace_findings`). `atlas`, the map's facts (`atlas.extract`) or
+    why there are none, is written last as `data/atlas.json` (`atlas.write_site`): its main
+    results are read from the data written."""
     given, summarised = index, chunks
     if index.get("mode") != "paper":
         from . import semantic
@@ -754,6 +777,9 @@ def write_preview(site: Path, index: dict, chunks: dict, store: dict, pdfs: dict
         link_or_copy(pdf, data / "papers" / f"{pid}.pdf")
     if index.get("mode") != "paper" and work_dir is not None:
         with_workspace_findings(data, index, given, summarised, work_dir, root)
+    if atlas is not None and index.get("mode") != "paper":
+        from . import atlas as atlas_mod
+        atlas_mod.write_site(data, index, chunks, atlas, work_dir, root, atlas_clusters, given)
 
 
 def with_workspace_findings(data: Path, written: dict, given: dict, chunks: dict,
