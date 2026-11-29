@@ -168,6 +168,25 @@ def test_toy_a_definitions_body_changes_and_the_map_agrees_with_changes(toy, cap
     due = {d["claim"] for d in chg.due(rep) if d["name"] == "Toy.IsEven"}
     assert due and marked["Toy.IsEven"]["claims_reopened"] == sorted(due)
     assert cmp["added"] == [] and cmp["removed"] == [] and cmp["moved"] == []
+    # An export carries it with the map, naming only the claims it publishes; with
+    # `lean = false` it carries neither.
+    from prooflens import config as cfgmod
+    from prooflens.export import export
+    out = toy.parent / "public"
+    export(cfgmod.load(toy / "machinechecked.toml"), out)
+    pidx = json.loads((out / "data/index.json").read_text())
+    assert pidx["atlas_changes"] == index["atlas_changes"]
+    published = json.loads((out / "data/atlas-changes.json").read_text())
+    validate(published, "atlas-changes")
+    shown = {c["id"] for c in pidx["claims"]}
+    assert set(published["claims_reopened"]) == set(cmp["claims_reopened"]) & shown
+    edit(toy / "machinechecked.toml", "lean = true", "lean = false")
+    closed = toy.parent / "closed"
+    export(cfgmod.load(toy / "machinechecked.toml"), closed)
+    cidx = json.loads((closed / "data/index.json").read_text())
+    assert not (closed / "data/atlas-changes.json").exists()
+    assert "atlas_changes" not in cidx and "atlas_changes_unavailable" not in cidx
+    edit(toy / "machinechecked.toml", "lean = false", "lean = true")
     # A release that kept no map facts: the map says so and offers no comparison.
     (cfg.out_dir / "maps" / f"{rep['from']['evidence']}.json").unlink()
     pipeline.rebuild_site(cfg)

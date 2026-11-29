@@ -528,7 +528,10 @@ none) and `doc`, the docstring.
 `data/changes.json`. The index lists it as `atlas_changes`, `[{from, path}]` (the release it
 compares with and its file), or says why there is none as `atlas_changes_unavailable`. It is
 written with the map, in either form of the map: declarations are referred to by the later
-map's numbers, and a removed one by its name. No status, fingerprint or gate reads it.
+map's numbers, and a removed one by its name. No status, fingerprint or gate reads it. An
+export carries it only with the map and the change summary (`changes.json`), and its
+`claims_reopened` only name claims the export publishes; with `lean = false` for any paper it
+carries none of it.
 
 | Field | Content |
 |---|---|
