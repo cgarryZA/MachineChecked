@@ -93,6 +93,7 @@ Each failure a full assessment must catch has a test, mostly in `tests/mutations
 | A proposition, proof, witness or definition the probe cannot find (its module not in `modules`) | violation naming the declaration, and the module that declares it when the source shows one; clause open; no statement shown or queued; `check --fix-modules` adds a module only when it is the one unlisted module declaring the name, keeps the rest of the file, and checks again | `test_a_module_left_out_of_modules`, `test_a_proposition_in_a_module_the_probe_does_not_load`, `test_check_fix_modules_lists_the_modules_a_clause_needs`, `tests/contracts/test_fix_modules.py` |
 | Specification layer imports acceptance layer | layering violation | `test_specification_layer_importing_the_acceptance_layer` |
 | Private source or PDF in an export | export blocked | `test_export_with_a_leak_is_blocked`, `test_unapproved_pdf_is_blocked` |
+| A lemma no claim names, with a docstring and statement only the map prints, exported with `lean = false` | no map (no `atlas.json` or `atlas-text.json`, the index says why, no `map` in `audit.json`); its name, docstring and statement appear nowhere in the export | `test_the_map_is_published_with_the_lean_and_not_without_it` |
 | Shell escape or writes outside the build directory | refused | `test_shell_escape_is_off`, `test_tex_cannot_write_outside_its_build_directory` |
 
 Not yet covered: a manuscript and a displayed PDF from different commits (a provenance mismatch), and a quantifier reversal reported as a finding between two releases.

@@ -30,10 +30,12 @@ function seen(rgb, sight) {
 }
 const dE = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 
-// The page's background in each theme, from the reader's theme.
-const theme = fs.readFileSync(new URL("../src/theme.css", import.meta.url), "utf8");
-const bgs = [...theme.matchAll(/--bg:\s*(#[0-9a-f]{6})/gi)].map((m) => m[1]);
-const BG = { light: bgs[0], dark: bgs[1] };
+// The map's ground in each look, from the Map view's styles.
+const view = fs.readFileSync(new URL("../src/components/MapView.svelte", import.meta.url), "utf8");
+const BG = Object.fromEntries(["dark", "light"].map((l) => [l, view.match(new RegExp(`\\[data-look="${l}"\\][^}]*--map-sky:\\s*(#[0-9a-f]{6})`, "i"))[1]]));
+// Forty-eight clusters in twelve families of four.
+const CLUSTERS = Array.from({ length: 48 }, () => ({}));
+const FAMILIES = Array.from({ length: 12 }, (_, f) => ({ clusters: [0, 1, 2, 3].map((j) => 4 * f + j) }));
 
 for (const name of ["light", "dark"]) {
   const dark = name === "dark";
@@ -51,7 +53,7 @@ for (const name of ["light", "dark"]) {
         assert.ok(dE(c, bg) >= 0.12, `${mode} ramp stands out from the page (${at})`);
       }
     }
-    for (const c of clusterPalette(48, dark).map((c) => seen(c, sight))) {
+    for (const c of clusterPalette(CLUSTERS, FAMILIES, dark).map((c) => seen(c, sight))) {
       assert.ok(dE(c, dim) >= 0.08, `a cluster colour stays apart from the grey (${at})`);
       assert.ok(dE(c, bg) >= 0.12, `a cluster colour stands out from the page (${at})`);
     }

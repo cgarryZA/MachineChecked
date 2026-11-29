@@ -1,6 +1,5 @@
-// The map's colours: a palette for its clusters, and two ramps (steps from a main result, depth),
-// light and dark. Cluster hues step round by the golden angle, with lightness and chroma in turn,
-// so that neighbours in the list stay apart. Ramps run from warm to cool.
+// The map's colours: a few families of jewel tones for its clusters, and two ramps (steps from a
+// main result, depth), in a dark look (the night sky) and a light one (paper).
 
 export function oklch(l, c, h) {
   const a = c * Math.cos((h * Math.PI) / 180), b = c * Math.sin((h * Math.PI) / 180);
@@ -18,32 +17,39 @@ export function oklch(l, c, h) {
   });
 }
 
-export function clusterPalette(k, dark) {
-  const out = [];
-  for (let i = 0; i < k; i++) {
-    const hue = (28 + i * 137.508) % 360;
-    out.push(dark ? oklch([0.8, 0.72, 0.86][i % 3], [0.15, 0.17, 0.12][i % 3], hue)
-                  : oklch([0.62, 0.52, 0.7][i % 3], [0.19, 0.17, 0.15][i % 3], hue));
-  }
+// Hues of cut stones: sapphire, teal, amethyst, emerald, garnet, topaz, rose, lapis, peridot,
+// amber, violet, aquamarine.
+const JEWELS = [255, 195, 305, 155, 25, 80, 350, 230, 125, 55, 285, 175];
+
+// A colour for each cluster. The k-th family (in the document's palette order) takes the k-th
+// stone's hue; its clusters, in their listed order, differ from it by small steps of hue (8°) and
+// three depths, so that the map has a few families of colour, not a rainbow. Without families,
+// each cluster is a family of its own.
+export function clusterPalette(clusters, families, dark) {
+  const out = new Array(clusters.length);
+  const fams = families?.length ? families : clusters.map((_, k) => ({ clusters: [k] }));
+  fams.forEach((f, fi) => f.clusters.forEach((k, j) => {
+    const hue = (JEWELS[fi % JEWELS.length] + (((j * 2) % 5) - 2) * 8 + 360) % 360;
+    out[k] = dark ? oklch([0.78, 0.7, 0.85][j % 3], [0.105, 0.12, 0.08][j % 3], hue)
+                  : oklch([0.55, 0.46, 0.63][j % 3], [0.12, 0.13, 0.1][j % 3], hue);
+  }));
+  for (let k = 0; k < out.length; k++) if (!out[k]) out[k] = dark ? [120, 132, 152] : [140, 146, 156];
   return out;
 }
 
 const hex = (h) => [1, 3, 5].map((k) => parseInt(h.slice(k, k + 2), 16));
-const toHex = (rgb) => "#" + rgb.map((v) => v.toString(16).padStart(2, "0")).join("");
-// Each ramp runs through hues at one chroma with its lightness falling (rising, for depth in the
-// dark theme) evenly, so that its order reads in lightness alone, whatever the reader's colour
-// vision; and it stays clear of the grey of what the main results do not use.
-function oklchRamp([l0, l1], [h0, h1], c) {
-  return Array.from({ length: 6 }, (_, k) => toHex(oklch(l0 + ((l1 - l0) * k) / 5, c, h0 + ((h1 - h0) * k) / 5)));
-}
+// The ramps: steps from a main result (warm near one, cooler further), and depth (the chain
+// beneath a declaration, from short to long).
 export const RAMPS = {
-  steps: { light: oklchRamp([0.8, 0.34], [85, 290], 0.16), dark: oklchRamp([0.95, 0.56], [90, 285], 0.13) },
-  depth: { light: oklchRamp([0.75, 0.3], [190, 275], 0.11), dark: oklchRamp([0.55, 0.94], [250, 160], 0.1) },
+  steps: { dark: ["#f6e3a1", "#f2b872", "#e58a78", "#c96aa5", "#8160c6", "#3b5bb9"],
+           light: ["#d6962e", "#d2623a", "#bd3f63", "#8f3690", "#5a3a9c", "#1c276b"] },
+  depth: { dark: ["#34506e", "#3c7498", "#4a9bb0", "#69bfb8", "#a3dcc0", "#e2f5d3"],
+           light: ["#8ccfc8", "#4fb0b8", "#2f8aa9", "#2c669b", "#2c4585", "#221f5a"] },
 };
-// The grey of what the main results do not use, and the main results' star.
+// The grey of what the main results do not use, and the main results' gold.
 export const MARKS = {
-  light: { dim: "#dadde2", star: "#74d13c", starEdge: "#17451f" },
-  dark: { dim: "#3a403e", star: "#7fdc45", starEdge: "#0e2a14" },
+  dark: { dim: "#262d3e", star: "#e9c46a" },
+  light: { dim: "#e2e4e8", star: "#946300" },
 };
 export function rampStops(mode, dark) { return RAMPS[mode][dark ? "dark" : "light"]; }
 export function ramp(mode, dark, t) {
