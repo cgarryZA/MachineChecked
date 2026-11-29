@@ -1025,9 +1025,10 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
   // ---- other libraries' maps beside this one (#849) ---------------------------------------
   // Two synthetic libraries, written by the engine's own code (fixtures/libraries_site.py): a
   // project `Own` and a library `ToyBase` it builds on, published at its own address.
-  // The ring's band at overview: its difference from the ground at most 1/RING_QUIETER of the map's
-  // middle third's, and at least RING_SEEN of the ground's luminance (and a little) from it.
-  const RING_QUIETER = 2, RING_SEEN = 0.02;
+  // The ring's band at overview: its mean difference from the ground between RING_BAND[0] and
+  // RING_BAND[1] of the map's middle third's; across a gap between libraries, at most RING_GAP of
+  // the band's.
+  const RING_BAND = [0.4, 0.6], RING_GAP = 0.25;
   const RING_ENGINE = process.env.ATLAS_OUTSIDE_ENGINE || path.resolve(new URL("../../engine/python", import.meta.url).pathname);
   const LIB = (() => {
     const own = path.join(root, `${dir}-libs`), base = path.join(root, "lib-base"), core = path.join(root, "lib-core");
@@ -1410,14 +1411,28 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
   };
 
   for (const look of ["dark", "light"]) {
-    await check(`at overview the ring is a quiet band, well below the map and above the ground, ${look}`, 1300, async (pg) => {
+    await check(`at overview the ring is a quiet band, below the map and clear of the ground, with its gaps, ${look}`, 1440, async (pg) => {
       await ringOn(pg, `${origin}/${dir}-ring/#/r/${release}/map?theme=${look}`);
       const geo = await scene(pg, (s, n) => {
         const R = s.state.ring, o = s.toScreenXY ? s.toScreenXY(0, 0) : [(0 - s.view.cx) * s.view.scale + s.w / 2, (0 - s.view.cy) * s.view.scale + s.h / 2];
         let rin = Infinity, rout = 0, rmap = 0;
         for (const j of R.on) { const [x, y] = s.ringAt(R, j), d = Math.hypot(x - o[0], y - o[1]); rin = Math.min(rin, d); rout = Math.max(rout, d); }
         for (let i = 0; i < n; i++) { const [x, y] = s.toScreen(i); rmap = Math.max(rmap, Math.hypot(x - o[0], y - o[1])); }
-        return { o, rin, rout, rmap };
+        // The middle of each gap between two libraries' arcs.
+        // (An arc's points are in rows outwards: its ends are its points furthest round.)
+        const gaps = [], libs = R.groups.filter((g) => !g.module), at = (j) => Math.atan2(R.y[j], R.x[j]);
+        const wrap = (t) => Math.atan2(Math.sin(t), Math.cos(t));
+        const ends = libs.map((g) => {
+          const m = at(g.items[g.items.length >> 1]);
+          let lo = 0, hi = 0;
+          for (const j of g.items) { const t = wrap(at(j) - m); lo = Math.min(lo, t); hi = Math.max(hi, t); }
+          return [m + lo, m + hi];
+        });
+        for (let k = 0; k + 1 < libs.length; k++) {
+          const a = ends[k][1], b = ends[k + 1][0];
+          gaps.push(a + wrap(b - a) / 2);
+        }
+        return { o, rin, rout, rmap, gaps };
       }, WIDE.n);
       // The picture of the canvas alone: no names, no panels.
       await pg.addStyleTag({ content: ".map-labels, .hud, .col { visibility: hidden !important }" });
@@ -1432,21 +1447,25 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
         const x = c.getContext("2d");
         x.drawImage(img, 0, 0);
         const d = x.getImageData(0, 0, c.width, c.height).data, lin = (v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
-        const sum = { band: [0, 0], middle: [0, 0], ground: [0, 0] };
+        const sum = { band: [0, 0], middle: [0, 0], ground: [0, 0], gap: [0, 0] };
+        const inGap = (px, py, r) => { const t = Math.atan2(py - g.o[1], px - g.o[0]); return g.gaps.some((a) => Math.abs(Math.atan2(Math.sin(t - a), Math.cos(t - a))) * r <= 3); };
         for (let py = 0; py < c.height; py++) for (let px = 0; px < c.width; px++) {
           const r = Math.hypot(px - g.o[0], py - g.o[1]);
-          const where = r >= g.rin && r <= g.rout ? "band" : r <= g.rmap / 3 ? "middle" : r >= g.rout + 30 && r <= g.rout + 60 ? "ground" : null;
+          const where = r >= g.rin && r <= g.rout ? (inGap(px, py, r) ? "gap" : "band") : r <= g.rmap / 3 ? "middle" : (r >= g.rout + 6 && r <= g.rout + 14) || (r >= g.rin - 14 && r <= g.rin - 6) ? "ground" : null;
           if (!where) continue;
           const k = 4 * (py * c.width + px);
           sum[where][0] += 0.2126 * lin(d[k]) + 0.7152 * lin(d[k + 1]) + 0.0722 * lin(d[k + 2]); sum[where][1]++;
         }
         return Object.fromEntries(Object.entries(sum).map(([k, [v, n]]) => [k, v / n]));
       }, [shot, geo]);
-      // Measured as each region's difference from the ground: light on the dark look, dark on paper.
-      const lift = (v) => Math.abs(v - L.ground), band = lift(L.band), middle = lift(L.middle);
-      console.log(`  ${look}: band ${band.toFixed(5)}, middle ${middle.toFixed(5)}, ground ${L.ground.toFixed(4)}`);
-      assert.ok(band < middle / RING_QUIETER, `the band (${band.toFixed(5)}) is at most 1/${RING_QUIETER} of the map's middle third (${middle.toFixed(5)})`);
-      assert.ok(band > RING_SEEN * L.ground + 0.0005, `the band (${band.toFixed(5)}) is distinguishable from the ground (${L.ground.toFixed(4)})`);
+      // Measured as each region's difference from the ground just inside and outside the band (the
+      // ground is shaded, so it is taken where the band is): light on the dark look, dark on paper.
+      const lift = (v) => Math.abs(v - L.ground), band = lift(L.band), middle = lift(L.middle), gap = lift(L.gap);
+      console.log(`  ${look}: band ${band.toFixed(5)} (${(band / middle).toFixed(2)} of the middle ${middle.toFixed(5)}), gaps ${gap.toFixed(5)}, ground ${L.ground.toFixed(4)}`);
+      assert.ok(band >= RING_BAND[0] * middle && band <= RING_BAND[1] * middle,
+        `the band (${band.toFixed(5)}) is between ${RING_BAND[0]} and ${RING_BAND[1]} of the map's middle third (${middle.toFixed(5)})`);
+      assert.ok(geo.gaps.length === 4, `${geo.gaps.length} gaps`);
+      assert.ok(gap <= RING_GAP * band, `across the gaps between libraries (${gap.toFixed(5)}) the band falls to the ground (band ${band.toFixed(5)})`);
     });
   }
 

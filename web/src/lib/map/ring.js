@@ -32,8 +32,8 @@ export function ringMarks(R, scale, dark) {
   const sp = Math.max(1e-6, ringGeometry(R).spacing * scale);
   const r = Math.max(0.45, Math.min(1.5, 0.28 * sp));
   const cover = (Math.PI * r * r) / (sp * sp);
-  const a = (dark ? 0.26 : 0.17) * Math.min(1, 0.16 / cover);
-  return { r, a: Math.max(dark ? 0.045 : 0.035, Math.min(dark ? 0.32 : 0.22, a)) };
+  const a = (dark ? 0.36 : 0.26) * Math.min(1, 0.16 / cover);
+  return { r, a: Math.max(dark ? 0.085 : 0.053, Math.min(dark ? 0.6 : 0.34, a)) };
 }
 
 const wrap = (t) => Math.atan2(Math.sin(t), Math.cos(t));
@@ -46,9 +46,11 @@ export function ringNames(R, apart) {
   const xs = apart ? R.apart_x : R.x, ys = apart ? R.apart_y : R.y;
   const plan = R.groups.map((g, k) => {
     const mx = apart ? g.apart_x : g.x, my = apart ? g.apart_y : g.y;
-    const first = g.items[0], last = g.items[g.items.length - 1], mid = g.items[g.items.length >> 1];
-    const am = Number.isFinite(mx) && Number.isFinite(my) ? Math.atan2(my, mx) : angleOf(xs, ys, mid);
-    const span = Math.abs(wrap(angleOf(xs, ys, last) - am)) + Math.abs(wrap(am - angleOf(xs, ys, first)));
+    const am = Number.isFinite(mx) && Number.isFinite(my) ? Math.atan2(my, mx) : angleOf(xs, ys, g.items[g.items.length >> 1]);
+    // An arc's points are laid in rows outwards, so its ends are its points furthest round.
+    let lo = 0, hi = 0;
+    for (const j of g.items) { const t = wrap(angleOf(xs, ys, j) - am); lo = Math.min(lo, t); hi = Math.max(hi, t); }
+    const span = hi - lo;
     return { key: k, name: String(g.name), module: !!g.module, library: g.library ?? g.name, size: g.items.length, angle: am, span };
   });
   const libs = plan.filter((p) => !p.module).sort((a, b) => b.size - a.size || a.key - b.key);
