@@ -352,7 +352,13 @@ def test_a_clone_of_the_toy_is_reviewed_from_its_committed_snapshot_without_lean
         assert "reviewing the project's review snapshot review-snapshot/" in r.stderr
         return r.stdout
 
-    assert unit in json.loads(review("status", "--json"))["open"]
+    doc = json.loads(review("status", "--json"))
+    assert unit in doc["open"]
+    # A reviewed definition is listed with its markers, read from the snapshot's records.
+    defs = [r for r in doc["not_open"] if r["unit"].startswith("def:") and r["reason"] ==
+            "reviewed"]
+    assert defs and all(r["markers"] and all(m["by"] and m["hash"] for m in r["markers"])
+                        for r in defs)
     review("read", unit)
     review("lock", unit, str(t / "reading.md"))
     assert "Toy.triangle" in review("show", unit)
