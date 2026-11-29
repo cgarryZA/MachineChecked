@@ -17,6 +17,9 @@
      "text": "One witness meeting every hypothesis at once shows that they can hold together; an example for each one separately does not. When the scope of a quantifier is ambiguous, a counterexample under one reading is worth recording. The author's account of a witness comes with the author's review, after your verdict."},
     {"id": "grid-time", "section": "A grid in place of continuous time",
      "title": "A grid in place of continuous time",
-     "text": "A condition stated at grid times can lose what the paper requires between them: a martingale condition tested only at grid points says nothing of the conditional expectation at an intermediate time. Check whether the paper's object is the continuous one."}
+     "text": "A condition stated at grid times can lose what the paper requires between them: a martingale condition tested only at grid points says nothing of the conditional expectation at an intermediate time. Check whether the paper's object is the continuous one."},
+    {"id": "finite-rate", "section": "A rate stated over a finite index set",
+     "title": "A rate stated over a finite index set",
+     "text": "A bound ∃ C, ∀ j in a finite set, |e j| ≤ C / N j ^ 2 holds for any sequence: C can be the largest of finitely many numbers. A rate claims one constant for every j (or as N → ∞); check what the paper's constant is uniform over, and record the finite version as narrower or mismatched."}
   ]
 }
