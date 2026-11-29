@@ -159,7 +159,8 @@ def main(argv=None) -> int:
         if not papers:
             raise RegionError("the latest release read no paper from its LaTeX source")
         macros = lists(cfg, papers, args.add, args.remove)
-        inventory = json.loads(cfg.inventory.read_text(encoding="utf-8"))
+        from .pipeline import load_inventory
+        inventory = load_inventory(cfg)
         reviews, _ = load_reviews(cfg.reviews, cfg.ai_reviewers, cfg.root)
         dismissals = load_dismissals(cfg.dismissals)
         comp = cfg.comparator_log
