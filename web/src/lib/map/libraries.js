@@ -193,7 +193,9 @@ export function compose(maps) {
     // Each shown library a name was looked for in, with the names it does not have.
     for (const Q of libraries) if (Q !== L) {
       const lost = [...missing].filter((nm) => nm.split(".")[0] === Q.name).sort();
-      if (lost.length) L.notFound.push({ library: Q.name, names: lost });
+      // (With the revision of it this map's project was built against, when its part says.)
+      const pinned = (part.neighbours || []).find((nb) => nb.library === Q.name)?.commit ?? null;
+      if (lost.length) L.notFound.push({ library: Q.name, names: lost, pinned: typeof pinned === "string" ? pinned : null });
     }
   });
   for (const l of uses) l.sort((a, b) => a[0] - b[0]);

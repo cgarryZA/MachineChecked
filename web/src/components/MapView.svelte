@@ -158,13 +158,27 @@
     }).catch((e) => { outsideError = String(e.message || e); }));
   }
   $effect(() => { if (pop === "libraries" && baseA) untrack(() => loadOutside()); });
-  // A neighbour's own neighbours: its site's index, beside its atlas document, names the part
-  // that lists them; a neighbour without one names none.
+  // `&with=` names the libraries shown beside this map: a permanent link opens them, a
+  // neighbour's own neighbours once it has named them.
+  let withDone = false;
+  $effect(() => {
+    if (!baseA || withDone || !route.with?.length) return;
+    withDone = true;
+    untrack(async () => {
+      await loadOutside();
+      for (const name of route.with) {
+        const k = libs.findIndex((r) => r.library === name);
+        if (k >= 0 && !libs[k].on) await toggleLibrary(k);
+      }
+    });
+  });
+  // A neighbour's own neighbours: its atlas document names the part that lists them
+  // (`outside`), on its own site; a neighbour without one names none.
+  const siteOf = (address) => new URL("..", new URL(address, location.href));
   async function neighboursOf(row) {
+    if (typeof row.doc.outside !== "string") return null;
     try {
-      const ix = await code.fetchUntrusted(new URL("index.json", new URL(row.address, location.href)).href);
-      if (typeof ix?.atlas_outside !== "string") return null;
-      const part = await code.fetchUntrusted(new URL(ix.atlas_outside, new URL("..", new URL(row.address, location.href))).href);
+      const part = await code.fetchUntrusted(new URL(row.doc.outside, siteOf(row.address)).href);
       return !code.outsideProblem(part, row.doc.declarations.name.length) && part.release === row.doc.release ? part : null;
     } catch { return null; }
   }
@@ -208,7 +222,7 @@
     const row = libs.find((r) => r.library === L.name);
     libraryTexts.set(L.name, null);
     if (!row?.doc?.text) return;
-    code.fetchUntrusted(new URL(row.doc.text, new URL("..", new URL(row.address, location.href))).href).then((t) => {
+    code.fetchUntrusted(new URL(row.doc.text, siteOf(row.address)).href).then((t) => {
       if (t?.schema === "machinechecked/atlas-text@1" && t.form === "single" && Array.isArray(t.statement)) {
         libraryTexts.set(L.name, new code.AtlasText({ ...t, statement: t.statement.map((x) => (typeof x === "string" ? x : null)), doc: (t.doc || []).map((x) => (typeof x === "string" ? x : null)) }, L.to - L.from));
         libraryTextsGot++;
@@ -244,9 +258,17 @@
   // The names a map uses of another that the other's map does not have, with both maps' commits:
   // the maps may be of different revisions.
   const notFound = $derived(A?.libraries ? A.libraries.flatMap((L) => L.notFound.map((nf) => {
-    const Q = A.libraries.find((x) => x.name === nf.library), c = (p) => (p?.commit ? String(p.commit).slice(0, 7) : "none");
-    return { from: L.name, library: nf.library, names: nf.names,
-      words: `${plural(nf.names.length, "name")} that ${L.title} uses ${nf.names.length === 1 ? "was" : "were"} not found on the map of ${nf.library}, made from commit ${c(Q?.project)}; ${L.title}'s map was made from commit ${c(L.project)}. The two may be of different revisions, so ${nf.names.length === 1 ? "it has" : "they have"} no thread: ${nf.names.slice(0, 5).join(", ")}${nf.names.length > 5 ? ", …" : ""}.` };
+    const Q = A.libraries.find((x) => x.name === nf.library), short = (c) => String(c).slice(0, 7);
+    const made = Q?.project?.commit ? String(Q.project.commit) : null, pinned = nf.pinned;
+    const lost = `${plural(nf.names.length, "name")} that ${L.title} uses ${nf.names.length === 1 ? "was" : "were"} not found on it`;
+    const which = `${nf.names.length === 1 ? "it has" : "they have"} no thread: ${nf.names.slice(0, 5).join(", ")}${nf.names.length > 5 ? ", …" : ""}.`;
+    const same = made && pinned && (made.startsWith(pinned) || pinned.startsWith(made));
+    const words = made && pinned && !same
+      ? `The map of ${nf.library} was made from another commit of it (${short(made)}) than the one ${L.title} was built against (${short(pinned)}): ${lost}, and ${which}`
+      : made && pinned
+        ? `The map of ${nf.library} was made from the commit ${L.title} was built against (${short(made)}), but ${lost}, and ${which}`
+        : `The map of ${nf.library} was made from ${made ? `commit ${short(made)}` : "a commit it does not name"}; the revision of it ${L.title} was built against is not recorded. ${lost[0].toUpperCase() + lost.slice(1)}, and ${which}`;
+    return { from: L.name, library: nf.library, names: nf.names, words };
   })) : []);
 
   // The colours follow the reader's theme and width.
@@ -455,6 +477,8 @@
     if (route.look) query.set("theme", look);
     if (apart && A.hasApart) query.set("view", "apart");
     if (since) query.set("since", since);
+    const shownLibs = libs.filter((r) => r.on).map((r) => r.library);
+    if (shownLibs.length) query.set("with", shownLibs.join(","));
     const s = query.toString();
     return href(index.release, "map") + (s ? "?" + s : "");
   }

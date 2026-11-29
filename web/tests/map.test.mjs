@@ -1027,9 +1027,9 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
   // project `Own` and a library `ToyBase` it builds on, published at its own address.
   const RING_ENGINE = process.env.ATLAS_OUTSIDE_ENGINE || path.resolve(new URL("../../engine/python", import.meta.url).pathname);
   const LIB = (() => {
-    const own = path.join(root, `${dir}-libs`), base = path.join(root, "lib-base");
+    const own = path.join(root, `${dir}-libs`), base = path.join(root, "lib-base"), core = path.join(root, "lib-core");
     fs.cpSync(path.join(root, dir), own, { recursive: true });
-    const made = spawnSync(python, [new URL("./fixtures/libraries_site.py", import.meta.url).pathname, own, base, `${origin}/lib-base/data/atlas.json`],
+    const made = spawnSync(python, [new URL("./fixtures/libraries_site.py", import.meta.url).pathname, own, base, `${origin}/lib-base/data/atlas.json`, core, `${origin}/lib-core/data/atlas.json`],
       { encoding: "utf8", env: { ...process.env, PYTHONPATH: RING_ENGINE }, maxBuffer: 1 << 26 });
     assert.equal(made.status, 0, made.stderr);
     return { ownDir: own, baseDir: base, ...JSON.parse(made.stdout) };
@@ -1108,6 +1108,88 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
     const after = await scene(pg, (s) => ({ n: s.A.n, x: Array.from(s.A.x), y: Array.from(s.A.y), ax: Array.from(s.A.at[1].x), size: Array.from(s.size) }));
     assert.deepEqual(after, before);
     assert.equal(await pg.locator(".map-labels .l-title").count(), 0);
+  });
+
+  await check("a thread joins every use from one library to the other, and the counts go across", 1300, async (pg) => {
+    await pg.goto(libHref());
+    await pg.waitForSelector(".map-canvas[data-drawn]");
+    await showLibrary(pg, "ToyBase");
+    await pg.waitForFunction((n) => document.querySelector(".map-canvas").__scene?.A.n === n, ownN + baseN);
+    await frames(pg, 3);
+    // Every use of ToyBase the part names, found on ToyBase's map, is a thread from the user to
+    // the declaration of that name; the one name its map does not have is not.
+    const part = LIB.outside, names = part.declarations.name, want = new Set(), lost = new Set();
+    for (let i = 0; i < ownN; i++) for (let e = part.uses.offsets[i]; e < part.uses.offsets[i + 1]; e++) {
+      const nm = names[part.uses.targets[e]];
+      if (!nm.startsWith("ToyBase.")) continue;
+      if (LIB.base.names.includes(nm)) want.add(`${LIB.own.names[i]}>${nm}`); else lost.add(nm);
+    }
+    const got = await scene(pg, (s) => { const out = []; for (let k = 0; k < s.bridgePairs.length; k += 2) out.push(`${s.A.name[s.bridgePairs[k]]}>${s.A.name[s.bridgePairs[k + 1]]}`); return out; });
+    assert.ok(want.size > 0);
+    assert.deepEqual(new Set(got), want);
+    // Far fainter than a thread within a map.
+    const faint = await scene(pg, (s) => s.bridgeFade.every((f) => f <= 1));
+    assert.ok(faint);
+    // The name not found is counted, with both maps' commits.
+    await panel(pg, "Libraries");
+    const nf = await pg.locator('[data-not-found="ToyBase"]').textContent();
+    // (The project was built against the commit the map was made from: the name is not found all the same.)
+    assert.ok(nf.startsWith(`The map of ToyBase was made from the commit ${atlas.project.name} was built against (${LIB.base.project.commit.slice(0, 7)}), but ${lost.size} name${lost.size === 1 ? "" : "s"} that ${atlas.project.name} uses ${lost.size === 1 ? "was" : "were"} not found on it`), nf);
+    for (const nm of lost) assert.ok(nf.includes(nm), nf);
+    // Steps from this audit's main results reach into ToyBase: what they use there is lit, the
+    // rest is greyed when unused declarations are.
+    const st = await scene(pg, (s) => ({ steps: Array.from({ length: s.A.n }, (_, i) => s.A.steps[i]), main: s.A.main }));
+    const reached = st.steps.slice(ownN).filter((x) => x != null).length;
+    assert.ok(reached > 0 && reached < baseN, `${reached} of ${baseN} reached`);
+    // What a declaration uses, counted across: an Own declaration that uses ToyBase.
+    const user = [...want][0].split(">")[0];
+    const box = await findBox(pg);
+    await box.fill(user);
+    await box.press("Enter");
+    await card(pg).waitFor();
+    const usesAcross = await scene(pg, (s, n) => { const i = s.A.find(n); return [s.A.uses(i).length, s.A.uses(i).some((j) => s.A.lib[j] === 1)]; }, user);
+    assert.ok(usesAcross[1], "it uses a declaration of ToyBase");
+    assert.equal((await card(pg).locator("[data-act=uses] em").textContent()).split(" ")[0], String(usesAcross[0]));
+  });
+
+  await check("a neighbour may name neighbours of its own, and the libraries shown are kept in the address", 1300, async (pg) => {
+    await pg.goto(libHref());
+    await pg.waitForSelector(".map-canvas[data-drawn]");
+    await showLibrary(pg, "ToyBase");
+    // ToyBase's map names its own part, which names ToyCore: offered once ToyBase is shown.
+    await pg.locator('#pop-libraries li[data-library="ToyCore"]').waitFor();
+    assert.match(await pg.locator('#pop-libraries li[data-library="ToyCore"]').textContent(), /built on by ToyBase/);
+    await showLibrary(pg, "ToyCore");
+    const coreN = LIB.core.names.length;
+    await pg.waitForFunction((n) => document.querySelector(".map-canvas").__scene?.A.n === n, ownN + baseN + coreN);
+    // ToyBase's uses of ToyCore are threads too.
+    const across = await scene(pg, (s) => { let k2 = 0; for (let k = 0; k < s.bridgePairs.length; k += 2) if (s.A.lib[s.bridgePairs[k]] === 1 && s.A.lib[s.bridgePairs[k + 1]] === 2) k2++; return k2; });
+    assert.ok(across > 0, "threads from ToyBase to ToyCore");
+    // Three maps, each clear of the others.
+    const libsAt = await scene(pg, (s) => s.A.libraries.map((L) => [L.name, L.from, L.to]));
+    assert.deepEqual(libsAt.map((x) => x[0]), ["Own", "ToyBase", "ToyCore"]);
+    assert.match(await pg.evaluate(() => location.hash), /[?&]with=ToyBase%2CToyCore|[?&]with=ToyBase,ToyCore/);
+    // A permanent link opens them again.
+    const link = await pg.evaluate(() => location.href);
+    await pg.goto("about:blank");
+    await pg.goto(link);
+    await pg.waitForFunction((n) => document.querySelector(".map-canvas")?.__scene?.A.n === n, ownN + baseN + coreN, { timeout: 20000 });
+  });
+
+  await check("a neighbour of another revision: the names its map does not have are counted, with both commits", 1300, async (pg) => {
+    // ToyBase at another commit, where two declarations Own uses were renamed.
+    const used = [...new Set(LIB.outside.declarations.name.filter((n) => LIB.base.names.includes(n)))].slice(0, 2);
+    const href = libVariant("revision", (d) => ({ ...d, project: { ...d.project, commit: "c".repeat(40) },
+      declarations: { ...d.declarations, name: d.declarations.name.map((n) => (used.includes(n) ? n + "_renamed" : n)) } }));
+    await pg.goto(href);
+    await pg.waitForSelector(".map-canvas[data-drawn]");
+    await showLibrary(pg, "ToyBase");
+    const nf = pg.locator('[data-not-found="ToyBase"]');
+    await nf.waitFor();
+    const said = await nf.textContent();
+    // In the words #845 uses for a map of another revision.
+    assert.ok(said.startsWith(`The map of ToyBase was made from another commit of it (ccccccc) than the one ${atlas.project.name} was built against (bbbbbbb): 3 names that ${atlas.project.name} uses were not found on it`), said);
+    for (const n of used) assert.ok(said.includes(n), said);
   });
 
   for (const [name, change, said] of [

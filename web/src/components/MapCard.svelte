@@ -25,8 +25,10 @@
   const steps = $derived(A.steps[i]);
   const lines = $derived(A.lines(i));
   const cluster = $derived(A.clusterOf(i));
-  const dependsOn = $derived(A.column("depends_on", i));
-  const dependedOnBy = $derived(A.column("depended_on_by", i));
+  // With other libraries' maps beside this one, everything it depends on and everything that
+  // depends on it are counted across the maps shown.
+  const dependsOn = $derived(A.libraries ? A.reach(i, false).list.length : A.column("depends_on", i));
+  const dependedOnBy = $derived(A.libraries ? A.reach(i, true).list.length : A.column("depended_on_by", i));
   const isMain = $derived(A.mainSet.has(i));
   const hl = $derived(act && edges ? A.highlight(act, i) : null);
   // The claims that name it, each with its status as the claim's page shows it; for another
