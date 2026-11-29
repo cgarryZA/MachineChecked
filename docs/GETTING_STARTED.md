@@ -638,7 +638,10 @@ machinechecked image --out map.png --theme light --bare --width 1200 --height 67
 
 `image` opens the last build's map in a headless Chrome or Chromium already on the machine (set
 `CHROMIUM` to choose one; it says so when it finds none) and installs nothing. The picture names
-the release, the project and its commit in its PNG text, and holds no button or panel.
+the release, the project and its commit in its PNG text, and holds no button or panel. The
+browser opens only the site the command serves on `127.0.0.1`, and runs with its sandbox; where
+the machine cannot run that sandbox (as root, or where unprivileged user namespaces are off, as
+on recent Ubuntu), it runs without it and the command says so.
 
 ### How the map is made
 
