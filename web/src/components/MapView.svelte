@@ -21,11 +21,17 @@
   const code = mapCode;
   let A = $state.raw(null), text = $state.raw(null), textError = $state(null);
   let error = $state(null), noGL = $state(null);
-  let host = $state(), left = $state(), right = $state(), bar = $state();
+  let host = $state(), left = $state(), right = $state(), bar = $state(), findBox = $state();
   let scene = $state.raw(null);
   let mode = $state(["steps", "depth", "claim"].includes(route.color) ? route.color : "cluster");
   let labels = $state(true), edges = $state(true), grey = $state(false), chain = $state(false);
-  let focus = $state(-1), selected = $state(-1), act = $state(null), open = $state(false);
+  let focus = $state(-1), selected = $state(-1), act = $state(null);
+  // The panel open under the tools, if any: "find", "colours" (colours and layers) or "clusters".
+  let pop = $state(null);
+  function togglePop(name) {
+    pop = pop === name ? null : name;
+    if (pop === "find") tick().then(() => findBox?.focus());
+  }
   let q = $state(""), cursor = $state(0), hover = $state(null), said = $state("");
   // The table instead of the drawing: chosen, or where WebGL is not available.
   let asTable = $state(route.as === "table");
@@ -125,7 +131,7 @@
       if (i === selected) return;
       selected = i;
       act = i >= 0 && ACTS.includes(route.hl) ? route.hl : null;
-      if (i >= 0) { open = false; flyTo(i); }
+      if (i >= 0) { if (phone) pop = null; flyTo(i); }
     });
   });
 
@@ -159,20 +165,21 @@
     }
     const l = left?.getBoundingClientRect(), r = right?.getBoundingClientRect();
     if (phone) scene.setPadding({ l: 12, r: 12, t: bar ? bar.getBoundingClientRect().bottom - h.top + 8 : 12, b: r && selected >= 0 ? h.bottom - r.top + 8 : 12 });
-    else scene.setPadding({ l: l ? l.right - h.left + 12 : 16, r: r && selected >= 0 ? h.right - r.left + 12 : 24, t: 20, b: 20 });
+    // The map runs under the title, as the prototype's does; labels keep clear of it.
+    else scene.setPadding({ l: 60, r: r && selected >= 0 ? h.right - r.left + 12 : 40, t: 40, b: 30 });
     const boxes = [...(left?.children || []), ...(right?.children || [])].map((e) => e.getBoundingClientRect())
       .filter((b) => b.width && b.height).map((b) => ({ l: b.left - h.left, r: b.right - h.left, t: b.top - h.top, b: b.bottom - h.top }));
     scene.setObstacles(boxes);
   }
   $effect(() => {
     if (!left || !right || !scene) return;
-    selected >= 0; open;
+    selected >= 0; pop;
     const ro = new ResizeObserver(() => pad());
     ro.observe(left); ro.observe(right);
     for (const e of [...left.children, ...right.children]) ro.observe(e);
     return () => ro.disconnect();
   });
-  $effect(() => { selected; phone; open; requestAnimationFrame(pad); });
+  $effect(() => { selected; phone; pop; requestAnimationFrame(pad); });
   // Entering or leaving the presentation shows the whole map again, unless the reader has moved it.
   $effect(() => {
     present;
@@ -195,7 +202,9 @@
       if (e.altKey || e.ctrlKey || e.metaKey || table) return;
       if (/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || "")) return;
       if (e.key === "p" || e.key === "P") { e.preventDefault(); setPresent(!present); }
+      else if (e.key === "/" && !present) { e.preventDefault(); pop = "find"; tick().then(() => findBox?.focus()); }
       else if (e.key === "Escape" && present) { e.preventDefault(); e.stopPropagation(); setPresent(false); }
+      else if (e.key === "Escape" && pop) { e.preventDefault(); e.stopPropagation(); pop = null; }
     };
     addEventListener("keydown", onKey, true);
     return () => removeEventListener("keydown", onKey, true);
@@ -218,7 +227,7 @@
   function select(i, fly, focusCard = false) {
     if (i !== selected) act = null;
     selected = i;
-    if (i >= 0) { open = false; said = `${A.short[i]}: ${A.kindOf(i)} in cluster ${A.clusterOf(i)?.label ?? ""}`; }
+    if (i >= 0) { if (phone) pop = null; said = `${A.short[i]}: ${A.kindOf(i)} in cluster ${A.clusterOf(i)?.label ?? ""}`; }
     if (location.hash !== link(i)) location.hash = link(i);
     if (i >= 0 && fly && !table) flyTo(i);
     // Chosen from a list, the card takes the focus, so that the keyboard goes on from there.
@@ -259,7 +268,7 @@
     } else if (e.key === "Enter") { e.preventDefault(); pick(hits[cursor]); }
     else if (e.key === "Escape") { e.preventDefault(); q = ""; }
   }
-  function pick(i) { q = ""; select(i, true); }
+  function pick(i) { q = ""; pop = null; select(i, true); }
 
   const palette = $derived(code && A ? code.clusterPalette(A.clusters, A.doc.clusters?.families, dark) : []);
   const swatch = (k) => (palette[k] ? `rgb(${palette[k].join(",")})` : "var(--faint)");
@@ -293,7 +302,7 @@
       <div class="table-pane" class:carded={selected >= 0}>
         <header class="table-head">
           <h1>{A.doc.project?.name || "Map"}</h1>
-          <p class="counts"><b>{fmt(counts.declarations)}</b> declarations · <b>{fmt(counts.dependencies)}</b> uses between them{hasMain ? " · " + unusedLabel : ""}</p>
+          <p class="counts"><b>{fmt(counts.declarations)}</b> declarations · <b>{fmt(counts.dependencies)}</b> dependencies{hasMain ? " · " + unusedLabel : ""}</p>
           {#if noGL}<p class="nogl" role="status">{noGL}</p>
           {:else}<button class="switch" type="button" onclick={() => showTable(false)}>Show the map</button>{/if}
         </header>
@@ -323,37 +332,48 @@
     {/if}
 
     {#if !table && !present}
-    <div class="col left" class:open bind:this={left}>
-      <section class="card head-card" bind:this={bar}>
-        <div class="head">
-          <h1>{A.doc.project?.name || "Map"}</h1>
-          <button class="icon-btn more" type="button" aria-expanded={open} aria-label="Show the map's options" onclick={() => (open = !open)}>
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" /></svg>
-          </button>
+    <div class="col left hud" bind:this={left}>
+      <header class="title" bind:this={bar}>
+        <p class="eyebrow first">Atlas</p>
+        <h1>{A.doc.project?.name || "Map"}</h1>
+        <p class="counts"><b>{fmt(counts.declarations)}</b> declarations · <b>{fmt(counts.dependencies)}</b> dependencies</p>
+        <div class="tools" role="toolbar" aria-label="Map tools">
+          <button class="tool" type="button" aria-label="Find a declaration" title="Find a declaration ( / )" aria-expanded={pop === "find"} aria-controls="pop-find" onclick={() => togglePop("find")}>
+            <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.6" /><path d="M10.5 10.5 14 14" /></svg></button>
+          <button class="tool" type="button" aria-label="Colours and layers" title="Colours and layers" aria-expanded={pop === "colours"} aria-controls="pop-colours" onclick={() => togglePop("colours")}>
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h11M2.5 11.5h11" /><circle cx="6" cy="4.5" r="1.6" /><circle cx="10.5" cy="11.5" r="1.6" /></svg></button>
+          <button class="tool" type="button" aria-label="Clusters" title="Clusters" aria-expanded={pop === "clusters"} aria-controls="pop-clusters" onclick={() => togglePop("clusters")}>
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4h7.5M6 8h7.5M6 12h7.5" /><circle cx="3" cy="4" r=".6" /><circle cx="3" cy="8" r=".6" /><circle cx="3" cy="12" r=".6" /></svg></button>
+          <button class="tool" type="button" aria-label="Show as a table" title="Show as a table" onclick={() => showTable(true)}>
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3.5h11v9h-11zM2.5 6.5h11M2.5 9.5h11M6.5 3.5v9" /></svg></button>
+          <button class="tool present-btn" type="button" aria-label="Present: only the map and its caption" title="Show only the map ( P ); Esc brings the tools back" onclick={() => setPresent(true)}>
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10" /></svg></button>
+          <button class="tool look-btn" type="button" aria-label={dark ? "Draw the map light, on paper" : "Draw the map dark, as a night sky"} title={dark ? "Light" : "Dark"} aria-pressed={!dark} onclick={() => setLook(dark ? "light" : "dark")}>
+            <svg viewBox="0 0 16 16" aria-hidden="true">{#if dark}<path d="M13.2 9.6A5.6 5.6 0 0 1 6.4 2.8a5.6 5.6 0 1 0 6.8 6.8Z" />{:else}<circle cx="8" cy="8" r="3" /><path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M3.4 12.6l1.1-1.1M11.5 4.5l1.1-1.1" />{/if}</svg></button>
         </div>
-        <p class="counts"><b>{fmt(counts.declarations)}</b> declarations · <b>{fmt(counts.dependencies)}</b> uses between them</p>
-        <div class="switches">
-          <button class="switch" type="button" onclick={() => showTable(true)}>Show as a table</button>
-          <button class="switch look-btn" type="button" aria-pressed={!dark} onclick={() => setLook(dark ? "light" : "dark")} title="Draw the map dark, as a night sky, or light, on paper">{dark ? "Light" : "Dark"}</button>
-          <button class="switch present-btn" type="button" onclick={() => setPresent(true)} title="Only the map and a caption, for a talk or a picture; Esc leaves">Present <kbd>P</kbd></button>
-        </div>
-        <div class="search">
-          <input type="search" bind:value={q} onkeydown={key} autocomplete="off" spellcheck="false" placeholder="Find a declaration"
-            aria-label="Find a declaration on the map" role="combobox" aria-expanded={hits.length > 0} aria-controls="map-hits"
-            aria-activedescendant={hits.length ? `map-hit-${cursor}` : undefined} />
-          {#if hits.length}
-            <ul id="map-hits" class="hits" role="listbox" aria-label="Declarations found">
-              {#each hits as i, k (i)}
-                <li id={`map-hit-${k}`} role="option" aria-selected={k === cursor}>
-                  <button type="button" tabindex="-1" onmousedown={(e) => { e.preventDefault(); pick(i); }}>
-                    <span class="nm">{A.short[i]}</span><small>{A.namespace[i]} · {A.kindOf(i)} · used by {fmt(A.usedByCount[i])}</small>
-                  </button>
-                </li>
-              {/each}
-            </ul>
-          {/if}
-        </div>
-        <div class="fold">
+      </header>
+      {#if pop === "find"}
+        <section class="pop" id="pop-find" aria-label="Find a declaration">
+          <div class="search">
+            <input type="search" bind:this={findBox} bind:value={q} onkeydown={key} autocomplete="off" spellcheck="false" placeholder="Find a declaration"
+              aria-label="Find a declaration on the map" role="combobox" aria-expanded={hits.length > 0} aria-controls="map-hits"
+              aria-activedescendant={hits.length ? `map-hit-${cursor}` : undefined} />
+            {#if hits.length}
+              <ul id="map-hits" class="hits" role="listbox" aria-label="Declarations found">
+                {#each hits as i, k (i)}
+                  <li id={`map-hit-${k}`} role="option" aria-selected={k === cursor}>
+                    <button type="button" tabindex="-1" onmousedown={(e) => { e.preventDefault(); pick(i); }}>
+                      <span class="nm">{A.short[i]}</span><small>{A.namespace[i]} · {A.kindOf(i)} · used by {fmt(A.usedByCount[i])}</small>
+                    </button>
+                  </li>
+                {/each}
+              </ul>
+            {/if}
+          </div>
+        </section>
+      {/if}
+      {#if pop === "colours"}
+        <section class="pop" id="pop-colours" aria-label="Colours and layers">
           <p class="eyebrow">Colour by</p>
           <div class="seg" role="group" aria-label="Colour the map by" style:grid-template-columns={`repeat(${MODES.length}, 1fr)`}>
             {#each MODES as [m, label]}
@@ -402,10 +422,11 @@
           {:else}
             <p class="small muted">No main results are named, so no declaration is measured from them.</p>
           {/if}
-          <p class="small muted keys">With the map focused: arrow keys move it, <kbd>+</kbd> and <kbd>−</kbd> zoom, <kbd>0</kbd> shows it all, <kbd>N</kbd> chooses the next declaration in view (<kbd>Shift</kbd>+<kbd>N</kbd> the one before) and <kbd>Esc</kbd> closes its card.</p>
-        </div>
-      </section>
-      <section class="card legend fold">
+          <p class="small muted keys">With the map focused: arrow keys move it, <kbd>+</kbd> and <kbd>−</kbd> zoom, <kbd>0</kbd> shows it all, <kbd>N</kbd> chooses the next declaration in view (<kbd>Shift</kbd>+<kbd>N</kbd> the one before) and <kbd>Esc</kbd> closes its card. <kbd>/</kbd> finds, <kbd>P</kbd> shows only the map.</p>
+        </section>
+      {/if}
+      {#if pop === "clusters"}
+      <section class="pop legend" id="pop-clusters" aria-label="Clusters">
         <p class="eyebrow first">Clusters</p>
         <p class="small muted" data-cluster-note>Declarations in each cluster{hasMain ? `, and how many of them ${mainsPhrase} ${A.main.length === 1 ? "uses" : "use"}` : ""}. Choose one to bring it forward.</p>
         <ul class="clusters">
@@ -431,6 +452,7 @@
           </ul>
         </details>
       </section>
+      {/if}
     </div>
     {/if}
 
@@ -473,6 +495,7 @@
   .map-view[data-look="dark"] {
     --map-sky: #0a1222; --map-sky-2: #0f1a31; --map-ink: #e9eef7; --map-ink-2: #a9b5c9; --map-ink-3: #6d7b93; --map-gold: #e9c46a;
     --map-shadow: 0 18px 50px rgba(0, 0, 0, .45);
+    --map-glass: rgba(12, 20, 37, .80); --map-line: rgba(160, 182, 220, .16); --map-wash: rgba(255, 255, 255, .05);
     --bg: #0a1222; --surface: #111b2f; --surface-2: #17233b; --text: #e9eef7; --muted: #a9b5c9; --faint: #98a4b8;
     --border: #26344d; --accent: #e9c46a; --on-accent: #1a1405; --accent-soft: rgba(233, 196, 106, .16); --focus: #e9c46a;
     --st-accepted: #5cbf86; --st-proved: #6f9fdc; --st-refuted: #b38ad8; --st-open: #e0a84a; --st-malformed: #e07070;
@@ -482,6 +505,7 @@
   .map-view[data-look="light"] {
     --map-sky: #f6f4ee; --map-sky-2: #fbfaf6; --map-ink: #141a27; --map-ink-2: #4c5567; --map-ink-3: #8a909d; --map-gold: #946300;
     --map-shadow: 0 14px 40px rgba(20, 30, 52, .14);
+    --map-glass: rgba(255, 255, 255, .88); --map-line: rgba(20, 30, 52, .12); --map-wash: rgba(20, 30, 52, .045);
     --bg: #f6f4ee; --surface: #ffffff; --surface-2: #f0ede6; --text: #141a27; --muted: #4c5567; --faint: #5f6573;
     --border: #dcd8ce; --accent: #946300; --on-accent: #ffffff; --accent-soft: rgba(148, 99, 0, .12); --focus: #946300;
     --st-accepted: #2e7d4f; --st-proved: #2f5f9e; --st-refuted: #7a4ea3; --st-open: #b7791f; --st-malformed: #b33a3a;
@@ -510,8 +534,6 @@
   .switch { justify-self: start; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--text); padding: 3px 10px; min-height: 30px; font-size: 12.5px; cursor: pointer; margin: 0 0 10px; }
   .switch:hover { border-color: var(--faint); }
   .col.gone { display: none; }
-  .switches { display: flex; flex-wrap: wrap; gap: 6px; }
-  .switch kbd { font: 10.5px var(--mono); padding: 0 4px; border: 1px solid var(--border); border-radius: 3px; margin-left: 4px; color: var(--muted); }
   .caption { position: absolute; left: 32px; bottom: 26px; pointer-events: none; z-index: 2; }
   .caption b { display: block; font: 400 22px/1.2 var(--serif); }
   .caption span { display: block; margin-top: 6px; font: 500 10.5px/1.4 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
@@ -537,26 +559,31 @@
   .keys kbd { font: 11px var(--mono); padding: 0 4px; border: 1px solid var(--border); border-radius: 3px; background: var(--surface-2); }
   .keys { margin-top: 10px; }
 
-  .col { position: absolute; top: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 12px; pointer-events: none; z-index: 2; }
-  .left { left: 16px; width: 340px; }
-  .right { right: 16px; width: 380px; }
-  .card { pointer-events: auto; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--map-shadow); padding: 14px 16px; min-height: 0; }
-  .head-card { flex: none; }
-  .legend { overflow-y: auto; flex: 0 1 auto; }
-  .head { display: flex; gap: 10px; align-items: flex-start; justify-content: space-between; }
-  h1 { font: 600 24px/1.15 var(--serif); overflow-wrap: anywhere; }
-  .counts { margin: 6px 0 10px; color: var(--muted); font-variant-numeric: tabular-nums; }
-  .counts b { color: var(--text); font-weight: 600; }
+  .col { position: absolute; top: 22px; bottom: 22px; display: flex; flex-direction: column; gap: 8px; pointer-events: none; z-index: 2; }
+  .left { left: 26px; width: 300px; }
+  .right { right: 22px; width: 340px; }
+  /* The title sits on the map with no frame; a panel opens under the tools only when asked. */
+  .title { pointer-events: auto; flex: none; align-self: flex-start; text-shadow: 0 0 6px var(--map-sky), 0 0 14px var(--map-sky); }
+  .title .eyebrow { font-size: 9.5px; letter-spacing: .16em; margin: 0 0 9px; }
+  h1 { font: 400 23px/1.14 var(--serif); letter-spacing: -.005em; overflow-wrap: anywhere; text-wrap: balance; }
+  .counts { margin: 7px 0 0; color: var(--map-ink-3); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+  .counts b { color: var(--map-ink-2); font-weight: 500; }
+  .tools { display: flex; gap: 4px; margin: 12px 0 0 -7px; text-shadow: none; }
+  .tool { width: 30px; height: 30px; min-height: 30px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--map-ink-3); cursor: pointer; display: grid; place-items: center; }
+  .tool svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+  .tool:hover, .tool[aria-expanded="true"] { color: var(--map-ink); background: var(--map-wash); }
+  .tool[aria-pressed="true"] { color: var(--map-gold); }
+  .pop, .card { pointer-events: auto; background: var(--map-glass); border: 1px solid var(--map-line); border-radius: 8px; box-shadow: var(--map-shadow);
+    -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); padding: 14px 15px; min-height: 0; }
+  .pop { overflow-y: auto; flex: 0 1 auto; }
   .eyebrow { font: 500 10.5px/1 var(--mono); letter-spacing: .09em; text-transform: uppercase; color: var(--faint); margin: 14px 0 7px; }
   .eyebrow.first { margin-top: 0; }
   .small { font-size: 12.5px; margin: 0 0 8px; }
-  .icon-btn { flex: none; width: 32px; min-height: 32px; height: 32px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--muted); cursor: pointer; display: grid; place-items: center; padding: 0; }
-  .icon-btn:hover { color: var(--text); border-color: var(--faint); }
-  .more { display: none; }
+
 
   .search { position: relative; }
-  .search input { width: 100%; font: 13px var(--mono); padding: 7px 10px; border: 1px solid var(--border); border-radius: var(--radius); }
-  .hits { position: absolute; z-index: 5; left: 0; right: 0; top: calc(100% + 4px); margin: 0; padding: 4px; list-style: none; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--map-shadow); max-height: 320px; overflow-y: auto; }
+  .search input { width: 100%; font: 12px var(--mono); padding: 8px 10px; border: 1px solid var(--map-line); border-radius: 5px; background: var(--map-wash); color: var(--text); }
+  .hits { margin: 8px 0 0; padding: 0; list-style: none; max-height: 300px; overflow-y: auto; }
   .hits button { all: unset; box-sizing: border-box; display: block; width: 100%; padding: 5px 8px; border-radius: 4px; cursor: pointer; }
   .hits .nm { font: 12.5px var(--mono); overflow-wrap: anywhere; }
   .hits small { display: block; color: var(--faint); font-size: 11px; overflow-wrap: anywhere; }
@@ -597,14 +624,12 @@
   .tip small { display: block; font: 11px var(--sans); opacity: .8; }
 
   @media (max-width: 820px) {
-    .col { top: 10px; bottom: auto; }
-    .left { left: 12px; right: 12px; width: auto; max-height: calc(100% - 20px); }
-    .left .card { padding: 10px 12px; }
+    .col { top: 14px; bottom: auto; }
+    .left { left: 16px; right: 16px; width: auto; max-height: calc(100% - 28px); }
     h1 { font-size: 19px; }
-    .counts { margin: 2px 0 8px; font-size: 12px; }
-    .more { display: grid; }
-    .left:not(.open) .fold { display: none; }
-    .left.open .legend { max-height: 40vh; }
+    .counts { margin: 4px 0 0; }
+    .tools { margin-top: 8px; }
+    .pop { max-height: 55vh; }
     .right { top: auto; bottom: 10px; left: 12px; right: 12px; width: auto; max-height: 58%; }
     .table-pane.carded { padding-right: 12px; padding-bottom: 60%; }
     .table-pane { padding: 12px 12px 40px; }

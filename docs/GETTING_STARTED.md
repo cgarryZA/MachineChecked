@@ -579,11 +579,18 @@ washed out. **Light** draws the same map on paper; the choice is kept in this br
 `&theme=dark` or `&theme=light` in the address chooses it. Drag to move, scroll or pinch to zoom;
 names appear once you zoom in.
 
-- **Find a declaration** searches names, the most used first, and flies to the one chosen.
-- **Colour by** cluster, by **steps** from the nearest main result, or by **depth** (the
-  longest chain of uses beneath a declaration). The main results are gold stars; **Every use**
-  is on by default, and **Grey what the main results do not use** and **Longest chain** are on
-  request.
+The map fills the window under its title and counts. A row of tools beside the title opens one
+panel at a time, and <kbd>Esc</kbd> closes it:
+
+- **Find a declaration** (or <kbd>/</kbd>) searches names, the most used first, and flies to the
+  one chosen.
+- **Colours and layers**: colour by cluster, by **steps** from the nearest main result, or by
+  **depth** (the longest chain of uses beneath a declaration). The main results are gold stars;
+  **Every use** is on by default, and **Grey what the main results do not use** and **Longest
+  chain** are on request.
+- **Clusters** lists the clusters and their sizes, and what is unused by the main results it
+  names; choose a cluster to bring it forward.
+- The last two tools are **Present** and the choice between the night sky and paper.
 - Choose a point to open its card: its docstring and statement, its kind, length, module and
   source at the commit the map was computed from, and what it uses (marking the uses in its
   statement) and what uses it. Each list, the shortest chain from a main result, everything it
