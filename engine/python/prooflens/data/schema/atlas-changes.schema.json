@@ -1,0 +1,290 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/cgarryZA/ProofLens/schema/atlas-changes.schema.json",
+  "title": "What changed on the map between two releases",
+  "description": "The map's comparison with one earlier release (docs/DATA_MODEL.md), by the later map's declaration numbers. A display: no status is in it or computed from it. A change is the change report's words for the declarations it lists (basis `changes`), else a plain difference of the two releases' maps (basis `map`).",
+  "type": "object",
+  "required": [
+    "schema",
+    "release",
+    "from",
+    "to",
+    "counts",
+    "added",
+    "changed",
+    "moved",
+    "removed",
+    "reached",
+    "claims_reopened",
+    "clusters",
+    "note"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {
+      "const": "machinechecked/atlas-changes@1"
+    },
+    "release": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "from": {
+      "$ref": "#/$defs/release"
+    },
+    "to": {
+      "$ref": "#/$defs/release"
+    },
+    "counts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "added",
+        "removed",
+        "moved",
+        "changed",
+        "reached",
+        "claims_reopened"
+      ],
+      "properties": {
+        "added": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "removed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "moved": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "changed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "reached": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "claims_reopened": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "added": {
+      "type": "array",
+      "items": {
+        "type": "integer",
+        "minimum": 0
+      }
+    },
+    "changed": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "i",
+          "change",
+          "basis",
+          "depended_on_by",
+          "claims_reopened"
+        ],
+        "properties": {
+          "i": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "change": {
+            "enum": [
+              "statement",
+              "proof",
+              "source"
+            ]
+          },
+          "basis": {
+            "enum": [
+              "changes",
+              "map"
+            ]
+          },
+          "depended_on_by": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "claims_reopened": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "moved": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "i",
+          "from_module",
+          "change",
+          "basis",
+          "claims_reopened"
+        ],
+        "properties": {
+          "i": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "from_module": {
+            "type": "string"
+          },
+          "change": {
+            "enum": [
+              "statement",
+              "proof",
+              "source",
+              null
+            ]
+          },
+          "basis": {
+            "enum": [
+              "changes",
+              "map",
+              null
+            ]
+          },
+          "claims_reopened": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "removed": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "kind",
+          "module",
+          "x",
+          "y",
+          "apart_x",
+          "apart_y",
+          "cluster"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "module": {
+            "type": "string"
+          },
+          "x": {
+            "type": "number"
+          },
+          "y": {
+            "type": "number"
+          },
+          "apart_x": {
+            "type": "number"
+          },
+          "apart_y": {
+            "type": "number"
+          },
+          "cluster": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "reached": {
+      "type": "array",
+      "items": {
+        "type": "integer",
+        "minimum": 0
+      }
+    },
+    "claims_reopened": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "clusters": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "label",
+          "added",
+          "removed",
+          "moved",
+          "changed"
+        ],
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "added": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "removed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "moved": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "changed": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      }
+    },
+    "note": {
+      "type": "string"
+    }
+  },
+  "$defs": {
+    "release": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "release",
+        "evidence"
+      ],
+      "properties": {
+        "release": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "evidence": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    }
+  }
+}

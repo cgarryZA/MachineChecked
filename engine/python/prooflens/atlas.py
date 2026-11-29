@@ -1119,11 +1119,18 @@ def main_choices(data: Path, index: dict, chunks: dict[str, dict], work_dir: Pat
 
 def write_site(data: Path, index: dict, chunks: dict[str, dict], facts: dict | None,
                work_dir: Path | None = None, root: Path | None = None,
-               clusters: list[dict] | None = None, given: dict | None = None) -> None:
+               clusters: list[dict] | None = None, given: dict | None = None,
+               changes: dict | None = None, evidence: str | None = None) -> None:
     """Write the map of the build into its site data `data` (`atlas.json`, `atlas-text.json`)
     and name it in `index.json` (`atlas`), or, when `facts` says why there is none
     (`unavailable`), say so there (`atlas_unavailable`). `index` is the index as written and
-    `given` the caller's copy; both get the key. Nothing is written when `facts` is None."""
+    `given` the caller's copy; both get the key. Nothing is written when `facts` is None.
+    With `evidence`, the build's evidence id, the map's facts are kept beside it in `work_dir`
+    (`atlas_changes.save`); with `changes`, the change report of the release before, the map's
+    comparisons with that release and the earlier ones are written as well
+    (`atlas_changes.pairs`, `data/atlas-changes/<k>.json`), listed as `atlas_changes` with,
+    for a release that cannot be compared, why."""
+    from . import atlas_changes as ac
     from .schemas import validate
     from .util import write_json
     if facts is None:
@@ -1146,6 +1153,7 @@ def write_site(data: Path, index: dict, chunks: dict[str, dict], facts: dict | N
                   if isinstance(c, dict) and c.get("id")]
         order = {c["id"]: i for i, c in enumerate(index.get("claims") or [])}
         claims.sort(key=lambda c: order.get(c["id"], len(order)))
+        g = Graph(facts["records"], folded)
         doc, text = document(
             facts["records"], release=index.get("release"),
             project={"name": proj.get("name"), "commit": proj.get("commit"),
@@ -1154,10 +1162,30 @@ def write_site(data: Path, index: dict, chunks: dict[str, dict], facts: dict | N
             lean={"version": (index.get("lean") or {}).get("lean")},
             statements=facts.get("statements"), main=main_choices(data, index, chunks, work_dir,
                                                                   root),
-            claims=claims, clusters=clusters, constants=facts.get("constants"),
-            graph=Graph(facts["records"], folded))
+            claims=claims, clusters=clusters, constants=facts.get("constants"), graph=g)
         validate(doc, "atlas")
         validate(text, "atlas-text")
+        # The kept facts and the comparisons read the single form, before any split: the split
+        # moves columns they read (`module`) out of the first part.
+        snap = ac.snapshot(doc, g.fold.names, g.fold.records, facts.get("statements"), root)
+        if evidence and work_dir is not None:
+            ac.save(work_dir, evidence, snap)
+        if changes is not None and work_dir is not None:
+            entries = []
+            for k, (rel, rep, why) in enumerate(ac.pairs(work_dir, index.get("release"),
+                                                         changes)):
+                old = ac.load(work_dir, (rep.get("from") or {}).get("evidence")) if rep else None
+                if why is None and old is None:
+                    why = ac.NO_MAP.format(release=rel)
+                if why is not None:
+                    entries.append({"from": rel, "unavailable": why})
+                    continue
+                cmp = ac.compare(old, snap, doc, g.find, g.users, rep)
+                validate(cmp, "atlas-changes")
+                write_json(data / "atlas-changes" / f"{k}.json", cmp, indent=None)
+                entries.append({"from": rel, "path": f"{ac.DIR}/{k}.json"})
+            if entries:
+                keys["atlas_changes"] = entries
         if n > SPLIT_FROM:
             doc, text, parts = split(doc, text, CHUNK)
             validate(doc, "atlas")
@@ -1171,6 +1199,7 @@ def write_site(data: Path, index: dict, chunks: dict[str, dict], facts: dict | N
         if d is not None:
             d.pop("atlas", None)
             d.pop("atlas_unavailable", None)
+            d.pop("atlas_changes", None)
             d.update(keys)
     validate(index, "manifest-index")
     write_json(data / "index.json", index, indent=None)

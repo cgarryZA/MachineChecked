@@ -38,7 +38,10 @@
    whole, with only the claims the export publishes, and listed in `audit.json` (`map`). With
    `lean = false` for any paper the export carries no map at all: no file of it, no `atlas` in its
    index, which says why (`atlas_unavailable`), and no `map` in `audit.json`. An export of one
-   paper of several carries no map, since the map covers the whole formalisation.
+   paper of several carries no map, since the map covers the whole formalisation. The map's
+   comparison with the release before (`data/atlas-changes/0.json`) goes with the map and only
+   with it, when the export also carries the change summary, and names only the claims the
+   export publishes; the map's comparisons with older releases stay out of an export.
 2. **Assemble, then scan.** The export is assembled from allowed fields. Every file is then
    scanned against the private inputs, and any match blocks the export.
 3. **Pin.** A public release names its evidence id, the project commit and every paper revision.

@@ -250,7 +250,8 @@ def build(cfg: Config, release: str | None = None, skip_lean: bool = False,
                   rq.prioritise(rq.assurance_queue(index, chunks, store, cfg.statement_authors),
                                 changes, claims=index["claims"]),
                   changes=changes, content=found, work_dir=cfg.out_dir, root=cfg.lean_root,
-                  atlas=atlas_facts(cfg, lake, log), atlas_clusters=atlas_clusters(cfg))
+                  atlas=atlas_facts(cfg, lake, log), atlas_clusters=atlas_clusters(cfg),
+                  evidence=eid)
     for n in (found or {}).get("notes", []):
         log(f"note: {n}")
     log(f"evidence {eid[:12]}  release {rel}  site {site}")
@@ -714,7 +715,7 @@ def write_preview(site: Path, index: dict, chunks: dict, store: dict, pdfs: dict
                   expansions: dict | None = None, changes: dict | None = None,
                   content: dict | None = None, work_dir: Path | None = None,
                   root: Path | None = None, atlas: dict | None = None,
-                  atlas_clusters: list[dict] | None = None):
+                  atlas_clusters: list[dict] | None = None, evidence: str | None = None):
     """Write the reader and its data to `site`. Definitions expanded at their applications, and
     a declaration's equations after its first 64, are written on their own
     (`data/expansions/<key>.json`, `mf.split_expansions`), together with `expansions` already
@@ -725,7 +726,8 @@ def write_preview(site: Path, index: dict, chunks: dict, store: dict, pdfs: dict
     these records and the findings in force of the workspaces in `work_dir`, checked against
     the data written (`with_workspace_findings`). `atlas`, the map's facts (`atlas.extract`) or
     why there are none, is written last as `data/atlas.json` (`atlas.write_site`): its main
-    results are read from the data written."""
+    results are read from the data written. With `evidence`, the build's evidence id, the
+    map's facts are kept beside it, for a later release's comparison (`atlas_changes.py`)."""
     given, summarised = index, chunks
     if index.get("mode") != "paper":
         from . import semantic
@@ -779,7 +781,8 @@ def write_preview(site: Path, index: dict, chunks: dict, store: dict, pdfs: dict
         with_workspace_findings(data, index, given, summarised, work_dir, root)
     if atlas is not None and index.get("mode") != "paper":
         from . import atlas as atlas_mod
-        atlas_mod.write_site(data, index, chunks, atlas, work_dir, root, atlas_clusters, given)
+        atlas_mod.write_site(data, index, chunks, atlas, work_dir, root, atlas_clusters, given,
+                             changes=changes, evidence=evidence)
 
 
 def with_workspace_findings(data: Path, written: dict, given: dict, chunks: dict,
