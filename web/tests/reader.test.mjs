@@ -652,15 +652,23 @@ const UNSUPPORTED = "MachineChecked 0.1.21, which builds this site, does not rea
     digest: SUMMARY.digest, state: "loaded", release: loaded.release, commit: loaded.commit,
     author: SUMMARY.audit.author, paper_key: SUMMARY_PAPER, revision, paper_version,
     selected: SUMMARY.selected, sets: SUMMARY.sets, paper: counts };
-  // Its map, as the site records it (scripts/atlasmap.py), naming a library it builds on; the
-  // further audit's map could not be read.
+  // Its map, as the site records it (scripts/atlasmap.py), with its outside part naming two
+  // libraries it builds on, one at a release of its map the site knows; the further audit's map
+  // was read but its outside part failed its check; a third audit's map could not be read.
+  const toybase = { library: "ToyBase", atlas: "https://toybase.example/data/atlas.json", package: "<b>toybase</b>", url: "https://example.org/toybase.git",
+    commit: "b".repeat(40), declarations: 3, release: "r-toybase-0001" };
+  const toycore = { library: "ToyCore", atlas: "https://toycore.example/data/atlas.json", package: "toycore", url: null, commit: null, declarations: 1 };
   alpha.audits[0].map = { state: "loaded", descriptor: alpha.audits[0].url + "audit.json", url: alpha.audits[0].url + "data/atlas.json",
-    release: loaded.release, commit: loaded.commit, repository: alpha.repository, declarations: 30, dependencies: 42,
-    neighbours: [{ library: "ToyBase", atlas: "https://toybase.example/data/atlas.json", package: "<b>toybase</b>", url: "https://example.org/toybase.git", commit: "b".repeat(40), declarations: 3 }] };
+    release: loaded.release, commit: loaded.commit, repository: alpha.repository, layout: "together", form: "single", declarations: 30, dependencies: 42,
+    outside: { state: "loaded", release: loaded.release, scope: "neighbours", neighbours: [toybase, toycore] } };
   alpha.audits.push({ url: "https://audit.example/other/", author: "C. Author",
     semantic: { url: "https://audit.example/other/data/index.json", schema: SUMMARY.schema,
                 digest: "0".repeat(64), state: "unsupported", detail: UNSUPPORTED },
-    map: { state: "unavailable", descriptor: "https://audit.example/other/audit.json", detail: "The map could not be read (<i>404</i>)." } });
+    map: { state: "loaded", descriptor: "https://audit.example/other/audit.json", url: "https://audit.example/other/data/atlas.json",
+           release: "r-other", commit: "d".repeat(40), declarations: 5, dependencies: 4,
+           outside: { state: "incompatible", detail: "The outside part names another release than its map <i>r-x</i>." } } });
+  alpha.audits.push({ url: "https://audit.example/third/", author: "D. Author",
+    map: { state: "unavailable", descriptor: "https://audit.example/third/audit.json", detail: "The map could not be read (<i>404</i>)." } });
   fs.writeFileSync(file, JSON.stringify(idx));
 }
 
@@ -1566,14 +1574,24 @@ await check("each listed audit shows its map: the counts, the Map view, and what
   const view = "/read/?audit=" + encodeURIComponent("https://audit.example/") + "#/r/r-synthetic/map";
   assert.equal(await map.locator("[data-map-view]").textContent(), "Map: 30 declarations, 42 dependencies");
   assert.equal(await map.locator("[data-map-view]").getAttribute("href"), view);
-  const w = map.locator("[data-map-with]");
-  assert.equal(await w.locator("a").getAttribute("href"), view + "?with=ToyBase");
-  assert.equal((await w.textContent()).trim(), "With what it builds on: ToyBase (package <b>toybase</b>, commit bbbbbbbbbbbb)");
-  assert.equal(await w.locator("b").count(), 0, "the package's name as text");
+  // What it builds on: ToyBase at the release of its map the site knows, ToyCore by name only.
+  const w = map.locator("[data-map-with] a");
+  assert.equal(await w.textContent(), "With what it builds on: ToyBase, ToyCore");
+  assert.equal(await w.getAttribute("href"), view + "?" + new URLSearchParams({ with: "ToyBase@r-toybase-0001,ToyCore" }));
+  assert.equal((await map.locator('[data-neighbour="ToyBase"]').textContent()).trim(),
+    "ToyBase: this project was built against commit bbbbbbbbbbbb of https://example.org/toybase.git; it uses 3 declarations of it; its map at release r-toybase-0001.");
+  assert.equal((await map.locator('[data-neighbour="ToyCore"]').textContent()).trim(),
+    "ToyCore: the revision this project was built against is not recorded; it uses 1 declaration of it.");
+  // A map whose outside part failed its check: its counts and link, and why, as text, with no link.
+  const other = alpha.locator('[data-map="https://audit.example/other/"]');
+  assert.equal(await other.locator("[data-map-view]").textContent(), "Map: 5 declarations, 4 dependencies");
+  assert.equal((await other.locator('[data-outside-state="incompatible"]').textContent()).trim(),
+    "What it builds on is not shown (incompatible): The outside part names another release than its map <i>r-x</i>.");
+  assert.equal(await other.locator("[data-map-with], [data-neighbour]").count(), 0);
   // A map the site could not show: its reason, as text, and no counts or link.
-  const failed = alpha.locator('.map-state[data-map-state="unavailable"]');
-  assert.equal((await failed.textContent()).trim(), "Map unavailable: The map could not be read (<i>404</i>).");
-  assert.equal(await alpha.locator("[data-map]").count(), 1);
+  assert.equal((await alpha.locator('.map-state[data-map-state="unavailable"]').textContent()).trim(), "Map unavailable: The map could not be read (<i>404</i>).");
+  assert.equal(await alpha.locator('[data-map="https://audit.example/third/"]').count(), 0);
+  assert.equal(await pg.locator(".info b, .info i").count(), 0, "every string as text");
   // An audit without a map shows nothing of one.
   assert.equal(await beta.locator("[data-map], .map-state").count(), 0);
   // Nothing of a map was fetched.
