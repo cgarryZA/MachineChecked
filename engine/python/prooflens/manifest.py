@@ -527,9 +527,14 @@ def decl_records(body: dict, lean: dict) -> dict[str, dict]:
             for n, r in (cl.get("def_reviews") or {}).items():
                 reviews.setdefault(n, r)
     intro = introduced_by_correction(body)
-    return {n: {**d, "review": reviews.get(n),
-                **({"introduced_by_correction": intro[n]} if n in intro else {})}
-            for n, d in lean.get("decls", {}).items()}
+    out = {n: {**d, "review": reviews.get(n),
+               **({"introduced_by_correction": intro[n]} if n in intro else {})}
+           for n, d in lean.get("decls", {}).items()}
+    # The constants of the project's other dependencies its declarations use (#801): what
+    # each says, for `review show --definitions`; no unit or review of their own.
+    for n, d in (lean.get("dependency_decls") or {}).items():
+        out.setdefault(n, dict(d))
+    return out
 
 
 def introduced_by_correction(body: dict) -> dict[str, list[dict]]:

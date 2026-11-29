@@ -404,6 +404,16 @@ assumption, `premise` inside the premise of an implication, `denied`, `alternati
 definition applied to it (by its expansion), and `theorem` for a result a workspace's evidence
 cites for that object (`object: {decl, var, id, name, type}`, pinned to the binder's identity).
 
+A project declaration's record has `dependency_uses` when it mentions constants of a package
+the project requires other than Mathlib (the probe's `dependencies` request, asked last in a
+full assessment's session, for the packages its `lake-manifest.json` names as required directly,
+not `inherited`): those constants by name, folded as the map's outside part folds them. Each
+of them has a record of its own in `decls/` (the evidence's `lean.dependency_decls`) with
+`name`, `kind`, `module`, `dependency` (its package), `signature` as Lean prints it and `doc`,
+or `error` when its signature could not be printed; it has no review, no unit and no
+fingerprint, and nothing of what it uses. `review show --definitions` lists it under its
+package.
+
 A declaration record of a definition only a correction uses has `introduced_by_correction`
 (`manifest.introduced_by_correction`): the clauses that use it, each `{claim, clause, of_clause,
 relation}` (the correcting clause and the printed clause by their places, and `corrects` or

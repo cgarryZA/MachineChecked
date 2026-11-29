@@ -581,7 +581,10 @@ def _definitions(site: Site, ch_list: list[dict], names: list[str], stage: str,
     Lean generated for it; then every project constant those records use (in a type, a value, a
     binder's or a field's type), transitively, that `names` left out, each with the definition
     it was reached through (`reached_through`). So a reviewer, who cannot open the sources, is
-    shown every constant the Lean they compare mentions. `covered` names the constants a
+    shown every constant the Lean they compare mentions; the constants of the project's other
+    dependencies (`dependency_uses`, not Mathlib's or Lean's) are listed too, each with its
+    package and signature, or by name with why when the probe could not describe it. `covered`
+    names the constants a
     structure's unit reviews with it (its constructor and projections), each with its
     structure, which they are listed as generated for."""
     covered = covered or {}
@@ -598,9 +601,9 @@ def _definitions(site: Site, ch_list: list[dict], names: list[str], stage: str,
         return rec
 
     out, seen = [], set()
-    todo = [(n, None) for n in names]
+    todo = [(n, None, False) for n in names]
     while todo:
-        n, via = todo.pop(0)
+        n, via, dep = todo.pop(0)
         if n in seen:
             continue
         seen.add(n)
@@ -609,14 +612,33 @@ def _definitions(site: Site, ch_list: list[dict], names: list[str], stage: str,
             if via is None:
                 out.append({"id": f"def:{n}", "name": n, "available": False,
                             "reason": "this build holds no record of it"})
+            elif dep:
+                out.append({"id": f"def:{n}", "name": n, "dependency": None,
+                            "reached_through": via, "available": False,
+                            "reason": "not shown: a constant of another dependency that this "
+                                      "build could not describe"})
+            continue
+        if rec.get("dependency") is not None and rec.get("error"):
+            # A constant of another dependency the probe could not describe: named, with why,
+            # so that the report records what the reviewer was not shown (#801).
+            out.append({"id": f"def:{n}", "name": n, "kind": rec.get("kind"),
+                        "module": rec.get("module"), "dependency": rec["dependency"],
+                        "reached_through": via, "available": False,
+                        "reason": f"not shown: its signature could not be printed "
+                                  f"({rec['error']})"})
             continue
         d = _definition(rec, stage, site)
         d["generated_for"] = covered.get(n) or next((m for m in [*owners, *names]
                                                      if m != n and site.generated(n, m)), None)
         if via is not None:
             d["reached_through"] = via
+        if rec.get("dependency") is not None:
+            d["dependency"] = rec["dependency"]
         out.append(d)
-        todo += [(u, n) for u in rec.get("uses") or [] if u not in seen]
+        todo += [(u, n, False) for u in rec.get("uses") or [] if u not in seen]
+        # The constants of the project's other dependencies (not Mathlib, not Lean's own) it
+        # uses, which a reviewer could not otherwise see (#801).
+        todo += [(u, n, True) for u in rec.get("dependency_uses") or [] if u not in seen]
     return out
 
 
@@ -1706,7 +1728,9 @@ def definitions_text(pk: dict, folded: dict[str, str] | None = None,
         if d.get("available") is False:
             out.append(f"{d['name']}: ({d['reason']})")
             continue
-        head = f"{d['name']}  ({d.get('kind')}; unit {d['id']})"
+        head = (f"{d['name']}  ({d.get('kind')}; from the dependency {d['dependency']}, not "
+                "part of the audit)" if d.get("dependency") else
+                f"{d['name']}  ({d.get('kind')}; unit {d['id']})")
         if d.get("reached_through"):
             head += f", used by {d['reached_through']}"
         if d["name"] in folded:

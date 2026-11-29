@@ -328,6 +328,41 @@ def _keep_partial(out: Path, work: Path | None) -> str:
     return f"The partial output is kept at {dest}."
 
 
+def dependency_roots(root: Path) -> list[str]:
+    """The library roots of the packages the project at `root` requires directly, other than
+    Mathlib, each as `Root=package` (the `dependencies` request): from its `lake-manifest.json`
+    (a package not `inherited`), each package's libraries read from its own lakefile where its
+    sources are (`.lake/packages/<name>`, or a local package's `dir`). None when there is no
+    manifest."""
+    try:
+        packages = json.loads((Path(root) / "lake-manifest.json").read_text(
+            encoding="utf-8")).get("packages") or []
+    except (OSError, ValueError, AttributeError):
+        return []
+    own = set(lib_names(Path(root)))
+    out = []
+    for p in packages if isinstance(packages, list) else []:
+        if not isinstance(p, dict) or p.get("inherited") or not isinstance(p.get("name"), str):
+            continue
+        if p["name"].lower() == "mathlib":
+            continue
+        where = (Path(root) / p["dir"] if p.get("type") == "path" and isinstance(p.get("dir"), str)
+                 else Path(root) / ".lake" / "packages" / p["name"])
+        if isinstance(p.get("subDir"), str) and p["subDir"]:
+            where = where / p["subDir"]
+        for top in lib_names(where) if where.is_dir() else []:
+            if top not in own and f"{top}={p['name']}" not in out:
+                out.append(f"{top}={p['name']}")
+    return out
+
+
+def dependencies_request(root: Path) -> dict | None:
+    """The `dependencies` request for the project at `root`, or None when it requires no
+    package other than Mathlib."""
+    roots = dependency_roots(root)
+    return {"kind": "dependencies", "name": "", "roots": roots} if roots else None
+
+
 def probe_query(cfg: Config, requests: list[dict]) -> dict:
     """What the probe is told: the configuration's scope roots, layer prefixes and allowed
     axioms, and the requests. Its records depend on these settings as on the Lean, so stored
@@ -474,6 +509,7 @@ def _hash_occurrences(ops) -> None:
 
 
 def parse_records(lines) -> dict:
+    dep_uses: dict[str, list[str]] = {}
     res = {"env": None, "layering": [], "specs": {}, "proofs": {}, "decls": {}, "defs": {},
            "moddocs": [], "complete": False}
     for line in lines:
@@ -531,8 +567,21 @@ def parse_records(lines) -> dict:
             neg = res.setdefault("negations", {"found": [], "errors": []})
             neg["searched"] = rec.get("searched")
             neg["errors"] = rec.get("errors", [])
+        elif kind == "dependency-uses":
+            dep_uses[rec["name"]] = list(rec.get("uses") or [])
+        elif kind == "dependency-decl":
+            # A constant of another dependency a project declaration uses: what it says.
+            d = {k: v for k, v in rec.items() if k != "record"}
+            res.setdefault("dependency_decls", {})[d["name"]] = d
+        elif kind == "dependencies":
+            if rec.get("errors"):
+                res["dependencies_error"] = str(rec["errors"][0])
         elif kind == "done":
             res["complete"] = True
     if not res["complete"]:
         raise ProbeError("probe output ends before its `done` record")
+    # What each project declaration uses of the project's other dependencies (`dependencies`).
+    for name, uses in dep_uses.items():
+        if name in res["decls"]:
+            res["decls"][name]["dependency_uses"] = uses
     return res

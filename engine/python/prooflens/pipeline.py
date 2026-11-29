@@ -16,7 +16,8 @@ from . import review_queue as rq
 from . import steps as steps_mod
 from .assess import Assessor, line_location
 from .config import Config, ConfigError
-from .probe import (FINGERPRINT_VERSION, MODDOCS, negations_request, probe_query, proof_key,
+from .probe import (FINGERPRINT_VERSION, MODDOCS, dependencies_request, negations_request,
+                    probe_query, proof_key,
                     requests_from_inventory, run_probe)
 from .reviews import load_dismissals, load_reviews
 from .review_sources import carried
@@ -112,8 +113,11 @@ def build(cfg: Config, release: str | None = None, skip_lean: bool = False,
         cited = names_request(citations(cfg.reviews, cfg.root,
                                         getattr(cfg, "review_citations_ignore", None)))
         negs = negations_request(inv)
+        # Last: it reads which declarations the requests before it wrote.
+        deps = dependencies_request(cfg.lean_root)
         lean = run_probe(cfg, requests_from_inventory(inv) + [MODDOCS]
-                         + ([cited] if cited else []) + ([negs] if negs else []),
+                         + ([cited] if cited else []) + ([negs] if negs else [])
+                         + ([deps] if deps else []),
                          lake=lake, build=lean_build)
 
     tex, papers_prov, pdfs, auxes = {}, {}, {}, {}

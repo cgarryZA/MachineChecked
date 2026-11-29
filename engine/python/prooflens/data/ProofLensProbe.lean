@@ -46,6 +46,11 @@ structure Request where
   assumes : Option (Array String) := none
   /-- For `atlas`: whether each user-facing constant's statement is printed (the slow part). -/
   statements : Option Bool := none
+  /-- For `dependencies`: each library root of a package the project requires, other than
+  Mathlib, with its package (`Root=package`), and whether to read every project constant
+  rather than those whose records the session wrote. -/
+  roots : Option (Array String) := none
+  every : Option Bool := none
   deriving FromJson, Inhabited
 
 structure Query where
@@ -3661,6 +3666,67 @@ def outsideRecords (h : IO.FS.Handle) (roots : Array Name) : MetaM Unit := do
   emit h (Json.mkObj [("record", "outside"), ("name", ""), ("errors", Json.arr #[]),
     ("count", toJson described.size)])
 
+/-! ## Constants of the project's other dependencies
+
+A `dependencies` request answers, after the session's other requests, for every project
+declaration whose record the session wrote (or, with `every`, every project constant), the
+constants of a package the project requires other than Mathlib (`roots`) that its statement and
+value mention directly, each folded as the map folds outside constants (`outsideOwner`): a
+`dependency-uses` record per such declaration, and a `dependency-decl` record for each of those
+constants, once: its kind, module, package, signature as Lean prints it and docstring. Nothing
+of what it in turn uses is read. A constant whose signature cannot be printed gets its `error`
+instead. -/
+
+def dependencyRecords (h : IO.FS.Handle) (inside : Name → Bool) (pairs : Array String)
+    (seen : IO.Ref NameSet) (every : Bool) (roots : Array Name) : MetaM Unit := do
+  let env ← getEnv
+  let mut pkgOf : Std.HashMap Name String := {}
+  for p in pairs do
+    match p.splitOn "=" with
+    | [r, pkg] => pkgOf := pkgOf.insert r.toName pkg
+    | _ => pure ()
+  let mut written : Array Name := #[]
+  if every then
+    written ← projectConstants roots
+  else
+    -- `NameSet` is a red-black tree on some Lean versions and a tree set on others: both are
+    -- walked with `for`.
+    for n in (← seen.get) do
+      written := written.push n
+  let mut done : NameSet := {}
+  let mut count := 0
+  for n in written do
+    let some ci := env.find? n | continue
+    let (st, va) := statementAndValueConsts ci
+    let mut deps : Array Name := #[]
+    for c in st ++ va do
+      if inside c then continue
+      unless pkgOf.contains (moduleOf env c).getRoot do continue
+      let o := outsideOwner env c
+      unless deps.contains o do deps := deps.push o
+    if deps.isEmpty then continue
+    emit h (Json.mkObj [("record", "dependency-uses"), ("name", n.toString),
+      ("uses", toJson (deps.map (·.toString)))])
+    for d in deps do
+      if done.contains d then continue
+      done := done.insert d
+      count := count + 1
+      let some dci := env.find? d | continue
+      let base : List (String × Json) := [("record", "dependency-decl"), ("name", d.toString),
+        ("kind", kindOf dci), ("module", (moduleOf env d).toString),
+        ("dependency", Json.str ((pkgOf[(moduleOf env d).getRoot]?).getD ""))]
+      let described ← withCurrHeartbeats do
+        try
+          let sig := Json.mkObj (← ppFields dci.type)
+          let doc ← findDocString? env d
+          pure ([("signature", sig),
+            ("doc", match doc with | some t => Json.str t | none => Json.null)] :
+              List (String × Json))
+        catch err => pure [("error", Json.str s!"probe-error: {← err.toMessageData.toString}")]
+      emit h (Json.mkObj (base ++ described))
+  emit h (Json.mkObj [("record", "dependencies"), ("name", ""), ("errors", Json.arr #[]),
+    ("count", toJson count)])
+
 /-- The constant a type denies and the form of the denial, when the type is `¬ S` or
 `S → False` with `S` a constant; nothing is unfolded. -/
 def deniedConst (ty : Expr) : Option (Name × String) :=
@@ -4138,6 +4204,8 @@ open ProofLensProbe in
               ("errors", toJson #["missing"])])
         | "refs" => refsRecords h roots used
         | "atlas" => atlasRecords h roots (r.statements.getD false)
+        | "dependencies" =>
+          dependencyRecords h inside (r.roots.getD #[]) seen (r.every.getD false) roots
         | "outside" => outsideRecords h roots
         | "negations" => negationRecords h roots (r.names.getD #[])
         | "apps" => appsRecords h roots used r.name.toName r.callers

@@ -280,6 +280,14 @@ list every constant of the project the listed definitions use, transitively, inc
 only in a binder's or a field's type: each one a statement does not use directly says which
 definition uses it, so the meaning of every name in the Lean is in the protocol.
 
+A constant of a package the project requires other than Mathlib (a library of stochastic
+processes, say) is listed too, when a listed definition mentions it: under its package, marked
+as not part of the audit, with its kind, its signature as Lean prints it and its docstring,
+and which definition uses it (`dependency`, `reached_through` in `--json`). Nothing of what it
+in turn uses is listed. One whose signature the build could not print is named, with why, so
+that your report records what you were not shown. Mathlib's and Lean's own constants are not
+listed, as before: they are named where they appear.
+
 When several units use the same definitions, `show --definitions --fold` gives one line for each
 definition already shown to you unchanged with another unit of your workspace ("shown to you with
 link:thm:a, unchanged since"), and prints in full each one never shown to you, or changed since
