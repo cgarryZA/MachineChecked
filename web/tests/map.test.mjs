@@ -903,6 +903,52 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
     await card(pg).waitFor({ state: "detached" });
   });
 
+  await check("Esc closes an open panel whatever control in it has the focus, then the card; typing in the search box is text", 1300, async (pg) => {
+    await open(pg);
+    const tool = (name) => pg.getByRole("button", { name, exact: true });
+    const focusedTool = () => pg.evaluate(() => document.activeElement?.getAttribute("aria-controls"));
+    // A checkbox ticked with the space bar.
+    await panel(pg, "Colours and layers");
+    const labels = pg.getByLabel("Labels", { exact: true });
+    await labels.focus();
+    const was = await labels.isChecked();
+    await pg.keyboard.press(" ");
+    assert.equal(await labels.isChecked(), !was);
+    // A letter on it is not a command.
+    await pg.keyboard.press("p");
+    assert.equal(await pg.locator("[data-caption]").count(), 0, "P on a checkbox does not present the map");
+    await pg.keyboard.press("Escape");
+    await pg.locator("#pop-colours").waitFor({ state: "detached" });
+    assert.equal(await focusedTool(), "pop-colours", "back on the tool that opened it");
+    // A choice of colouring, a button of the group.
+    await tool("Colours and layers").click();
+    await pg.locator("#pop-colours button", { hasText: "Depth" }).focus();
+    await pg.keyboard.press("Enter");
+    await pg.keyboard.press("Escape");
+    await pg.locator("#pop-colours").waitFor({ state: "detached" });
+    assert.equal(await focusedTool(), "pop-colours");
+    // The search box: letters are text, Esc clears it as before and leaves its panel open.
+    const box = await findBox(pg);
+    await box.fill("");
+    await box.type("pe");
+    assert.equal(await box.inputValue(), "pe");
+    assert.equal(await pg.locator("[data-caption]").count(), 0, "letters in the search box are text");
+    await pg.keyboard.press("Escape");
+    assert.equal(await box.inputValue(), "");
+    assert.equal(await pg.locator("#pop-find").count(), 1);
+    // A card, then a panel over it: Esc closes the panel, then the card.
+    await box.fill("triangle");
+    await box.press("Enter");
+    await card(pg).waitFor();
+    await panel(pg, "Colours and layers");
+    await pg.getByLabel("Labels", { exact: true }).focus();
+    await pg.keyboard.press("Escape");
+    await pg.locator("#pop-colours").waitFor({ state: "detached" });
+    assert.equal(await card(pg).count(), 1, "the panel first");
+    await pg.keyboard.press("Escape");
+    await card(pg).waitFor({ state: "detached" });
+  });
+
   await check("with reduced motion the map jumps to a declaration, and between its arrangements, instead of moving", 1300, async (pg) => {
     await pg.emulateMedia({ reducedMotion: "reduce" });
     await open(pg);
