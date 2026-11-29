@@ -7,21 +7,28 @@
   import StatusChip from "./StatusChip.svelte";
   import { ROLES } from "../lib/map/claims.js";
   import { paragraphs } from "../lib/map/doc.js";
-  let { A, index, text, textError, i, act, setAct, hrefOf, swatch, basis, go, close, table = false, join = null, claimHref } = $props();
+  let { A, index, text, textError, i, act, setAct, hrefOf, swatch, basis, go, close, table = false, join = null, claimHref, edgesGot = 0 } = $props();
 
   const fmt = (n) => Number(n).toLocaleString("en-US");
   const plural = (n, one, many = one + "s") => `${fmt(n)} ${n === 1 ? one : many}`;
   const t = $derived(text ? text.of(i) : null);
-  const uses = $derived(A.uses(i));
-  const users = $derived(A.usedBy(i));
-  const inStatement = $derived(A.statementUses(i));
+  // A map in parts has its dependencies only once a list or a highlight asks for them
+  // (`edgesGot` counts their arrival); until then the counts come from its columns.
+  const hasUses = $derived(edgesGot >= 0 && A.hasUses), hasUsedBy = $derived(edgesGot >= 0 && A.hasUsedBy);
+  const uses = $derived(hasUses ? A.uses(i) : []);
+  const users = $derived(hasUsedBy ? A.usedBy(i) : []);
+  const inStatement = $derived(hasUses ? A.statementUses(i) : new Set());
+  const usesN = $derived(hasUses ? uses.length : A.column("direct_uses", i));
+  const usersN = $derived(hasUsedBy ? users.length : A.column("users", i));
+  // Whether the half of the dependencies the chosen list walks is here.
+  const edges = $derived(!act || (A.constructor.HALF[act] === "uses" ? hasUses : hasUsedBy));
   const steps = $derived(A.steps[i]);
   const lines = $derived(A.lines(i));
   const cluster = $derived(A.clusterOf(i));
   const dependsOn = $derived(A.column("depends_on", i));
   const dependedOnBy = $derived(A.column("depended_on_by", i));
   const isMain = $derived(A.mainSet.has(i));
-  const hl = $derived(act ? A.highlight(act, i) : null);
+  const hl = $derived(act && edges ? A.highlight(act, i) : null);
   // The claims that name it, each with its status as the claim's page shows it; for another
   // declaration, the claims whose declarations rest on it.
   const named = $derived(join ? join.of(i) : []);
@@ -34,8 +41,8 @@
   // Docstring text: paragraphs, with `code`, **strong** and *emphasis* drawn as such, as text.
   const docParagraphs = $derived(paragraphs(t?.doc));
   const actions = $derived([
-    ["uses", "What it uses", uses.length ? `${fmt(uses.length)} · ${fmt(inStatement.size)} in its statement` : "none", !uses.length],
-    ["users", "What uses it", users.length ? fmt(users.length) : "none", !users.length],
+    ["uses", "What it uses", usesN == null ? "" : !usesN ? "none" : hasUses ? `${fmt(usesN)} · ${fmt(inStatement.size)} in its statement` : fmt(usesN), usesN === 0],
+    ["users", "What uses it", usersN == null ? "" : usersN ? fmt(usersN) : "none", usersN === 0],
     ["chain", "Shortest chain from a main result", steps == null ? "none" : plural(steps, "step"), !(steps > 0)],
     ["depends", "Everything it depends on", dependsOn ? fmt(dependsOn) : "none", !dependsOn],
     ["dependents", "Everything that depends on it", dependedOnBy ? fmt(dependedOnBy) : "none", !dependedOnBy],
@@ -98,8 +105,8 @@
     <p class="usedby" data-used-by>Used by {#each usedByClaims as c, k (c.id)}{k ? ", " : ""}<a href={claimHref(c)}>{c.record.number || c.id}</a>{/each}<span class="faint">: their Lean rests on it.</span></p>
   {/if}
   <dl class="stats">
-    <div><dt>uses</dt><dd>{fmt(uses.length)}</dd></div>
-    <div><dt>used by</dt><dd>{fmt(users.length)}</dd></div>
+    <div><dt>uses</dt><dd>{usesN == null ? "–" : fmt(usesN)}</dd></div>
+    <div><dt>used by</dt><dd>{usersN == null ? "–" : fmt(usersN)}</dd></div>
     <div><dt>steps from a main result</dt><dd>{steps == null ? "–" : fmt(steps)}</dd></div>
     <div><dt>depth</dt><dd>{fmt(A.depth[i])}</dd></div>
   </dl>
@@ -108,7 +115,9 @@
       <button type="button" data-act={key} aria-pressed={act === key} disabled={off} onclick={() => setAct(key)}><span>{label}</span><em>{count}</em></button>
     {/each}
   </div>
-  {#if hl}
+  {#if act && !edges}
+    <p class="faint small" role="status" data-loading-edges>Loading the map's dependencies, to list them…</p>
+  {:else if hl}
     {#if ACT_NOTE[act]}<p class="faint small">{ACT_NOTE[act]}</p>{/if}
     <ul class="list" data-list={act}>
       {#each listed as j (j)}

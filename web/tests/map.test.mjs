@@ -939,6 +939,239 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
     await pg.goto(`${origin}/${dir}-none/#/r/${release}/map`);
     await pg.getByText(index.atlas_unavailable).waitFor();
   });
+
+  // ---- a map that is not this audit's (#845) ----------------------------------------------
+  const otherMap = (name, change) => {
+    const to = path.join(root, `${dir}-${name}`);
+    fs.cpSync(path.join(root, dir), to, { recursive: true });
+    const f = path.join(to, "data/atlas.json"), doc = JSON.parse(fs.readFileSync(f, "utf8"));
+    fs.writeFileSync(f, JSON.stringify(change(doc)));
+    return to;
+  };
+  const shortCommit = atlas.project.commit.slice(0, 7);
+  for (const [name, change, said] of [
+    ["release", (d) => ({ ...d, release: "r-another-build" }), `This map was made for another release (r-another-build) than this audit (${release}), so it is not shown.`],
+    ["commit", (d) => ({ ...d, project: { ...d.project, commit: "def5678".padEnd(40, "0") } }), `This map was made from another commit of the project (def5678) than this audit (${shortCommit}), so it is not shown.`],
+    ["repository", (d) => ({ ...d, project: { ...d.project, repository: "someone/else" } }), "This map was made from another repository (someone/else) than this audit (example/toy), so it is not shown."],
+  ]) {
+    await check(`a map made from another ${name} than the audit's is not shown, and the reader says why`, 1300, async (pg) => {
+      const site = otherMap(`other-${name}`, change);
+      const at = `${origin}/${path.basename(site)}/#/r/${release}`;
+      for (const q of ["", "?as=table", "?present", "?decl=Toy.Acceptance.thm_bound"]) {
+        await pg.goto("about:blank");
+        await pg.goto(`${at}/map${q}`);
+        const alert = pg.locator("[data-map-refused]");
+        await alert.waitFor();
+        assert.equal(await alert.getAttribute("role"), "alert");
+        assert.equal((await alert.textContent()).trim(), said);
+        if (name === "commit") assert.match(said, /another (project )?commit/);
+        assert.equal(await pg.locator(".map-canvas, .table-pane, .map-card").count(), 0, q);
+        assert.equal(await pg.getByRole("button", { name: "Save the map as a PDF" }).count(), 0);
+      }
+      // The Map button stays, and the rest of the audit works.
+      await pg.goto(`${at}/read/T/${encodeURIComponent("T:thm:bound")}`);
+      await pg.waitForSelector(".claim-view h1");
+      assert.equal(await pg.getByRole("link", { name: "Map", exact: true }).count(), 1);
+      // The image command refuses it too, with the same words, and saves nothing.
+      const out = path.join(root, `${name}-refused.png`);
+      const made = spawnSync(python, ["-m", "prooflens", "image", "--site", site, "--out", out], { encoding: "utf8", env: { ...process.env, CHROMIUM: browserPath } });
+      assert.equal(made.status, 2);
+      assert.ok(made.stderr.includes(said), made.stderr);
+      assert.ok(!fs.existsSync(out));
+    });
+  }
+
+  await check("read from elsewhere, an audit's descriptor decides whose map it is", 1300, async (pg) => {
+    const site = otherMap("descriptor", (d) => d);
+    const desc = JSON.parse(fs.readFileSync(path.join(site, "audit.json"), "utf8"));
+    fs.writeFileSync(path.join(site, "audit.json"), JSON.stringify({ ...desc, release, formalisation: { repository: "example/toy", commit: "abc1234".padEnd(40, "0") } }));
+    await pg.goto(`${origin}/toy/?audit=${encodeURIComponent(`${origin}/${path.basename(site)}/`)}#/r/${release}/map`);
+    const alert = pg.locator("[data-map-refused]");
+    await alert.waitFor();
+    assert.equal((await alert.textContent()).trim(), `This map was made from another commit of the project (${shortCommit}) than this audit (abc1234), so it is not shown.`);
+    assert.equal(await pg.locator(".map-canvas").count(), 0);
+  });
+
+  await check("a map that names no commit, of a project outside Git, is drawn", 1300, async (pg) => {
+    const site = otherMap("no-commit", (d) => ({ ...d, project: { ...d.project, commit: null } }));
+    await pg.goto(`${origin}/${path.basename(site)}/#/r/${release}/map`);
+    await pg.waitForSelector(".map-canvas[data-drawn]");
+    assert.equal(await pg.locator("[data-map-refused]").count(), 0);
+  });
+
+  // ---- a map stored in parts (the split form) ----------------------------------------------
+  // Written by the engine's own writer (fixtures/split_site.py: `atlas.document`, then
+  // `atlas.split`) from a seeded synthetic project, into a copy of the toy's site. `stale`
+  // names parts to rewrite as if left from another build.
+  const splitSite = (name, { declarations, uses = 3, chunk = 4096, seed = 7, stale = [], from = dir }) => {
+    const to = path.join(root, `${dir}-${name}`);
+    fs.cpSync(path.join(root, from), to, { recursive: true });
+    const made = spawnSync(python, [new URL("./fixtures/split_site.py", import.meta.url).pathname, to, String(declarations), String(uses), String(chunk), String(seed)],
+      { encoding: "utf8", env: process.env, maxBuffer: 1 << 26 });
+    assert.equal(made.status, 0, made.stderr);
+    for (const p of stale) {
+      const f = path.join(to, p), part = JSON.parse(fs.readFileSync(f, "utf8"));
+      fs.writeFileSync(f, JSON.stringify({ ...part, release: "r-another-build" }));
+    }
+    const read = (p) => JSON.parse(fs.readFileSync(path.join(to, p), "utf8"));
+    const first = read("data/atlas.json");
+    const names = first.parts.names.flatMap((p) => read(p).name);
+    return { first, made: JSON.parse(made.stdout), atlas: { ...first, declarations: { ...first.declarations, name: names } } };
+  };
+  const SMALL = splitSite("split-small", { declarations: 48, chunk: 7 });
+  const smallHref = (q = "") => `${origin}/${dir}-split-small/#/r/${release}/map${q}`;
+  const smallStar = SMALL.atlas.main_results.star;
+
+  await check("a map in parts is drawn, named, searched and opened like a map in one file", 1300, async (pg) => {
+    const asked = [];
+    pg.on("request", (r) => asked.push(new URL(r.url()).pathname));
+    await pg.goto(smallHref());
+    await pg.waitForSelector(".map-canvas[data-drawn]");
+    // The names arrive in chunks, and the main result is named on the map.
+    await pg.locator(".l-star").filter({ hasText: SMALL.atlas.declarations.name[smallStar].split(".").pop() }).waitFor();
+    assert.equal(asked.filter((u) => u.includes("/data/atlas/names/")).length, SMALL.first.parts.names.length);
+    // Within the edge budget every use is drawn.
+    await panel(pg, "Colours and layers");
+    assert.equal(await pg.getByLabel("Every use").isDisabled(), false);
+    await pg.waitForFunction(() => document.querySelector(".map-canvas").__scene.webPairs.length > 0);
+    // Search, and the card with its statement and what it uses.
+    const sought = SMALL.atlas.declarations.name[47];
+    const box = await findBox(pg);
+    await box.fill(sought);
+    await box.press("Enter");
+    await card(pg).waitFor();
+    assert.equal(await card(pg).getAttribute("data-decl"), sought);
+    await card(pg).locator("pre.statement").waitFor();
+    // A link, the table, and the presentation view.
+    // A link to a declaration in the last chunk of names.
+    const last = SMALL.atlas.declarations.name[44];
+    await pg.goto(smallHref(`?decl=${encodeURIComponent(last)}`));
+    await pg.waitForFunction((n) => document.querySelector(".map-card")?.dataset.decl === n, last);
+    await pg.getByRole("button", { name: "Show as a table", exact: true }).click();
+    await pg.locator(".table-pane tbody tr").first().waitFor();
+    assert.ok(await pg.locator(".table-pane tbody tr").count() > 0);
+    await pg.goto("about:blank");
+    await pg.goto(smallHref("?present"));
+    await pg.waitForSelector(".map-canvas[data-drawn]");
+    assert.match(await pg.locator("[data-caption]").textContent(), new RegExp(`${SMALL.atlas.counts.declarations} declarations`));
+  });
+
+  await check("a map in parts saves itself as a PDF, its main results named", 1300, async (pg) => {
+    await pg.goto(smallHref());
+    await pg.waitForSelector(".map-canvas[data-drawn]");
+    const [dl] = await Promise.all([pg.waitForEvent("download"), pg.getByRole("button", { name: "Save the map as a PDF" }).click()]);
+    const doc = await pdfjs.getDocument({ data: new Uint8Array(fs.readFileSync(await dl.path())), isEvalSupported: false, verbosity: 0 }).promise;
+    assert.equal(doc.numPages, 1);
+    const words = (await (await doc.getPage(1)).getTextContent()).items.map((t) => t.str).join("").replace(/\s+/g, "");
+    assert.ok(words.includes(SMALL.atlas.declarations.name[smallStar].split(".").pop()), words);
+    await doc.destroy();
+  });
+
+  await check("a part left from another build is refused, and the map says why", 1300, async (pg) => {
+    splitSite("split-stale", { declarations: 48, chunk: 7, stale: ["data/atlas/names/1.json"] });
+    await pg.goto(`${origin}/${dir}-split-stale/#/r/${release}/map`);
+    await pg.waitForSelector(".map-canvas[data-drawn]");
+    const alert = pg.locator(".part-error[role=alert]");
+    await alert.waitFor();
+    const said = await alert.textContent();
+    assert.match(said, /data\/atlas\/names\/1\.json/);
+    assert.match(said, new RegExp(`release r-another-build, not to this map's release ${release}`));
+    assert.match(said, /left from another build/);
+  });
+
+  await check("in an independent review a map in parts is not fetched, not one part, until every unit has a verdict", 1300, async (pg) => {
+    const site = splitSite("review-split", { declarations: 48, chunk: 7, from: reviewDir });
+    const base = `${origin}/${dir}-review-split/`;
+    await keepWork(pg, reviewWork(["T:thm:bound"]));
+    const asked = [];
+    pg.on("request", (r) => asked.push(new URL(r.url()).pathname));
+    await pg.goto(`${base}#/r/${release}/map`);
+    await pg.locator("[data-map-closed]").waitFor();
+    await pg.waitForLoadState("networkidle");
+    const mapped = () => asked.filter((u) => /\/data\/atlas(-text)?\.json$|\/data\/atlas\//.test(u));
+    assert.deepEqual(mapped(), [], "nothing of the map before the queue is done");
+    // With a verdict for every unit, the map opens and its parts are fetched.
+    await pg.evaluate((w) => localStorage.setItem("prooflens-review:toy-paper", w), JSON.stringify(reviewWork(["T:thm:bound", "T:thm:even-add"])));
+    await pg.reload();
+    await pg.waitForSelector(".map-canvas[data-drawn]");
+    await pg.locator(".l-star").waitFor();
+    assert.ok(mapped().some((u) => u.endsWith("/data/atlas.json")));
+    assert.equal(mapped().filter((u) => u.includes("/data/atlas/names/")).length, site.first.parts.names.length);
+  });
+
+  await check("on a map in parts the keyboard alone reaches a declaration from the table and opens its card", 1300, async (pg) => {
+    const asked = [];
+    pg.on("request", (r) => asked.push(new URL(r.url()).pathname));
+    await pg.goto(smallHref("?as=table"));
+    await pg.locator(".map-table").waitFor();
+    // One that something uses, out of the first chunk.
+    const k = SMALL.first.declarations.users.findIndex((u, j) => j >= 14 && u > 0 && u < 10);
+    const sought = SMALL.atlas.declarations.name[k], short = sought.split(".").pop();
+    await tabTo(pg, (e) => e.placeholder === "Part of a name");
+    await pg.keyboard.type(sought);
+    await tabTo(pg, (e, n) => e.tagName === "A" && e.closest("tr")?.dataset.decl === n, sought);
+    await pg.keyboard.press("Enter");
+    await pg.waitForFunction((s) => document.activeElement?.matches(".map-card h2") && document.activeElement.textContent === s, short);
+    // Its chunk of names, and its own chunk of statements, were fetched.
+    assert.ok(asked.some((u) => u.endsWith(`/data/atlas/names/${Math.floor(k / 7)}.json`)));
+    assert.ok(asked.some((u) => u.endsWith(`/data/atlas/text/${Math.floor(k / 7)}.json`)));
+    await card(pg).locator("pre.statement").waitFor();
+    // What uses it, by keyboard too.
+    const users = SMALL.first.declarations.users[k];
+    {
+      await tabTo(pg, (e) => e.dataset?.act === "users");
+      await pg.keyboard.press("Enter");
+      assert.equal(await card(pg).locator("[data-list=users] a").count(), users);
+    }
+  });
+
+  // 100,000 declarations, written by the engine from a seeded project with ten uses each (never
+  // committed): their dependencies are above the budget for drawing every one at once.
+  const BIG = splitSite("split-big", { declarations: 100000, uses: 10, seed: 11 });
+  console.log(`the engine wrote 100,000 declarations in parts: ${BIG.made.seconds} s, ${BIG.made.peak_MB} MB at most`);
+  assert.ok(BIG.first.counts.dependencies > BIG.first.edge_budget.all_edges_limit, "above the budget");
+  const OPENS_WITHIN = 10000;
+  await check(`a map of 100,000 declarations in parts opens within ${OPENS_WITHIN / 1000} s, and a card fetches one chunk of statements and no dependency`, 1300, async (pg) => {
+    const asked = [];
+    pg.on("request", (r) => asked.push(new URL(r.url()).pathname));
+    const t0 = Date.now();
+    await pg.goto(`${origin}/${dir}-split-big/#/r/${release}/map`);
+    await pg.waitForSelector(".map-canvas[data-drawn]", { timeout: OPENS_WITHIN });
+    const opened = Date.now() - t0;
+    assert.ok(opened < OPENS_WITHIN, `opened in ${opened} ms`);
+    // Above the budget, every use is refused with the reason, and no dependency is fetched yet.
+    await panel(pg, "Colours and layers");
+    assert.equal(await pg.getByLabel("Every use").isDisabled(), true);
+    assert.equal((await pg.locator("[data-edge-budget]").textContent()).trim(), BIG.first.edge_budget.reason);
+    assert.ok(!asked.some((u) => /\/data\/atlas\/(uses|used-by)\.json$/.test(u)), "no dependency before it is needed");
+    assert.ok(!asked.some((u) => u.includes("/data/atlas/text/")), "no statement before a card");
+    // Choosing a declaration fetches exactly one chunk of statements: its own.
+    await pg.keyboard.press("Escape");
+    const [i, x, y] = await scene(pg, (s) => {
+      const c = s.inView().filter((j) => s.A.usedByCount[j] > 0 && s.A.usedByCount[j] < 400), k = c[Math.floor(c.length / 2)], [px, py] = s.toScreen(k);
+      return [s.pick(px, py), px, py];
+    });
+    const before = asked.length, box = await pg.locator(".map-canvas").boundingBox();
+    await pg.mouse.click(box.x + x, box.y + y);
+    await card(pg).waitFor({ timeout: 20000 });
+    assert.equal(await card(pg).getAttribute("data-decl"), BIG.atlas.declarations.name[i]);
+    const texts = asked.slice(before).filter((u) => u.includes("/data/atlas/text/"));
+    assert.deepEqual(texts.map((u) => u.split("/").pop()), [`${Math.floor(i / 4096)}.json`]);
+    // The card fetches no dependency: its counts come from the map's columns.
+    const deps = () => asked.filter((u) => /\/data\/atlas\/(uses|used-by)\.json$/.test(u)).map((u) => u.split("/").pop());
+    assert.deepEqual(deps(), []);
+    const users = BIG.first.declarations.users[i];
+    assert.equal((await card(pg).locator("[data-act=users] em").textContent()).trim(), users ? users.toLocaleString("en-US") : "none");
+    // Opening what uses it fetches that half of the dependencies, once, and lists them.
+    assert.ok(users > 0, "a declaration something uses");
+    {
+      await card(pg).locator("[data-act=users]").click();
+      await card(pg).locator("[data-list=users] li").first().waitFor({ timeout: 20000 });
+      assert.equal(await card(pg).locator("[data-list=users] li").count(), Math.min(users, 400));
+      assert.deepEqual(deps(), ["used-by.json"]);
+      await pg.waitForFunction(() => document.querySelector(".map-canvas").__scene.state.highlight?.nodes?.length);
+    }
+  });
 }
 
 // The Map view on the engine's own document: the site data `machinechecked build` writes for the
