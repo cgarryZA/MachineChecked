@@ -123,12 +123,13 @@
     {#if hl.list.length > LIST_MAX}<p class="faint small">and {fmt(hl.list.length - LIST_MAX)} more{table ? "" : ", drawn on the map"}</p>{/if}
   {/if}
   <div class="foot">
-    <span>{plural(A.column("external", i) || 0, "constant")} outside the project{#if A.column("folded", i)} · {plural(A.column("folded", i), "generated constant")} folded in{/if}{#if A.column("sorry", i)} · mentions <code>sorryAx</code>{/if}</span>
+    <span>{plural(A.column("external", i) || 0, "constant")} outside the project{A.column("folded", i) ? ` · ${plural(A.column("folded", i), "generated constant")} folded in` : ""}{#if A.column("sorry", i)}{" · mentions "}<code>sorryAx</code>{/if}</span>
   </div>
 </section>
 
 <style>
-  .map-card { pointer-events: auto; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--map-shadow); padding: 14px 16px; min-height: 0; overflow-y: auto; flex: 0 1 auto; }
+  .map-card { pointer-events: auto; background: var(--map-glass, var(--surface)); border: 1px solid var(--map-line, var(--border)); border-radius: 8px; box-shadow: var(--map-shadow);
+    -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); padding: 17px 18px; min-height: 0; overflow-y: auto; flex: 0 1 auto; }
   .top { display: flex; gap: 8px; align-items: flex-start; justify-content: space-between; }
   .names { min-width: 0; }
   h2 { font: 600 15px/1.3 var(--mono); overflow-wrap: anywhere; }
