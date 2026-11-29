@@ -51,6 +51,12 @@ export const MARKS = {
   dark: { dim: "#262d3e", star: "#e9c46a" },
   light: { dim: "#e2e4e8", star: "#946300" },
 };
+// The marks of a comparison with an earlier release (lib/map/changes.js). Each has a shape of
+// its own as well as a hue (lib/map/changemarks.js), so that none is told by colour alone.
+export const CHANGE_MARKS = {
+  dark: { added: "#5fd0b0", changed: "#f0a35e", moved: "#b79cf5", removed: "#e9eef7", reached: "#e9eef7" },
+  light: { added: "#147a62", changed: "#a8500c", moved: "#6a3fc0", removed: "#141a27", reached: "#141a27" },
+};
 export function rampStops(mode, dark) { return RAMPS[mode][dark ? "dark" : "light"]; }
 export function ramp(mode, dark, t) {
   const stops = RAMPS[mode][dark ? "dark" : "light"].map(hex);

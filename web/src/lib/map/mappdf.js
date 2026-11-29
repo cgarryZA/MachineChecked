@@ -7,6 +7,8 @@
 // Latin characters only: any other character is written as "?" (the guide says so).
 
 import { gainsAt, TUNED_AT } from "./scene.js";
+import { markShape } from "./changemarks.js";
+import { CHANGE_MARKS, parseColor } from "./colours.js";
 
 const U = 8, LEFT = 60, TOP = 60, BOTTOM = 104;
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -111,6 +113,24 @@ export async function mapPdf(scene, meta) {
     const named = [];
     for (let i = 0; i < N; i++) { const k = s.claimKind[i]; if (k && k !== "support" && (!hl || scene.mark[i])) named.push(i); }
     c += state(1, false) + named.map((i) => `${rgb(colour(i))} rg ` + disc(X(i), Y(i), 3.2)).join("");
+  }
+  // A comparison with an earlier release: its marks, as on the screen.
+  if (s.changes) {
+    const C = s.changes, col = CHANGE_MARKS[dark ? "dark" : "light"];
+    const path = (kind, x, y) => {
+      const sh = markShape(kind, x, y);
+      if (sh.circle) { const r = sh.circle, k = 0.5523 * r;
+        return `${n(x + r)} ${n(y)} m ${n(x + r)} ${n(y + k)} ${n(x + k)} ${n(y + r)} ${n(x)} ${n(y + r)} c ${n(x - k)} ${n(y + r)} ${n(x - r)} ${n(y + k)} ${n(x - r)} ${n(y)} c ` +
+          `${n(x - r)} ${n(y - k)} ${n(x - k)} ${n(y - r)} ${n(x)} ${n(y - r)} c ${n(x + k)} ${n(y - r)} ${n(x + r)} ${n(y - k)} ${n(x + r)} ${n(y)} c S\n`; }
+      return sh.lines.map((pl) => pl.map((p, k) => `${n(p[0])} ${n(p[1])} ${k ? "l" : "m"}`).join(" ") + " S\n").join("");
+    };
+    c += "1 w\n" + state(0.45, false) + rgb(parseColor(col.reached)) + " RG\n" + [...C.reached].map((i) => path("reached", X(i), Y(i))).join("");
+    c += "1.6 w\n" + state(1, false);
+    for (const kind of ["added", "changed", "moved"]) {
+      const xs = [...C.marks].filter(([, m]) => m.kind === kind);
+      if (xs.length) c += rgb(parseColor(col[kind])) + " RG\n" + xs.map(([i]) => path(kind, X(i), Y(i))).join("");
+    }
+    if (C.removed.length) c += rgb(parseColor(col.removed)) + " RG\n" + C.removed.map((r) => path("removed", wx(scene.apart ? r.apart_x : r.x), wy(scene.apart ? r.apart_y : r.y))).join("");
   }
   // The main results: a glow in the dark, then a gold star.
   const gold = T.goldRgb;

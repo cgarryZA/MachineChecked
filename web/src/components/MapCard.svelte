@@ -7,7 +7,7 @@
   import StatusChip from "./StatusChip.svelte";
   import { ROLES } from "../lib/map/claims.js";
   import { paragraphs } from "../lib/map/doc.js";
-  let { A, index, text, textError, i, act, setAct, hrefOf, swatch, basis, go, close, table = false, join = null, claimHref, edgesGot = 0 } = $props();
+  let { A, index, text, textError, i, act, setAct, hrefOf, swatch, basis, go, close, table = false, join = null, claimHref, edgesGot = 0, change = null, claimLink = () => null, sinceRelease = null } = $props();
 
   const fmt = (n) => Number(n).toLocaleString("en-US");
   const plural = (n, one, many = one + "s") => `${fmt(n)} ${n === 1 ? one : many}`;
@@ -103,6 +103,9 @@
     </section>
   {:else if usedByClaims.length}
     <p class="usedby" data-used-by>Used by {#each usedByClaims as c, k (c.id)}{k ? ", " : ""}<a href={claimHref(c)}>{c.record.number || c.id}</a>{/each}<span class="faint">: their Lean rests on it.</span></p>
+  {/if}
+  {#if change}
+    <p class="change small" data-change={change.kind}>Since release {sinceRelease}: {change.words}.{#if change.claims?.length}{" "}The change reopens the evidence of{" "}{#each change.claims as id, k (id)}{k ? ", " : ""}{#if claimLink(id)}<a href={claimLink(id)}>{id}</a>{:else}{id}{/if}{/each}.{/if}</p>
   {/if}
   <dl class="stats">
     <div><dt>uses</dt><dd>{usesN == null ? "–" : fmt(usesN)}</dd></div>

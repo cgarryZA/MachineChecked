@@ -1,7 +1,7 @@
 <script>
   // The map's declarations as a table: the same facts the map draws, sortable and filterable,
   // each row opening the same card. It is the view where WebGL is not available.
-  let { A, selected, hrefOf, choose, swatch, hasMain } = $props();
+  let { A, selected, hrefOf, choose, swatch, hasMain, changes = null } = $props();
 
   const PAGE = 200;
   const fmt = (n) => Number(n).toLocaleString("en-US");
@@ -18,7 +18,10 @@
     ["depends", "Depends on", (i) => A.column("depends_on", i), true],
     ["dependents", "Depended on by", (i) => A.column("depended_on_by", i), true],
   ];
-  const columns = $derived(hasMain ? COLUMNS : COLUMNS.filter((c) => c[0] !== "steps"));
+  // With a comparison, what changed since the earlier release, in its words.
+  const changeWords = (i) => changes?.of(i)?.words ?? "";
+  const columns = $derived([...(hasMain ? COLUMNS : COLUMNS.filter((c) => c[0] !== "steps")),
+    ...(changes ? [["change", `Since release ${changes.from}`, changeWords, false]] : [])]);
 
   let q = $state(""), cluster = $state(""), sortBy = $state("users"), desc = $state(true), page = $state(0);
   const rows = $derived.by(() => {
@@ -30,7 +33,7 @@
       if (words.length && !words.every((w) => A.lower[i].includes(w))) continue;
       out.push(i);
     }
-    const col = COLUMNS.find((c) => c[0] === sortBy), value = col[2], numeric = col[3];
+    const col = columns.find((c) => c[0] === sortBy) || COLUMNS[0], value = col[2], numeric = col[3];
     // Absent values (no main result reaches it) come last whichever the order.
     out.sort((a, b) => {
       const x = value(a), y = value(b);
@@ -88,6 +91,7 @@
             {#if hasMain}<td class="num">{A.steps[i] == null ? "–" : fmt(A.steps[i])}</td>{/if}
             <td class="num">{fmt(A.column("depends_on", i) ?? 0)}</td>
             <td class="num">{fmt(A.column("depended_on_by", i) ?? 0)}</td>
+            {#if changes}<td data-change-cell>{changeWords(i)}</td>{/if}
           </tr>
         {/each}
       </tbody>

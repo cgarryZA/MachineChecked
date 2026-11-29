@@ -175,7 +175,7 @@
   $effect(() => { claimFor = route.forClaim; });
   const focusClaim = $derived(join && claimFor ? join.highlight(claimFor) : null);
   const highlight = $derived(gotEdges >= 0 && A && selected >= 0 && act ? A.highlight(act, selected) : focusClaim ? focusClaim : A && chain ? A.longestChain() : null);
-  $effect(() => { scene?.set({ mode, labels, edges, grey, focus, selected, highlight, claimKind: join?.kind }); });
+  $effect(() => { scene?.set({ mode, labels, edges, grey, focus, selected, highlight, claimKind: join?.kind, changes: cmp }); });
   // Opened for a claim, the map fits what it shows.
   let flownFor = null;
   $effect(() => {
@@ -186,6 +186,36 @@
   });
   const claimWord = (c) => c.record.number || c.id;
   const claimHref = (c) => href(index.release, "read", c.record.paper, c.id);
+  // A claim of this audit by its id, and its link; null for one the audit does not list.
+  const claimById = (id) => (index.claims || []).find((x) => x.id === id) || null;
+  const claimLink = (id) => { const c = claimById(id); return c ? href(index.release, "read", c.paper, id) : null; };
+
+  // What changed since an earlier release (lib/map/changes.js): the releases the engine compared
+  // this map with, newest first (`index.atlas_changes`), and the one chosen (`&since=`). Nothing
+  // of a comparison is fetched before one is chosen, and then its one file.
+  const changesList = $derived((Array.isArray(index.atlas_changes) ? index.atlas_changes : [])
+    .filter((e) => e && typeof e.from === "string" && (typeof e.path === "string" || typeof e.unavailable === "string")));
+  let since = $state(route.since || null);
+  let routeSince = route.since || null;
+  $effect(() => { const r = route.since || null; if (r !== routeSince) { routeSince = r; untrack(() => { since = r; }); } });
+  let cmp = $state.raw(null), cmpError = $state(null);
+  $effect(() => {
+    const entry = since ? changesList.find((e) => e.from === since) : null;
+    if (!A) return;
+    untrack(() => {
+      cmp = null; cmpError = null;
+      if (!since) return;
+      if (!entry) { cmpError = `This map is not compared with release ${since}.`; return; }
+      if (entry.unavailable) { cmpError = entry.unavailable; return; }
+      const asked = since;
+      loadAtlasPart(entry.path).then((d) => { if (since === asked) cmp = new code.Changes(d, A, index.release); },
+        (e) => { if (since === asked) cmpError = String(e.message || e); });
+    });
+  });
+  function setSince(r) { since = r; remember(); }
+  // The legend's words for each mark.
+  const MARK_WORDS = { added: "added", changed: "changed", moved: "moved to another module", removed: "removed (where it was)", reached: "depends on a change" };
+  const changeOf = $derived(cmp && selected >= 0 ? cmp.of(selected) : null);
   // The statuses the claim colouring shows, each once, with how many claims have it.
   const statuses = $derived.by(() => {
     if (!join) return [];
@@ -304,6 +334,7 @@
     if (p) query.set("present", p === "bare" ? "bare" : "");
     if (route.look) query.set("theme", look);
     if (apart && A.hasApart) query.set("view", "apart");
+    if (since) query.set("since", since);
     const s = query.toString();
     return href(index.release, "map") + (s ? "?" + s : "");
   }
@@ -390,7 +421,7 @@
   const pinned = $derived(A?.doc.project?.commit ? A.doc.project.commit.slice(0, 12) : null);
 </script>
 
-<div class="map-view" class:phone data-look={look}>
+<div class="map-view" class:phone data-look={look} data-changes={cmp ? "on" : cmpError ? "error" : since ? "loading" : null} data-changes-said={cmpError}>
   {#if refused}
     <p class="state" role="alert" data-map-refused>{refused}</p>
   {:else if error}
@@ -409,7 +440,7 @@
           {:else}<button class="switch" type="button" onclick={() => showTable(false)}>Show the map</button>{/if}
         </header>
         {#if tableReady}
-          <MapTable {A} {selected} {hrefOf} {swatch} {hasMain} choose={(i) => select(i, false, true)} />
+          <MapTable {A} {selected} {hrefOf} {swatch} {hasMain} changes={cmp} choose={(i) => select(i, false, true)} />
         {:else}
           <p class="muted" role="status">Loading the names and dependencies of {fmt(counts.declarations)} declarations…</p>
         {/if}
@@ -450,6 +481,10 @@
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h11M2.5 11.5h11" /><circle cx="6" cy="4.5" r="1.6" /><circle cx="10.5" cy="11.5" r="1.6" /></svg></button>
           <button class="tool" type="button" aria-label="Clusters" title="Clusters" aria-expanded={pop === "clusters"} aria-controls="pop-clusters" onclick={() => togglePop("clusters")}>
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4h7.5M6 8h7.5M6 12h7.5" /><circle cx="3" cy="4" r=".6" /><circle cx="3" cy="8" r=".6" /><circle cx="3" cy="12" r=".6" /></svg></button>
+          {#if changesList.length}
+          <button class="tool changes-btn" type="button" aria-label="What changed" title="What changed since an earlier release" aria-expanded={pop === "changes"} aria-controls="pop-changes" aria-pressed={!!since} onclick={() => togglePop("changes")}>
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 13.5h11M4 10.5l3-3 2 2 3.5-5" /><circle cx="12.5" cy="4.5" r="1.2" /></svg></button>
+          {/if}
           {#if A.hasApart}
           <button class="tool" type="button" aria-label={apart ? "Bring the clusters together" : "Spread the clusters apart"} title={(apart ? "Bring the clusters together" : "Spread the clusters apart") + " ( E )"} aria-pressed={apart} onclick={() => setApart(!apart)}>
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 6 2.5 2.5M2.5 5.2V2.5h2.7M10 6l3.5-3.5M10.8 2.5h2.7v2.7M6 10l-3.5 3.5M2.5 10.8v2.7h2.7M10 10l3.5 3.5M13.5 10.8v2.7h-2.7" /></svg></button>
@@ -540,6 +575,47 @@
           <p class="small muted keys">With the map focused: arrow keys move it, <kbd>+</kbd> and <kbd>−</kbd> zoom, <kbd>0</kbd> shows it all, <kbd>N</kbd> chooses the next declaration in view (<kbd>Shift</kbd>+<kbd>N</kbd> the one before) and <kbd>Esc</kbd> closes its card. <kbd>/</kbd> finds, <kbd>P</kbd> shows only the map.</p>
         </section>
       {/if}
+      {#if pop === "changes"}
+        <section class="pop legend" id="pop-changes" aria-label="What changed">
+          <p class="eyebrow">Compare with</p>
+          <ul class="releases">
+            <li><button type="button" aria-pressed={!since} onclick={() => setSince(null)}>No comparison</button></li>
+            {#each changesList as e (e.from)}
+              <li>
+                {#if e.path}
+                  <button type="button" aria-pressed={since === e.from} data-since={e.from} onclick={() => setSince(e.from)}>Release {e.from}</button>
+                {:else}
+                  <button type="button" disabled data-since={e.from}>Release {e.from}</button>
+                  <p class="small muted" data-unavailable>{e.unavailable}</p>
+                {/if}
+              </li>
+            {/each}
+          </ul>
+          {#if cmpError}<p class="small" role="status" data-changes-error>{cmpError}</p>{/if}
+          {#if cmp}
+            <p class="small" data-changes-counts>Since release {cmp.from}: {plural(cmp.counts.added || 0, "declaration")} added, {fmt(cmp.counts.removed || 0)} removed, {fmt(cmp.counts.moved || 0)} moved, {fmt(cmp.counts.changed || 0)} changed; {plural(cmp.counts.reached || 0, "declaration depends", "declarations depend")} on a change.</p>
+            <ul class="marks" data-changes-legend>
+              {#each code.MARK_KINDS as kind}
+                <li><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d={code.markIcon(kind)} fill="none" stroke={code.CHANGE_MARKS[dark ? "dark" : "light"][kind]} stroke-width="1.6" /></svg>
+                  <span>{MARK_WORDS[kind]}</span><em>{fmt(kind === "reached" ? cmp.counts.reached || 0 : cmp.counts[kind] || 0)}</em></li>
+              {/each}
+            </ul>
+            {#if cmp.claims.length}
+              <p class="small">The claims whose evidence a change reopens:</p>
+              <ul class="small" data-changes-claims>
+                {#each cmp.claims as id (id)}<li>{#if claimLink(id)}<a href={claimLink(id)}>{claimById(id)?.number || id}</a>{:else}{id}{/if}</li>{/each}
+              </ul>
+            {/if}
+            {#if cmp.removed.length}
+              <details class="small" data-changes-removed><summary>Removed since release {cmp.from}</summary>
+                <ul>{#each cmp.removed.slice(0, 200) as r (r.name)}<li><code>{r.name}</code> <span class="muted">in {r.module}</span></li>{/each}</ul>
+                {#if cmp.removed.length > 200}<p class="muted">and {fmt(cmp.removed.length - 200)} more</p>{/if}
+              </details>
+            {/if}
+            {#if cmp.note}<p class="note" data-changes-note>{cmp.note}</p>{/if}
+          {/if}
+        </section>
+      {/if}
       {#if pop === "clusters"}
       <section class="pop legend" id="pop-clusters" aria-label="Clusters">
         <p class="eyebrow first">Clusters</p>
@@ -547,7 +623,7 @@
         <ul class="clusters">
           {#each A.clusters as c, k}
             <li><button type="button" aria-pressed={focus === k} title={c.label} onclick={() => (focus = focus === k ? -1 : k)}>
-              <i style:background={swatch(k)} aria-hidden="true"></i><span>{c.label}</span><em>{fmt(c.size)}{#if hasMain}{" · " + fmt(c.used) + " used"}<span class="sr-only">{" by " + mainsPhrase}</span>{/if}{perCluster?.[k] ? ` · ${plural(perCluster[k], "claim")}` : ""}</em>
+              <i style:background={swatch(k)} aria-hidden="true"></i><span>{c.label}</span><em>{fmt(c.size)}{#if hasMain}{" · " + fmt(c.used) + " used"}<span class="sr-only">{" by " + mainsPhrase}</span>{/if}{perCluster?.[k] ? ` · ${plural(perCluster[k], "claim")}` : ""}{#if cmp?.clusterWords(c.label)}<span data-cluster-changes> · {cmp.clusterWords(c.label)}</span>{/if}</em>
             </button></li>
           {/each}
         </ul>
@@ -573,7 +649,7 @@
 
     <div class="col right" class:gone={!!present} bind:this={right}>
       {#if selected >= 0}
-        <MapCard {A} {index} {text} {textError} i={selected} {act} {setAct} {hrefOf} {swatch} {basis} {join} {claimHref} {edgesGot}
+        <MapCard {A} {index} {text} {textError} i={selected} {act} {setAct} {hrefOf} {swatch} {basis} {join} {claimHref} {edgesGot} change={changeOf} {claimLink} sinceRelease={cmp?.from}
           {table} go={(j) => select(j, true, true)} close={() => select(-1, false)} />
       {:else if claimFor}
         <section class="card claim-focus" aria-label="Claim shown on the map" data-claim={claimFor}>

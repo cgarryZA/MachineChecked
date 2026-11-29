@@ -940,6 +940,180 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
     await pg.getByText(index.atlas_unavailable).waitFor();
   });
 
+  // ---- what changed since an earlier release (#825) --------------------------------------
+  // The map and its comparison, made by the engine's own code (fixtures/changes_site.py) from a
+  // seeded synthetic project at two releases, into a copy of the toy's site.
+  const CHANGES_PY = process.env.ATLAS_CHANGES_PY || path.resolve(new URL("../../engine/python/prooflens/atlas_changes.py", import.meta.url).pathname);
+  const changesSite = (name, chunk) => {
+    const to = path.join(root, `${dir}-${name}`);
+    fs.cpSync(path.join(root, dir), to, { recursive: true });
+    assert.ok(fs.existsSync(CHANGES_PY), `the engine's comparison (${CHANGES_PY}) is needed: set ATLAS_CHANGES_PY`);
+    const made = spawnSync(python, [new URL("./fixtures/changes_site.py", import.meta.url).pathname, to, String(chunk), "7", CHANGES_PY],
+      { encoding: "utf8", env: process.env, maxBuffer: 1 << 26 });
+    assert.equal(made.status, 0, made.stderr);
+    const out = JSON.parse(made.stdout);
+    const read = (p) => JSON.parse(fs.readFileSync(path.join(to, p), "utf8"));
+    const first = read("data/atlas.json");
+    const names = first.form === "split" ? first.parts.names.flatMap((p) => read(p).name) : first.declarations.name;
+    return { to, cmp: out.comparison, names, index: read("data/index.json") };
+  };
+  const CH = changesSite("changes", 0);
+  const chHref = (q = "") => `${origin}/${dir}-changes/#/r/${release}/map${q}`;
+  const FROM = CH.cmp.from.release;
+  const WORDS = { statement: "its statement changed", proof: "only its proof changed", source: "only its source text changed" };
+
+  await check("the map compares itself with an earlier release chosen from those the engine compared", 1300, async (pg) => {
+    const asked = [];
+    pg.on("request", (r) => asked.push(new URL(r.url()).pathname));
+    await pg.goto(chHref());
+    await pg.waitForSelector(".map-canvas[data-drawn]");
+    await pg.waitForLoadState("networkidle");
+    assert.ok(!asked.some((u) => u.includes("/data/atlas-changes/")), "nothing of a comparison before one is chosen");
+    await panel(pg, "What changed");
+    // The releases, newest first; one the map cannot be compared with says why.
+    assert.deepEqual(await pg.locator("#pop-changes [data-since]").evaluateAll((bs) => bs.map((b) => [b.dataset.since, b.disabled])),
+      CH.index.atlas_changes.map((e) => [e.from, !e.path]));
+    assert.equal((await pg.locator("#pop-changes [data-unavailable]").textContent()).trim(), CH.index.atlas_changes[1].unavailable);
+    await pg.locator(`#pop-changes [data-since="${FROM}"]`).click();
+    await pg.waitForSelector(".map-view[data-changes=on]");
+    assert.deepEqual(asked.filter((u) => u.includes("/data/atlas-changes/")).map((u) => u.split("/data/")[1]), ["atlas-changes/0.json"], "one file");
+    assert.match(await pg.evaluate(() => location.hash), new RegExp(`^#/r/${release}/map\\?.*since=${FROM}`));
+    // Every mark the comparison gives is drawn, each kind with its own shape in the legend.
+    const drawn = await scene(pg, (s) => ({ marks: [...s.state.changes.marks].map(([i, m]) => [i, m.kind]), reached: s.state.changes.reached.size, removed: s.state.changes.removed.length }));
+    const want = [...CH.cmp.added.map((i) => [i, "added"]), ...CH.cmp.changed.map((c) => [c.i, "changed"]), ...CH.cmp.moved.map((m) => [m.i, "moved"])];
+    assert.deepEqual(new Set(drawn.marks.map(String)), new Set(want.map(String)));
+    assert.equal(drawn.removed, CH.cmp.removed.length);
+    assert.equal(drawn.reached, CH.cmp.reached.filter((i) => !want.some(([j]) => j === i)).length);
+    const icons = await pg.locator("[data-changes-legend] path").evaluateAll((ps) => ps.map((p) => p.getAttribute("d")));
+    assert.equal(new Set(icons).size, 5, "five marks, five shapes");
+    assert.equal((await pg.locator("[data-changes-note]").textContent()).trim(), CH.cmp.note);
+    // The claims a change reopens, each a link to the claim.
+    const claimLinks = await pg.locator("[data-changes-claims] a").evaluateAll((as) => as.map((a) => a.getAttribute("href")));
+    assert.deepEqual(claimLinks, CH.cmp.claims_reopened.map((id) => { const c = CH.index.claims.find((x) => x.id === id); return `#/r/${release}/read/${encodeURIComponent(c.paper)}/${encodeURIComponent(id)}`; }));
+    // Removed declarations are listed by their own names.
+    assert.deepEqual(await pg.locator("[data-changes-removed] code").allTextContents(), CH.cmp.removed.map((r) => r.name));
+    // A count per cluster.
+    await panel(pg, "Clusters");
+    const per = await pg.locator(".clusters li").evaluateAll((ls) => ls.map((l) => [l.querySelector("button > span").textContent, l.querySelector("[data-cluster-changes]")?.textContent ?? null]));
+    for (const c of CH.cmp.clusters) {
+      const row = per.find(([label]) => label === c.label);
+      if (!row) continue;   // a cluster only the earlier map had
+      for (const [w, k] of [["added", c.added], ["removed", c.removed], ["moved", c.moved], ["changed", c.changed]]) if (k) assert.ok(row[1].includes(`${k} ${w}`), `${c.label}: ${row[1]}`);
+    }
+    const text = await pg.locator(".map-view").textContent();
+    assert.ok(!/broken|dead/i.test(text), "never broken, never dead");
+  });
+
+  await check("a changed or moved declaration's card says what changed, and names the claims it reopens", 1300, async (pg) => {
+    const reopen = CH.cmp.changed.find((c) => c.claims_reopened.length);
+    await pg.goto(chHref(`?decl=${encodeURIComponent(CH.names[reopen.i])}&since=${FROM}`));
+    await card(pg).waitFor();
+    const said = card(pg).locator("[data-change]");
+    await said.waitFor();
+    assert.equal(await said.getAttribute("data-change"), "changed");
+    assert.match(await said.textContent(), new RegExp(`^Since release ${FROM}: ${WORDS[reopen.change]}\\. The change reopens the evidence of ${reopen.claims_reopened[0]}\\.$`));
+    assert.equal(await said.locator("a").count(), reopen.claims_reopened.length);
+    const moved = CH.cmp.moved[0];
+    await pg.goto("about:blank");
+    await pg.goto(chHref(`?decl=${encodeURIComponent(CH.names[moved.i])}&since=${FROM}`));
+    await card(pg).locator("[data-change=moved]").waitFor();
+    assert.match(await card(pg).locator("[data-change]").textContent(), new RegExp(`moved from ${moved.from_module.replace(/\./g, "\\.")}`));
+  });
+
+  await check("a comparison shows in the table, the presentation view, the PDF and the image", 1300, async (pg) => {
+    await pg.goto(chHref(`?as=table&since=${FROM}`));
+    await pg.locator(".map-table").waitFor();
+    const head = pg.locator(".map-table thead th", { hasText: `Since release ${FROM}` });
+    await head.waitFor();
+    const c = CH.cmp.changed[0];
+    await pg.locator(".table-pane input[placeholder='Part of a name']").fill(CH.names[c.i]);
+    await pg.waitForFunction((n) => document.querySelector(`.map-table tr[data-decl="${n}"] [data-change-cell]`)?.textContent, CH.names[c.i]);
+    assert.equal((await pg.locator(`.map-table tr[data-decl="${CH.names[c.i]}"] [data-change-cell]`).textContent()).trim(), WORDS[c.change]);
+    await pg.goto("about:blank");
+    await pg.goto(chHref(`?present&since=${FROM}`));
+    await pg.waitForSelector(".map-view[data-changes=on]");
+    await pg.goto("about:blank");
+    await pg.goto(chHref(`?since=${FROM}`));
+    await pg.waitForSelector(".map-view[data-changes=on]");
+    const [dl] = await Promise.all([pg.waitForEvent("download"), pg.getByRole("button", { name: "Save the map as a PDF" }).click()]);
+    const bytes = fs.readFileSync(await dl.path());
+    const at = bytes.indexOf("stream\n") + 7, length = +/\/Length (\d+)/.exec(bytes.toString("latin1"))[1];
+    const raw = zlib.inflateSync(bytes.subarray(at, at + length)).toString("latin1");
+    // The added mark's colour (the dark look's) strokes its rings.
+    assert.match(raw, /0\.37 0\.82 0\.69 RG/, "the marks are in the PDF");
+    // The image too; one the map cannot be compared with is refused with the reason.
+    const out = path.join(root, "changes-map.png");
+    const made = spawnSync(python, ["-m", "prooflens", "image", "--site", CH.to, "--out", out, "--width", "800", "--height", "450", "--scale", "1", "--since", FROM],
+      { encoding: "utf8", env: { ...process.env, CHROMIUM: browserPath } });
+    assert.equal(made.status, 0, made.stderr);
+    const none = spawnSync(python, ["-m", "prooflens", "image", "--site", CH.to, "--out", out + ".none.png", "--since", CH.index.atlas_changes[1].from],
+      { encoding: "utf8", env: { ...process.env, CHROMIUM: browserPath } });
+    assert.equal(none.status, 2);
+    assert.ok(none.stderr.includes(CH.index.atlas_changes[1].unavailable), none.stderr);
+  });
+
+  // #825's own example: the toy example built at two releases, a definition's body changed
+  // between them, by the engine (fixtures/toy_changes.py): the map's marks are the change
+  // report's (`changes --json`) for the same pair. It needs Lean and TeX, and the engine's
+  // comparison: where either is missing it is not run, and says so.
+  const engineDir = process.env.TOY_CHANGES_ENGINE || path.resolve(new URL("../../engine/python", import.meta.url).pathname);
+  const canBuild = fs.existsSync(path.join(engineDir, "prooflens", "atlas_changes.py")) && spawnSync("elan", ["--version"]).status === 0 && spawnSync("latexmk", ["-v"]).status === 0;
+  if (!canBuild) console.log(`not run: the map's marks against changes --json on the toy example (needs Lean, TeX and the engine's comparison in ${engineDir})`);
+  else await check("the map's marks on the toy example are those of changes --json for the same two releases", 1300, async (pg) => {
+    const work = fs.mkdtempSync(path.join(root, "toy-changes-"));
+    const made = spawnSync(python, [new URL("./fixtures/toy_changes.py", import.meta.url).pathname, work],
+      { encoding: "utf8", env: { ...process.env, PYTHONPATH: engineDir }, maxBuffer: 1 << 26, timeout: 1800000 });
+    assert.equal(made.status, 0, made.stderr.slice(-3000));
+    const { site, report } = JSON.parse(made.stdout.trim().split("\n").pop());
+    // The engine's site, read by this reader.
+    const served = path.join(root, "toy-changes-site");
+    fs.cpSync(site, served, { recursive: true });
+    fs.rmSync(path.join(served, "assets"), { recursive: true, force: true });
+    const ours = path.join(root, dir);
+    for (const f of fs.readdirSync(ours)) if (f !== "data" && f !== "audit.json") fs.cpSync(path.join(ours, f), path.join(served, f), { recursive: true });
+    const ix = JSON.parse(fs.readFileSync(path.join(served, "data/index.json"), "utf8"));
+    const from = report.from.release;
+    assert.equal(ix.atlas_changes[0].from, from);
+    await pg.goto(`${origin}/toy-changes-site/#/r/${ix.release}/map?since=${from}`);
+    await pg.waitForSelector(".map-view[data-changes=on]");
+    const marks = await scene(pg, (s) => [...s.state.changes.marks].map(([i, m]) => [s.A.name[i], m.kind, m.change ?? null, m.claims]));
+    const byName = new Map(marks.map(([n, ...rest]) => [n, rest]));
+    const listed = report.declarations.filter((d) => d.change === "statement" || d.change === "proof");
+    assert.ok(listed.length > 0, "the report lists a change");
+    for (const d of listed) {
+      const m = byName.get(d.name);
+      assert.ok(m, `${d.name} is marked`);
+      assert.equal(m[1], d.change, d.name);
+    }
+    assert.ok(byName.has("Toy.IsEven"), "the definition whose body changed");
+    // Its card says the report's words, and names the claims the report reopens by it.
+    await pg.goto(`${origin}/toy-changes-site/#/r/${ix.release}/map?decl=Toy.IsEven&since=${from}`);
+    const said = card(pg).locator("[data-change]");
+    await said.waitFor();
+    const isEven = listed.find((d) => d.name === "Toy.IsEven");
+    assert.match(await said.textContent(), new RegExp(WORDS[isEven.change]));
+    const reopened = report.claims.filter((c) => (c.evidence || []).some((e) => ["reopened", "dropped"].includes(e.outcome) &&
+      (e.name === "Toy.IsEven" || (e.because || []).some((b) => b.dependency === "lean" && b.name === "Toy.IsEven")))).map((c) => c.claim);
+    assert.deepEqual(new Set(await said.locator("a").allTextContents()), new Set(reopened));
+  });
+
+  await check("without compared releases the map offers no comparison", 1300, async (pg) => {
+    await open(pg);
+    assert.equal(await pg.getByRole("button", { name: "What changed", exact: true }).count(), 0);
+  });
+
+  await check("a map in parts is compared too, its removed declarations by their own names", 1300, async (pg) => {
+    const SP = changesSite("changes-split", 7);
+    await pg.goto(`${origin}/${dir}-changes-split/#/r/${release}/map?since=${FROM}`);
+    await pg.waitForSelector(".map-view[data-changes=on]");
+    await panel(pg, "What changed");
+    assert.deepEqual(await pg.locator("[data-changes-removed] code").allTextContents(), SP.cmp.removed.map((r) => r.name));
+    const c = SP.cmp.changed[0];
+    await pg.goto(`${origin}/${dir}-changes-split/#/r/${release}/map?decl=${encodeURIComponent(SP.names[c.i])}&since=${FROM}`);
+    await card(pg).locator("[data-change=changed]").waitFor();
+    assert.match(await card(pg).locator("[data-change]").textContent(), new RegExp(WORDS[c.change]));
+  });
+
   // ---- a map that is not this audit's (#845) ----------------------------------------------
   const otherMap = (name, change) => {
     const to = path.join(root, `${dir}-${name}`);
