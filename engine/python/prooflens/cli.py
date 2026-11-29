@@ -1952,7 +1952,7 @@ def cmd_map_image(a):
                        "or give --site")
     try:
         res = map_image(site, Path(a.out).resolve(), a.width, a.height, a.scale, a.theme, a.bare,
-                        view=a.view)
+                        view=a.view, since=a.since)
     except MapImageError as e:
         _could_not_run(a, "image", str(e))
     print(f"wrote {res['out']}: {res['width']} × {res['height']}, the map of release "
@@ -3664,6 +3664,8 @@ def _add_map_image(sub) -> None:
                    help="the night sky (dark) or paper (light)")
     m.add_argument("--view", choices=["together", "apart"], default="together",
                    help="the clusters together (the picture) or spread apart")
+    m.add_argument("--since", metavar="RELEASE",
+                   help="mark what changed since this earlier release (one the map is compared with)")
     m.add_argument("--bare", action="store_true", help="the map alone, without its caption")
     m.set_defaults(func=cmd_map_image)
 

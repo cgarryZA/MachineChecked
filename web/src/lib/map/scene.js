@@ -7,7 +7,8 @@
 // (`onSelect`), what is under the pointer (`onHover`) and that the view moved (`onView`).
 
 import { GL } from "./gl.js";
-import { clusterPalette, rampTable, parseColor, css, MARKS } from "./colours.js";
+import { clusterPalette, rampTable, parseColor, css, MARKS, CHANGE_MARKS } from "./colours.js";
+import { drawMark } from "./changemarks.js";
 
 // A point's radius in pixels: never under MIN_PX; at most 2.6 at overview, growing to 7 as the
 // reader zooms in.
@@ -310,6 +311,7 @@ class Scene {
     const before = this.state;
     this.state = { ...before, ...next };
     const keys = ["mode", "grey", "focus", "highlight", "edges", "selected", "claimKind"];
+    // (A comparison is drawn on the overlay: it needs no new colours.)
     if (keys.some((k) => before[k] !== this.state[k])) this.recolor();
     else this.request();
   }
@@ -635,6 +637,9 @@ class Scene {
         ctx.lineWidth = 1.5; ctx.strokeStyle = css(c, 0.8); ctx.stroke();
       }
     }
+    // A comparison with an earlier release: what depends on a change quietly, then each
+    // declaration added, changed or moved, and each removed one where the earlier map had it.
+    if (s.changes) this.drawChanges(s.changes);
     // The main results: small gold stars, the first larger, with a faint glow in the dark.
     for (const m of this.A.main) {
       const big = m === this.A.star;
@@ -650,6 +655,20 @@ class Scene {
     this.placeLabels();
     // Drawn at least once: a still image may be taken (`machinechecked image`).
     if (!this.host.dataset.drawn) this.host.dataset.drawn = "1";
+  }
+
+  drawChanges(C) {
+    const ctx = this.ctx, col = CHANGE_MARKS[this.dark ? "dark" : "light"], on = (x, y) => x > -10 && y > -10 && x < this.w + 10 && y < this.h + 10;
+    ctx.globalAlpha = 0.45;
+    for (const i of C.reached) { const [x, y] = this.toScreen(i); if (on(x, y)) drawMark(ctx, "reached", x, y, col.reached); }
+    ctx.globalAlpha = 1;
+    for (const [i, m] of C.marks) { const [x, y] = this.toScreen(i); if (on(x, y)) drawMark(ctx, m.kind, x, y, col[m.kind]); }
+    const v = this.view, t = this.mixT;
+    for (const r of C.removed) {
+      const wx = r.x + (r.apart_x - r.x) * t, wy = r.y + (r.apart_y - r.y) * t;
+      const x = (wx - v.cx) * v.scale + this.w / 2, y = (wy - v.cy) * v.scale + this.h / 2;
+      if (on(x, y)) drawMark(ctx, "removed", x, y, col.removed);
+    }
   }
 
   drawChain(nodes, gain) {

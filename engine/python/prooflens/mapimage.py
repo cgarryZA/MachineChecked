@@ -22,6 +22,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import urllib.parse
 import zlib
 from pathlib import Path
 
@@ -68,6 +69,11 @@ READY = r"""
     document.querySelector("[role=alert], [data-map-closed], .map-view .nogl"), TIMEOUT);
   if (!shown || !shown.matches(".map-canvas[data-drawn]"))
     return { error: shown ? shown.textContent.trim() : "the map was not drawn in time" };
+  // With a comparison asked for, its marks are drawn too.
+  if (/[?&]since=/.test(location.hash)) {
+    const v = await until(() => { const m = document.querySelector(".map-view[data-changes]"); return m && m.dataset.changes !== "loading" ? m : null; }, TIMEOUT);
+    if (!v || v.dataset.changes !== "on") return { error: v?.dataset.changesSaid || "the comparison was not drawn in time" };
+  }
   await document.fonts.ready;
   for (let k = 0; k < 4; k++) await new Promise((r) => requestAnimationFrame(r));
   const seen = (e) => { const r = e.getBoundingClientRect(), s = getComputedStyle(e);
@@ -273,7 +279,8 @@ def png_size(png: bytes) -> tuple[int, int]:
 
 
 def map_image(site: Path, out: Path, width: int = 1600, height: int = 900, scale: float = 2,
-              theme: str = "dark", bare: bool = False, timeout: float = 60, view: str = "together") -> dict:
+              theme: str = "dark", bare: bool = False, timeout: float = 60, view: str = "together",
+              since: str | None = None) -> dict:
     """Writes the site's map as a PNG of `width` × `height` CSS pixels at `scale` device pixels
     each. Returns the image's facts."""
     index = json.loads((site / "data" / "index.json").read_text(encoding="utf-8"))
@@ -297,6 +304,12 @@ def map_image(site: Path, out: Path, width: int = 1600, height: int = 900, scale
     httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     present = ("present=bare" if bare else "present") + f"&theme={theme}" + ("&view=apart" if view == "apart" else "")
+    if since:
+        if not any(e.get("from") == since and e.get("path") for e in index.get("atlas_changes") or []):
+            why = next((e.get("unavailable") for e in index.get("atlas_changes") or []
+                        if e.get("from") == since and e.get("unavailable")), None)
+            raise MapImageError(why or f"this map is not compared with release {since}")
+        present += "&since=" + urllib.parse.quote(since, safe="")
     origin = f"http://127.0.0.1:{httpd.server_address[1]}"
     url = f"{origin}/#/r/{index['release']}/map?{present}"
     with tempfile.TemporaryDirectory(prefix="mc-map-image-") as profile:

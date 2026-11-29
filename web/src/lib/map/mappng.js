@@ -7,6 +7,7 @@
 // chunks, as `machinechecked image` does.
 
 import { picture } from "./picture.js";
+import { markShape } from "./changemarks.js";
 
 export const MAX_PIXELS = 9e6;
 
@@ -31,13 +32,19 @@ export async function mapPng(scene, meta) {
   g.lineCap = g.lineJoin = "round";
   for (const L of P.layers) {
     g.globalCompositeOperation = L.glow ? "lighter" : "source-over";
-    if (L.shape === "line") g.lineWidth = L.width;
+    if (L.shape === "line" || L.shape === "mark") g.lineWidth = L.width;
     for (const grp of L.groups) {
       g.strokeStyle = g.fillStyle = css(grp.col, grp.a);
       for (const q of grp.items) {
         g.beginPath();
         if (L.shape === "line") { g.moveTo(q[0], q[1]); g.lineTo(q[2], q[3]); g.stroke(); }
         else if (L.shape === "disc") { g.arc(q[0], q[1], q[2], 0, 2 * Math.PI); g.fill(); }
+        else if (L.shape === "mark") {
+          const sh = markShape(q[0], q[1], q[2]);
+          if (sh.circle) g.arc(q[1], q[2], sh.circle, 0, 2 * Math.PI);
+          else for (const pl of sh.lines) { g.moveTo(...pl[0]); for (const p of pl.slice(1)) g.lineTo(...p); }
+          g.stroke();
+        }
         else {
           for (let k = 0; k < 10; k++) { const a = -Math.PI / 2 + (k * Math.PI) / 5, r = k % 2 ? 0.45 * q[2] : q[2]; g.lineTo(q[0] + r * Math.cos(a), q[1] + r * Math.sin(a)); }
           g.closePath(); g.fill();

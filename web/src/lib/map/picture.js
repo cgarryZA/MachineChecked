@@ -5,6 +5,7 @@
 // colour and opacity, then the type with its places. Lengths are in points and y runs down.
 
 import { gainsAt, TUNED_AT } from "./scene.js";
+import { CHANGE_MARKS, parseColor } from "./colours.js";
 
 export const U = 8;
 const LEFT = 60, TOP = 60, BOTTOM = 104;
@@ -31,7 +32,8 @@ export function faint(alpha, k, floor) {
 
 // `scene` is the map's scene as drawn now; `meta` names it: {title, counts (the caption's
 // words)}. Returns {W, H, layers, texts}: each layer {shape: "line"|"disc"|"star", glow,
-// width, groups: [{col, a, items}]} (a line [x0, y0, x1, y1], a disc or a star [x, y, r]), each
+// width, groups: [{col, a, items}]} (a line [x0, y0, x1, y1], a disc or a star [x, y, r], a
+// comparison's mark [kind, x, y]), each
 // text {face: "label"|"mono"|"serif"|"bold", size, gap, colour, alpha, x, y, s, w, centred,
 // edge} (`x` its left end, `y` the middle of its line, `w` its width in Helvetica's measure).
 export function picture(scene, meta, floor) {
@@ -87,6 +89,17 @@ export function picture(scene, meta, floor) {
     const named = [];
     for (let i = 0; i < N; i++) { const k = s.claimKind[i]; if (k && k !== "support" && (!hl || scene.mark[i])) named.push(i); }
     add("disc", false, 0, grouped(named.length, (k) => colour(named[k]), () => 1, (k) => [X(named[k]), Y(named[k]), 3.2]));
+  }
+  // A comparison with an earlier release (lib/map/changes.js): what depends on a change quietly,
+  // then each declaration added, changed or moved, and each removed one where the earlier map
+  // had it, each kind in its own shape (lib/map/changemarks.js).
+  if (s.changes) {
+    const C = s.changes, col = (k) => parseColor(CHANGE_MARKS[dark ? "dark" : "light"][k]);
+    add("mark", false, 1, [{ col: col("reached"), a: 0.45, items: [...C.reached].map((i) => ["reached", X(i), Y(i)]) }].filter((g) => g.items.length));
+    const groups = ["added", "changed", "moved"].map((kind) => ({ col: col(kind), a: 1,
+      items: [...C.marks].filter(([, m]) => m.kind === kind).map(([i]) => [kind, X(i), Y(i)]) }));
+    groups.push({ col: col("removed"), a: 1, items: C.removed.map((r) => ["removed", wx(scene.apart ? r.apart_x : r.x), wy(scene.apart ? r.apart_y : r.y)]) });
+    add("mark", false, 1.6, groups.filter((g) => g.items.length));
   }
   // The main results: a glow in the dark, then a gold star.
   const gold = T.goldRgb;
