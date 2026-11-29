@@ -638,9 +638,8 @@ Each half of the dependencies is fetched when a list on the card, a highlight, t
 colouring or the table first needs it, and the list says so while it loads. Above the map's budget of dependencies, **Every use** is not offered,
 and the panel says why; the tree links and the chosen declaration's dependencies are still
 drawn. A part left from another build (of another release) is refused, and the map says which.
-A map of 100,000 declarations opens in about two seconds, and a test holds it to 10 seconds.
-These times were taken in a headless browser drawing in software, with no graphics card: there a
-frame of 100,000 points takes under a second, and a graphics card draws it far faster.
+A test writes a map of 100,000 declarations and a million uses with the engine's writer and
+opens it within 10 seconds.
 
 **Present** (or <kbd>P</kbd>) shows only the map and a caption: the project, its counts of
 declarations and dependencies, and its repository. <kbd>Esc</kbd> leaves. The address keeps it:
@@ -717,12 +716,19 @@ every other cluster where it was, in both, unless its own cluster's extent cross
 inside its cluster, a new lemma that nothing there uses joins the head and can reshuffle it.
 **Size.** Measured on synthetic projects with ten uses per declaration, on one core:
 
-| Declarations | Map built in | Memory | Stored as | Loaded first | In all |
-|---|---|---|---|---|---|
-| 5,000 | under 1 s | 50 MB | one file | 1.3 MB | 1.4 MB |
-| 100,000 | 17 s | 580 MB | parts | 5.6 MB | 30 MB |
-| 250,000 | 100 s | 1.4 GB | parts | 14 MB | 80 MB |
-| 500,000 | 7 min | 2.7 GB | parts | 29 MB | 163 MB |
+| Declarations | Map built in | Memory | Stored as | Loaded first | In all | Opens in the reader | Reader's memory |
+|---|---|---|---|---|---|---|---|
+| 5,000 | under 1 s | 50 MB | one file | 1.3 MB | 1.4 MB | 2.2 s | 13 MB |
+| 100,000 | 17 s | 580 MB | parts | 5.6 MB | 30 MB | 1.4 s | 49 MB |
+| 250,000 | 100 s | 1.4 GB | parts | 14 MB | 80 MB | not measured | not measured |
+| 500,000 | 7 min | 2.7 GB | parts | 29 MB | 163 MB | no map: above the limit | |
+| 1,000,000 | not measured | | | | | no map: above the limit | |
+
+The reader's times are from opening the Map view to its first drawing, in a headless Chromium
+drawing in software (no graphics card), at 1300 × 860; its memory is the page's JavaScript heap
+with its arrays once the map is open. At 5,000 the map draws every use; at 100,000 its
+million uses are above the budget, so it draws the tree links only, which is why it opens
+sooner. A graphics card draws far faster.
 
 A map of more than 20,000 declarations is stored in parts: the reader loads the positions and
 the numbers it colours by first, a chunk of names or of statements when a card needs it, and

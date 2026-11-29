@@ -2,6 +2,8 @@
 
     python3 split_site.py SITE N USES CHUNK SEED
 
+(CHUNK 0 writes the single form instead, as the engine does for a small project.)
+
 A synthetic project of N declarations, each using up to USES earlier ones, chosen by a seeded
 generator, in a few invented directories and files: the engine makes its atlas document
 (`atlas.document`), splits it into chunks of CHUNK (`atlas.split`), checks both against their
@@ -51,7 +53,7 @@ def main() -> None:
         project={"name": proj.get("name"), "commit": proj.get("commit"),
                  "dirty": proj.get("dirty"), "repository": proj.get("repository")},
         tool={"name": "machinechecked", "version": "0"}, statements=statements)
-    first, text_index, parts = atlas.split(doc, text, chunk)
+    first, text_index, parts = atlas.split(doc, text, chunk) if chunk else (doc, text, {})
     validate(first, "atlas")
     validate(text_index, "atlas-text")
     for path, part in parts.items():
