@@ -99,6 +99,10 @@
         "dependencies": {
           "type": "integer",
           "minimum": 0
+        },
+        "summary": {
+          "type": "string",
+          "description": "The map's summary (machinechecked/atlas-summary@1), for an index of many maps."
         }
       }
     }

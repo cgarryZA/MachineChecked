@@ -43,7 +43,10 @@
    with it, when the export also carries the change summary, and names only the claims the
    export publishes; the map's comparisons with older releases stay out of an export. What the
    project uses outside it (`data/atlas-outside.json`: its neighbouring libraries and the outer
-   ring), when the build wrote it, goes with the map and only with it.
+   ring), when the build wrote it, goes with the map and only with it. So does the map's
+   summary (`data/atlas-summary.json`): counts, the names of the main results and of the
+   libraries the project builds on, and the places of a thumbnail, nothing of a statement, a
+   docstring or a proof; it names Lean declarations, so its terms are the map's.
 2. **Assemble, then scan.** The export is assembled from allowed fields. Every file is then
    scanned against the private inputs, and any match blocks the export.
 3. **Pin.** A public release names its evidence id, the project commit and every paper revision.

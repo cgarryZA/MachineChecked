@@ -120,10 +120,14 @@ def map_entry(index: dict, data: Path | None) -> dict | None:
             encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    return {"data": index["atlas"], "text": doc.get("text"), "release": doc.get("release"),
-            "layout": (doc.get("layout") or {}).get("version"),
-            "declarations": doc["counts"]["declarations"],
-            "dependencies": doc["counts"]["dependencies"]}
+    out = {"data": index["atlas"], "text": doc.get("text"), "release": doc.get("release"),
+           "layout": (doc.get("layout") or {}).get("version"),
+           "declarations": doc["counts"]["declarations"],
+           "dependencies": doc["counts"]["dependencies"]}
+    # The map's summary, for an index of many maps (`atlas_summary.py`), when it is there.
+    if (data / "atlas-summary.json").is_file():
+        out["summary"] = "data/atlas-summary.json"
+    return out
 
 
 @functools.lru_cache(maxsize=None)

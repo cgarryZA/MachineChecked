@@ -582,6 +582,30 @@ and what it uses are not read. A project declaration's `external` count in the m
 constants its own terms mention, so it can differ from its uses here, which count each folded
 declaration once. A neighbour's declarations carry no claim or status of this audit.
 
+## A summary of the map (`machinechecked/atlas-summary@1`), derived
+
+`data/atlas-summary.json` (`atlas-summary.schema.json`, written by `atlas_summary.py`), beside
+the atlas document whenever a map is written: a few kilobytes, for an index of many maps that
+cannot fetch each map, named in the audit descriptor as `map.summary`. It is derived from the
+map and from the probe's `outside` request, which every build now asks in the sessions that
+index the modules (its cost is in the guide), whether or not the map's outside part is asked
+for.
+
+| Field | Content |
+|---|---|
+| `release`, `atlas` | the map's release, and where its atlas document is |
+| `project` | `name`, `title` (the paper's, for an audit of one paper; null otherwise), `repository`, `commit` |
+| `counts` | `declarations`, `dependencies` (the atlas document's) and `clusters` |
+| `main_results` | the names of the main results the map measures from |
+| `builds_on` | per library the project's declarations use that is neither Mathlib nor Lean's own (the first component of the module names): `library`, `repository` and `commit` (the package of the project's `lake-manifest.json` whose sources hold the library's root module, and the revision it pins; null when not decidable), `declarations` (that library's declarations the project uses, each once) and `uses` (pairs of a project declaration and one of those) |
+| `mathlib` | `commit` (the manifest's), and `areas`: per area, the directory under `Mathlib/` a module is in, from the module name alone (`Mathlib.MeasureTheory.Integral.Bochner` is in `MeasureTheory`; a module directly under `Mathlib` is in `(top level)`), `declarations` and `uses` as above, the most used first |
+| `thumbnail` | `rule`, `clusters` (each `label` and `family`, as the map's) and `points` (`x`, `y` in the map's own *together* coordinates, and `cluster`): every declaration when the map has at most 500, else the 500 that the most declarations rest on, ties in the map's order |
+| `lacks` | when what the project uses outside it was not read (its Lean request failed, say): why; `builds_on` and `mathlib.areas` are then empty |
+
+Outside declarations are folded as the map's outside part folds them, so each is counted once
+for the project however many of its declarations use it. The summary holds names of main
+results and of libraries, counts and places: nothing of a statement, a docstring or a proof.
+
 ## What changed on the map (`machinechecked/atlas-changes@1`), derived
 
 `data/atlas-changes/<k>.json` of a site (`atlas-changes.schema.json`, written by

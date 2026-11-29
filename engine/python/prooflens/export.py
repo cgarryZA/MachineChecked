@@ -431,6 +431,13 @@ def public_map(cfg: Config, data: Path, release: str, paper: str | None,
     write_json(data / "atlas.json", doc, indent=None)
     write_json(data / "atlas-text.json", text, indent=None)
     keys = {"atlas": "data/atlas.json"}
+    # The map's summary goes with the map, and only with it: it names the main results.
+    try:
+        brief = read_json(site / "atlas-summary.json")
+    except (OSError, ValueError):
+        brief = None
+    if brief is not None and brief.get("release") == release:
+        write_json(data / "atlas-summary.json", brief, indent=None)
     # What the project uses outside it goes with the map, and only with it.
     try:
         ring = read_json(site / "atlas-outside.json") if index.get("atlas_outside") else None

@@ -702,28 +702,28 @@ def atlas_clusters(cfg: Config) -> list[dict] | None:
 
 
 def outside_wanted(cfg: Config) -> bool:
-    """Whether the configuration asks for what the project uses outside it: a neighbour named,
-    or the outer ring. The build's index sessions then ask the probe's `outside` request too."""
-    from . import atlas_outside
-    ring, neighbours, _ = atlas_outside.read_config(_atlas_config(cfg))
-    return bool(ring or neighbours)
+    """Whether the build's index sessions ask the probe's `outside` request too: always, since
+    the map's summary (`atlas_summary.py`) counts what the project uses outside it; it rides
+    in those sessions, and a module's answer is kept with its index."""
+    return True
 
 
 def outside_facts(cfg: Config, lake: str = "lake", log=None,
                   reuse_only: bool = False) -> dict | None:
-    """The facts of what the project uses outside it, when the configuration names
-    neighbouring libraries (`[[atlas.neighbours]]`) or asks for the outer ring (`[atlas]
-    outside = true`), else None (`atlas_outside.facts`), with `ring` and `neighbours` as
-    configured. With `reuse_only`, from the facts store alone."""
+    """The facts of what the project uses outside it (`atlas_outside.facts`), for the map's
+    summary, with `part` true when the configuration also asks for the map's outside part
+    (neighbouring libraries named, `[[atlas.neighbours]]`, or the outer ring, `[atlas]
+    outside = true`), `ring` and `neighbours` as configured. With `reuse_only`, from the facts
+    store alone."""
     from . import atlas_outside
     ring, neighbours, problems = atlas_outside.read_config(_atlas_config(cfg))
     for p in problems:
         if log:
             log(f"warning: [atlas] {p}")
-    if not (ring or neighbours) or cfg.lean_root is None:
+    if cfg.lean_root is None:
         return None
     out = atlas_outside.facts(cfg.lean_root, cfg.out_dir / "build", lake, log, reuse_only)
-    return {**out, "ring": ring,
+    return {**out, "part": bool(ring or neighbours), "ring": ring,
             "neighbours": atlas_outside.neighbour_sources(cfg.lean_root, neighbours)}
 
 

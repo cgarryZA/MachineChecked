@@ -1142,7 +1142,7 @@ def write_site(data: Path, index: dict, chunks: dict[str, dict], facts: dict | N
         return
     keys: dict = {}
     shutil.rmtree(data / "atlas", ignore_errors=True)
-    for stale in ("atlas.json", "atlas-text.json", "atlas-outside.json"):
+    for stale in ("atlas.json", "atlas-text.json", "atlas-outside.json", "atlas-summary.json"):
         (data / stale).unlink(missing_ok=True)
     folded = None if facts.get("unavailable") else fold(facts["records"])
     n = len(folded.names) if folded is not None else 0
@@ -1191,7 +1191,16 @@ def write_site(data: Path, index: dict, chunks: dict[str, dict], facts: dict | N
                 entries.append({"from": rel, "path": f"{ac.DIR}/{k}.json"})
             if entries:
                 keys["atlas_changes"] = entries
-        if outside is not None:
+        # The summary for an index of many maps (`atlas_summary.py`), from the single form.
+        from . import atlas_summary as asum
+        papers = index.get("papers") or []
+        brief = asum.summary(doc, {"name": proj.get("name"),
+                                   "title": papers[0].get("title") if len(papers) == 1 else None,
+                                   "repository": proj.get("repository"),
+                                   "commit": proj.get("commit")}, outside, g.find, root)
+        validate(brief, "atlas-summary")
+        write_json(data / "atlas-summary.json", brief, indent=None)
+        if outside is not None and outside.get("part", True):
             # From the single form too: a map stored in parts leaves this part its own file.
             from . import atlas_outside as ao
             part = ({"unavailable": outside["unavailable"]} if outside.get("unavailable")

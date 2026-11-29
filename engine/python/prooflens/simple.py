@@ -2196,7 +2196,7 @@ def build_view(root: Path, paper_path: Path, out_dir: Path, lake: str = "lake",
             log("lean: refreshing: every Lean fact this build reads is extracted again")
         lean = LeanFacts(root, libs, built, unbuilt, work, lake, log, reuse_only,
                          bridges=bridge_pairs, refresh=refresh, scope=scope,
-                         outside=load_links(root).get("atlas_outside") is True)
+                         outside=True)
         with lean.store.lock(log):
             full, failed = lean.index(linked)
             index = [index_preview(r) for r in full]
@@ -2453,12 +2453,12 @@ def view_summary(body: dict) -> dict[str, int]:
 
 def outside_facts(root: Path, work: Path, lake: str = "lake", log=None,
                   reuse_only: bool = False) -> dict | None:
-    """The outer ring's facts when the links file asks for it (`atlas_outside`, set with
-    `--outside`), else None (`atlas_outside.facts`)."""
-    if load_links(root).get("atlas_outside") is not True:
-        return None
+    """What the project uses outside it (`atlas_outside.facts`), for the map's summary, with
+    `part` true when the links file also asks for the outer ring (`atlas_outside`, set with
+    `--outside`)."""
     from . import atlas_outside
-    return {**atlas_outside.facts(root, work, lake, log, reuse_only), "ring": True,
+    return {**atlas_outside.facts(root, work, lake, log, reuse_only),
+            "part": load_links(root).get("atlas_outside") is True, "ring": True,
             "neighbours": []}
 
 
@@ -2680,7 +2680,7 @@ def write_map_site(root: Path, site: Path, web_dist: Path | None, lake: str = "l
                             "(run `lake build`)."}
     if built:
         lean = LeanFacts(root, libs, built, unbuilt, work / "build", lake, log, reuse_only,
-                         refresh=refresh, outside=load_links(root).get("atlas_outside") is True)
+                         refresh=refresh, outside=True)
         try:
             with lean.store.lock(log):
                 full, failed = lean.index(set())

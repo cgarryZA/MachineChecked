@@ -852,6 +852,17 @@ declarations or 2,000,000 uses is not written, and the index says why; so is one
 request failed, with the map as it is. Outside declarations are not part of the audit: the part
 says what the project uses, not that it is right.
 
+**A summary for an index of many maps.** Beside the map, `build` writes `data/atlas-summary.json`,
+named in `audit.json`: the map's size and main results, the libraries the project builds on
+other than Mathlib (with the repository and commit its Lake manifest pins, and how many of
+their declarations it uses and how often), its uses of Mathlib by area (the directory under
+`Mathlib/`), and a thumbnail of at most 500 declarations in the map's own coordinates (all of
+them in a smaller map, else the 500 the most others rest on). It is what a page of many
+projects draws without fetching each map. Measured on a public formalisation of 5,625
+declarations on Mathlib: 11 KB, computed in under a second; reading what the project uses
+outside it, which the summary needs, rides in the sessions that index the modules (about 20
+seconds on a cold index of about 20 minutes there, nothing on a warm one).
+
 In a Lake project with no paper, `view` and `build` show the map alone. `machinechecked inspect
 --all` prints the same measures from the last build, for scripts and agents
 ([AGENTS.md](AGENTS.md#the-map-what-rests-on-what)).

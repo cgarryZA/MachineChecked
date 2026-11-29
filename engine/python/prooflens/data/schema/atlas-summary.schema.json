@@ -1,0 +1,250 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/cgarryZA/ProofLens/schema/atlas-summary.schema.json",
+  "title": "A summary of a map, for an index of many maps",
+  "description": "Written by build beside the atlas document (docs/DATA_MODEL.md): the project, the map's size, what it builds on outside Mathlib, its uses of Mathlib by area, and a thumbnail in the map's own coordinates. Counts and names only: nothing of a statement, a docstring or a proof. A display: no status is in it.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "release",
+    "project",
+    "atlas",
+    "counts",
+    "main_results",
+    "builds_on",
+    "mathlib",
+    "thumbnail"
+  ],
+  "properties": {
+    "schema": {
+      "const": "machinechecked/atlas-summary@1"
+    },
+    "release": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "project": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "title",
+        "repository",
+        "commit"
+      ],
+      "properties": {
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "repository": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "commit": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "atlas": {
+      "type": "string",
+      "minLength": 1
+    },
+    "counts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "declarations",
+        "dependencies",
+        "clusters"
+      ],
+      "properties": {
+        "declarations": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "dependencies": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "clusters": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "main_results": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "builds_on": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "library",
+          "repository",
+          "commit",
+          "declarations",
+          "uses"
+        ],
+        "properties": {
+          "library": {
+            "type": "string",
+            "minLength": 1
+          },
+          "repository": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "commit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "declarations": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "uses": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      }
+    },
+    "mathlib": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "commit",
+        "areas"
+      ],
+      "properties": {
+        "commit": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "areas": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "area",
+              "declarations",
+              "uses"
+            ],
+            "properties": {
+              "area": {
+                "type": "string",
+                "minLength": 1
+              },
+              "declarations": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "uses": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          }
+        }
+      }
+    },
+    "thumbnail": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "rule",
+        "clusters",
+        "points"
+      ],
+      "properties": {
+        "rule": {
+          "type": "string"
+        },
+        "clusters": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "label",
+              "family"
+            ],
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "family": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          }
+        },
+        "points": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "x",
+            "y",
+            "cluster"
+          ],
+          "properties": {
+            "x": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              }
+            },
+            "y": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              }
+            },
+            "cluster": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          }
+        }
+      }
+    },
+    "lacks": {
+      "type": "string",
+      "description": "Why builds_on and mathlib.areas are empty because nothing was read, when they are."
+    }
+  }
+}
