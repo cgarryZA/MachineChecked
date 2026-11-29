@@ -1,7 +1,7 @@
 // The map's drawing code: the atlas model, the colours and the WebGL layer. It ships in the Map
 // view's chunk, fetched only when the view opens (lib/mapload.js).
 
-export { Atlas, AtlasText, AtlasError, shortName } from "./atlas.js";
+export { Atlas, AtlasText, AtlasError, shortName, mapMismatch } from "./atlas.js";
 export { createScene, NoWebGL } from "./scene.js";
 export { mapPdf } from "./mappdf.js";
 export { Parts } from "./parts.js";

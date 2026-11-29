@@ -3,7 +3,7 @@
   // (`index.atlas`). The view, its code and its data are fetched only when it opens
   // (lib/mapload.js, lib/data.js). The map is a display: it shows no status of its own.
   import { untrack, tick } from "svelte";
-  import { loadAtlas, loadAtlasPart, shownClaim } from "../lib/data.js";
+  import { loadAtlas, loadAtlasPart, shownClaim, auditInfo } from "../lib/data.js";
   import { recordMapExposure } from "../lib/mapgate.svelte.js";
   import * as mapCode from "../lib/map/atlasmap.js";
   import { route, href, follow } from "../lib/route.svelte.js";
@@ -103,7 +103,12 @@
   let parts = null, got = $state(0), gotEdges = $state(0), partError = $state(null);
   const edgesGot = $derived(gotEdges);
   const partFailed = (e) => { partError = String(e.message || e); };
+  // A map that is not this audit's (another release, commit or repository) is not drawn, and the
+  // view says which differs.
+  let refused = $state(null);
   loadAtlas(untrack(() => index)).then((doc) => {
+    const why = code.mapMismatch(doc, untrack(() => index), auditInfo);
+    if (why) { refused = why; return; }
     const a = new code.Atlas(doc);
     if (a.split) {
       parts = new code.Parts(a, loadAtlasPart, (what) => { if (what === "uses" || what === "used_by") gotEdges++; else got++; scene?.partArrived(what); });
@@ -386,7 +391,9 @@
 </script>
 
 <div class="map-view" class:phone data-look={look}>
-  {#if error}
+  {#if refused}
+    <p class="state" role="alert" data-map-refused>{refused}</p>
+  {:else if error}
     <p class="state" role="alert">The map could not be shown: {error}</p>
   {:else if !A}
     <p class="state muted">Loading the map…</p>

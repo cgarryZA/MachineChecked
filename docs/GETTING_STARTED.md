@@ -631,6 +631,14 @@ panel at a time, and <kbd>Esc</kbd> closes it:
 
 The map's code is loaded only when the view opens; a one-file bundle carries it.
 
+The map is shown only with the audit it was built with: its release must be the audit's, and
+the project commit and repository it was made from the audit's (an audit read from elsewhere
+names them in its descriptor). Otherwise the Map view, its table, the presentation view, the PDF
+and `machinechecked image` show no map and say which of the three differs, with both values: a
+status is joined to a declaration by its claim, and a map of another build could put it on a
+declaration this audit never assessed. A map that names no commit, of a project outside Git, is
+shown.
+
 A large map comes in parts. The reader draws it from its first part, which holds the positions
 and the numbers drawn; the names follow in chunks, and a card fetches its own chunk of
 statements; its counts of what a declaration uses and what uses it come from the map's columns.

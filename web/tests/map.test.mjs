@@ -940,6 +940,65 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
     await pg.getByText(index.atlas_unavailable).waitFor();
   });
 
+  // ---- a map that is not this audit's (#845) ----------------------------------------------
+  const otherMap = (name, change) => {
+    const to = path.join(root, `${dir}-${name}`);
+    fs.cpSync(path.join(root, dir), to, { recursive: true });
+    const f = path.join(to, "data/atlas.json"), doc = JSON.parse(fs.readFileSync(f, "utf8"));
+    fs.writeFileSync(f, JSON.stringify(change(doc)));
+    return to;
+  };
+  const shortCommit = atlas.project.commit.slice(0, 7);
+  for (const [name, change, said] of [
+    ["release", (d) => ({ ...d, release: "r-another-build" }), `This map was made for another release (r-another-build) than this audit (${release}), so it is not shown.`],
+    ["commit", (d) => ({ ...d, project: { ...d.project, commit: "def5678".padEnd(40, "0") } }), `This map was made from another commit of the project (def5678) than this audit (${shortCommit}), so it is not shown.`],
+    ["repository", (d) => ({ ...d, project: { ...d.project, repository: "someone/else" } }), "This map was made from another repository (someone/else) than this audit (example/toy), so it is not shown."],
+  ]) {
+    await check(`a map made from another ${name} than the audit's is not shown, and the reader says why`, 1300, async (pg) => {
+      const site = otherMap(`other-${name}`, change);
+      const at = `${origin}/${path.basename(site)}/#/r/${release}`;
+      for (const q of ["", "?as=table", "?present", "?decl=Toy.Acceptance.thm_bound"]) {
+        await pg.goto("about:blank");
+        await pg.goto(`${at}/map${q}`);
+        const alert = pg.locator("[data-map-refused]");
+        await alert.waitFor();
+        assert.equal(await alert.getAttribute("role"), "alert");
+        assert.equal((await alert.textContent()).trim(), said);
+        if (name === "commit") assert.match(said, /another (project )?commit/);
+        assert.equal(await pg.locator(".map-canvas, .table-pane, .map-card").count(), 0, q);
+        assert.equal(await pg.getByRole("button", { name: "Save the map as a PDF" }).count(), 0);
+      }
+      // The Map button stays, and the rest of the audit works.
+      await pg.goto(`${at}/read/T/${encodeURIComponent("T:thm:bound")}`);
+      await pg.waitForSelector(".claim-view h1");
+      assert.equal(await pg.getByRole("link", { name: "Map", exact: true }).count(), 1);
+      // The image command refuses it too, with the same words, and saves nothing.
+      const out = path.join(root, `${name}-refused.png`);
+      const made = spawnSync(python, ["-m", "prooflens", "image", "--site", site, "--out", out], { encoding: "utf8", env: { ...process.env, CHROMIUM: browserPath } });
+      assert.equal(made.status, 2);
+      assert.ok(made.stderr.includes(said), made.stderr);
+      assert.ok(!fs.existsSync(out));
+    });
+  }
+
+  await check("read from elsewhere, an audit's descriptor decides whose map it is", 1300, async (pg) => {
+    const site = otherMap("descriptor", (d) => d);
+    const desc = JSON.parse(fs.readFileSync(path.join(site, "audit.json"), "utf8"));
+    fs.writeFileSync(path.join(site, "audit.json"), JSON.stringify({ ...desc, release, formalisation: { repository: "example/toy", commit: "abc1234".padEnd(40, "0") } }));
+    await pg.goto(`${origin}/toy/?audit=${encodeURIComponent(`${origin}/${path.basename(site)}/`)}#/r/${release}/map`);
+    const alert = pg.locator("[data-map-refused]");
+    await alert.waitFor();
+    assert.equal((await alert.textContent()).trim(), `This map was made from another commit of the project (${shortCommit}) than this audit (abc1234), so it is not shown.`);
+    assert.equal(await pg.locator(".map-canvas").count(), 0);
+  });
+
+  await check("a map that names no commit, of a project outside Git, is drawn", 1300, async (pg) => {
+    const site = otherMap("no-commit", (d) => ({ ...d, project: { ...d.project, commit: null } }));
+    await pg.goto(`${origin}/${path.basename(site)}/#/r/${release}/map`);
+    await pg.waitForSelector(".map-canvas[data-drawn]");
+    assert.equal(await pg.locator("[data-map-refused]").count(), 0);
+  });
+
   // ---- a map stored in parts (the split form) ----------------------------------------------
   // Written by the engine's own writer (fixtures/split_site.py: `atlas.document`, then
   // `atlas.split`) from a seeded synthetic project, into a copy of the toy's site. `stale`

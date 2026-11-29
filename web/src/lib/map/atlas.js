@@ -8,6 +8,29 @@ export const SCHEMA = "machinechecked/atlas@1";
 
 export class AtlasError extends Error {}
 
+// Why a map is not this audit's, in plain words, or null when it is: its release must be the
+// index's, and the project commit and repository it was made from the audit's (the descriptor's
+// when the audit is read from elsewhere, else the index's). A map that names no commit (a project
+// outside Git) is drawn. A status is joined to a point by claim id, so a map of another build
+// would put this audit's statuses on declarations it never assessed in that form.
+export function mapMismatch(doc, index, descriptor) {
+  const short = (c) => String(c).slice(0, 7);
+  const audit = descriptor?.formalisation || index?.project || {};
+  const mine = doc?.project || {};
+  if (doc?.release !== index?.release) {
+    return `This map was made for another release (${doc?.release ?? "none"}) than this audit (${index?.release ?? "none"}), so it is not shown.`;
+  }
+  const sameCommit = (a, b) => typeof a === "string" && typeof b === "string" && a.length >= 7 && b.length >= 7 &&
+    (a.toLowerCase().startsWith(b.toLowerCase()) || b.toLowerCase().startsWith(a.toLowerCase()));
+  if (mine.commit && !sameCommit(mine.commit, audit.commit)) {
+    return `This map was made from another commit of the project (${short(mine.commit)}) than this audit (${audit.commit ? short(audit.commit) : "none"}), so it is not shown.`;
+  }
+  if (mine.repository && String(mine.repository).toLowerCase() !== String(audit.repository || "").toLowerCase()) {
+    return `This map was made from another repository (${mine.repository}) than this audit (${audit.repository || "none"}), so it is not shown.`;
+  }
+  return null;
+}
+
 export class Atlas {
   constructor(doc) {
     if (!doc || doc.schema !== SCHEMA) throw new AtlasError("This map was written by another version of MachineChecked: rebuild it with the current version.");
