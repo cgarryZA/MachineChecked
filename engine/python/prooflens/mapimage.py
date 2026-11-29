@@ -251,7 +251,7 @@ def png_size(png: bytes) -> tuple[int, int]:
 
 
 def map_image(site: Path, out: Path, width: int = 1600, height: int = 900, scale: float = 2,
-              theme: str = "dark", bare: bool = False, timeout: float = 60) -> dict:
+              theme: str = "dark", bare: bool = False, timeout: float = 60, view: str = "together") -> dict:
     """Writes the site's map as a PNG of `width` × `height` CSS pixels at `scale` device pixels
     each. Returns the image's facts."""
     index = json.loads((site / "data" / "index.json").read_text(encoding="utf-8"))
@@ -268,7 +268,7 @@ def map_image(site: Path, out: Path, width: int = 1600, height: int = 900, scale
     handler = functools.partial(_Quiet, directory=str(site))
     httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
-    present = "present=bare" if bare else "present"
+    present = ("present=bare" if bare else "present") + f"&theme={theme}" + ("&view=apart" if view == "apart" else "")
     origin = f"http://127.0.0.1:{httpd.server_address[1]}"
     url = f"{origin}/#/r/{index['release']}/map?{present}"
     with tempfile.TemporaryDirectory(prefix="mc-map-image-") as profile:

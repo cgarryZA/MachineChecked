@@ -3,6 +3,7 @@
 
 export { Atlas, AtlasText, AtlasError, shortName } from "./atlas.js";
 export { createScene, NoWebGL } from "./scene.js";
+export { mapPdf } from "./mappdf.js";
 export { webglAvailable } from "./gl.js";
 export { clusterPalette, rampStops, ramp, css, MARKS } from "./colours.js";
 export { ClaimJoin, ROLES } from "./claims.js";

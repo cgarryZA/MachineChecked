@@ -590,6 +590,17 @@ panel at a time, and <kbd>Esc</kbd> closes it:
   chain** are on request.
 - **Clusters** lists the clusters and their sizes, and what is unused by the main results it
   names; choose a cluster to bring it forward.
+- **Spread the clusters apart** (or <kbd>E</kbd>) moves the map from its picture, where clusters
+  that use one another sit close and their branches cross, to an arrangement where every cluster
+  has room; each cluster moves as one piece, and a chosen declaration stays in the middle.
+  Apart, a long thread, or one that ends at a much-used declaration, is fainter. `&view=apart`
+  in the address opens the map apart.
+- **Save the map as a PDF** writes the map as it is now (arrangement, colouring, look and what
+  is highlighted) as a one-page PDF drawn as lines and discs, sharp at any size, with the caption
+  of the presentation view. Its type is in the standard Helvetica and Times faces, which hold
+  Latin characters only: any other character in a name is written as "?". The PDF names the
+  release and the project's commit in its document information. It is not offered where the
+  map is shown inside another page.
 - The last two tools are **Present** and the choice between the night sky and paper.
 - Choose a point to open its card: its docstring and statement, its kind, length, module and
   source at the commit the map was computed from, and what it uses (marking the uses in its
@@ -629,6 +640,7 @@ a talk or a README:
 machinechecked build
 machinechecked image --out map.png                      # 3200 × 1800, dark
 machinechecked image --out map.png --theme light --bare --width 1200 --height 675 --scale 1
+machinechecked image --out map.png --view apart          # the clusters spread apart
 ```
 
 `image` opens the last build's map in a headless Chrome or Chromium already on the machine (set

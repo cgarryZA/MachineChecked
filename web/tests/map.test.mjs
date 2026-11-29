@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
+import zlib from "node:zlib";
 import { pathToFileURL } from "node:url";
 import { exposureOf } from "../src/lib/review.js";
 import { writeAtlas } from "./fixtures/make_atlas.mjs";
@@ -237,11 +238,127 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
     await first.click();
     await pg.waitForFunction((n) => document.querySelector(".map-card")?.dataset.decl === n, target);
     assert.match(await pg.evaluate(() => location.hash), new RegExp(`decl=${target.replace(/\./g, "\\.")}`));
+    // The link is pinned to the release, like the reader's other links.
+    assert.ok((await pg.evaluate(() => location.hash)).startsWith(`#/r/${release}/map?`));
     await pg.goBack();
     await pg.waitForFunction(() => document.querySelector(".map-card")?.dataset.decl === "Toy.Acceptance.thm_bound");
     // A name the map does not have opens it with no card.
     await open(pg, "?decl=No.Such.declaration");
     assert.equal(await card(pg).count(), 0);
+  });
+
+  // Records where the map is between its arrangements at every frame until it rests.
+  const recordMove = (pg) => pg.evaluate(() => new Promise((done) => {
+    const s = document.querySelector(".map-canvas").__scene, out = [], t0 = performance.now();
+    const step = () => {
+      out.push({ t: performance.now() - t0, mix: s.mixT, web: s.webShown });
+      if (performance.now() - t0 > 4000 || (out.length > 3 && !s.anim)) done(out); else requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  }));
+
+  await check("E moves the map between its two arrangements, each cluster as one piece", 1300, async (pg) => {
+    await open(pg);
+    const tool = pg.getByRole("button", { name: "Spread the clusters apart" });
+    assert.equal(await tool.getAttribute("aria-pressed"), "false");
+    assert.equal(await scene(pg, (s) => s.mixT), 0);
+    const rec = recordMove(pg);
+    await pg.keyboard.press("e");
+    // A frame in the middle: every declaration is the same share of the way, so each cluster
+    // has moved as one piece.
+    await pg.waitForFunction(() => { const m = document.querySelector(".map-canvas").__scene.mixT; return m > 0.3 && m < 0.7; });
+    const mid = await scene(pg, (s) => {
+      const [a, b] = s.A.at, m = s.mixT;
+      let worst = 0;
+      for (let i = 0; i < s.A.n; i++) worst = Math.max(worst, Math.abs(s.X[i] - (a.x[i] + (b.x[i] - a.x[i]) * m)), Math.abs(s.Y[i] - (a.y[i] + (b.y[i] - a.y[i]) * m)));
+      return { m, worst };
+    });
+    assert.ok(mid.worst < 1e-3, JSON.stringify(mid));
+    const frames = await rec;
+    // Its start, its middle and its end, on one clock of about 1.3 seconds.
+    assert.ok(frames[0].mix < 0.1, "starts together: " + frames[0].mix);
+    assert.ok(frames.some((f) => f.mix > 0.2 && f.mix < 0.8), "passes through the middle");
+    assert.ok(frames.every((f, k) => !k || f.mix >= frames[k - 1].mix), "moves one way: " + frames.map((f) => f.mix.toFixed(3)).join(" "));
+    assert.ok(frames.some((f) => f.web === 0), "the threads between clusters fade out on the way");
+    const end = frames[frames.length - 1];
+    assert.equal(end.mix, 1);
+    assert.equal(end.web, 1);
+    assert.ok(end.t > 1000 && end.t < 2500, "takes about 1.3 s: " + end.t);
+    // Apart, every declaration is where the atlas document puts it.
+    const [x, y] = await scene(pg, (s, k) => [s.X[k], s.Y[k]], thmBound);
+    assert.ok(Math.abs(x - atlas.declarations.apart_x[thmBound]) < 1e-4 && Math.abs(y - atlas.declarations.apart_y[thmBound]) < 1e-4);
+    assert.equal(await scene(pg, (s, k) => s.pick(...s.toScreen(k)), thmBound), thmBound);
+    const back = pg.getByRole("button", { name: "Bring the clusters together" });
+    assert.equal(await back.getAttribute("aria-pressed"), "true");
+    assert.match(await pg.evaluate(() => location.hash), /[?&]view=apart/);
+    await back.click();
+    await pg.waitForFunction(() => { const s = document.querySelector(".map-canvas").__scene; return s.mixT === 0 && !s.anim; });
+    assert.doesNotMatch(await pg.evaluate(() => location.hash), /view=apart/);
+  });
+
+  // The PDF the page writes, read back with pdf.js (the reader's own PDF renderer).
+  const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  const fmtN = (v) => Number(v).toLocaleString("en-US");
+  for (const look of ["dark", "light"]) for (const view of ["together", "apart"]) {
+    await check(`the map saves itself as a one-page PDF, ${look}, ${view}`, 1300, async (pg) => {
+      await open(pg, `?theme=${look}${view === "apart" ? "&view=apart" : ""}&decl=Toy.Acceptance.thm_bound&hl=uses`);
+      await card(pg).waitFor();
+      const [dl] = await Promise.all([pg.waitForEvent("download"), pg.getByRole("button", { name: "Save the map as a PDF" }).click()]);
+      const slug = atlas.project.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+      assert.equal(dl.suggestedFilename(), `${slug}-atlas${view === "apart" ? "-apart" : ""}${look === "light" ? "-light" : ""}.pdf`);
+      const bytes = fs.readFileSync(await dl.path());
+      assert.equal(bytes.toString("latin1", 0, 8), "%PDF-1.4");
+      assert.match(bytes.toString("latin1"), /\/Filter \/FlateDecode/, "one compressed content stream");
+      const doc = await pdfjs.getDocument({ data: new Uint8Array(bytes), isEvalSupported: false, verbosity: 0 }).promise;
+      assert.equal(doc.numPages, 1);
+      const page = await doc.getPage(1);
+      // The page is the map of that arrangement at 8 points to a unit, with room for the caption.
+      const D = atlas.declarations, xs = view === "apart" ? D.apart_x : D.x, ys = view === "apart" ? D.apart_y : D.y;
+      const w = Math.ceil((Math.max(...xs) - Math.min(...xs)) * 8 + 120), h = Math.ceil((Math.max(...ys) - Math.min(...ys)) * 8 + 164);
+      // (Wider when the caption is wider than the map.)
+      assert.ok(page.view[2] >= w - 1 && Math.abs(page.view[3] - h) <= 1, `${page.view} against ${w} × ${h}`);
+      const items = (await page.getTextContent()).items;
+      for (const t of items) assert.ok(t.transform[4] >= 0 && t.transform[4] + t.width <= page.view[2] + 0.5, `on the page: ${t.str}`);
+      // Spaced capitals come back a letter at a time: the text is compared without its spaces.
+      const words = (await page.getTextContent()).items.map((t) => t.str).join("").replace(/\s+/g, "");
+      assert.ok(words.includes(atlas.project.name.replace(/\s+/g, "")), words);
+      assert.ok(words.includes(`${fmtN(atlas.counts.declarations)}DECLARATIONS·${fmtN(atlas.counts.dependencies)}DEPENDENCIES`), words);
+      const { info } = await doc.getMetadata();
+      assert.equal(info.Custom?.MachineCheckedRelease, release);
+      if (atlas.project.commit) assert.equal(info.Custom?.MachineCheckedCommit, atlas.project.commit);
+      // In the dark look the light of the main results' glow adds up (Screen); on paper it does not.
+      const at = bytes.indexOf("stream\n") + 7, length = +/\/Length (\d+)/.exec(bytes.toString("latin1"))[1];
+      const raw = zlib.inflateSync(bytes.subarray(at, at + length)).toString("latin1");
+      assert.equal(/\/BM \/Screen/.test(bytes.toString("latin1")), look === "dark");
+      assert.match(raw, /\/Bg sh/, "the ground is a radial shading");
+      await doc.destroy();
+    });
+  }
+
+  await check("the PDF is not offered where the map is shown inside another page", 1300, async (pg) => {
+    await pg.setContent(`<iframe src="${mapHref()}" style="width:1200px;height:800px"></iframe>`);
+    const f = pg.frames().find((x) => x !== pg.mainFrame());
+    await f.waitForFunction(() => document.querySelector(".map-canvas")?.__scene);
+    assert.equal(await f.locator(".pdf-btn").count(), 0);
+    await open(pg);
+    assert.equal(await pg.locator(".pdf-btn").count(), 1);
+  });
+
+  await check("?view=apart opens the map apart, and a chosen declaration stays in the middle as it moves", 1300, async (pg) => {
+    await open(pg, "?view=apart");
+    assert.equal(await scene(pg, (s) => s.mixT), 1);
+    await open(pg, "?decl=Toy.Acceptance.thm_bound&view=apart");
+    await card(pg).waitFor();
+    const rest = () => pg.waitForFunction(() => !document.querySelector(".map-canvas").__scene.anim);
+    await rest();
+    const before = await scene(pg, (s, k) => [s.toScreen(k), s.view.scale / s.base], thmBound);
+    await pg.keyboard.press("e");
+    await pg.waitForFunction(() => document.querySelector(".map-canvas").__scene.mixT === 0);
+    await rest();
+    const after = await scene(pg, (s, k) => [s.toScreen(k), s.view.scale / s.base], thmBound);
+    assert.ok(Math.hypot(after[0][0] - before[0][0], after[0][1] - before[0][1]) < 2, JSON.stringify([before, after]));
+    assert.ok(Math.abs(after[1] - before[1]) < 1e-6, "at the closeness it had");
+    assert.equal(await card(pg).getAttribute("data-decl"), "Toy.Acceptance.thm_bound");
   });
 
   await check("while the map is open the reader's header takes its look, and leaving gives the theme back", 1300, async (pg) => {
@@ -704,7 +821,7 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
     await card(pg).waitFor({ state: "detached" });
   });
 
-  await check("with reduced motion the map jumps to a declaration instead of flying", 1300, async (pg) => {
+  await check("with reduced motion the map jumps to a declaration, and between its arrangements, instead of moving", 1300, async (pg) => {
     await pg.emulateMedia({ reducedMotion: "reduce" });
     await open(pg);
     const box = await findBox(pg);
@@ -717,6 +834,11 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
     assert.deepEqual(await scene(pg, (s) => ({ ...s.view })), a, "no motion after the jump");
     const [x, y] = await scene(pg, (s, n) => s.toScreen(s.A.find(n)), "Toy.triangle");
     assert.ok(x > 0 && y > 0, "it is in view");
+    // Spreading the clusters apart is a jump too.
+    await pg.getByRole("button", { name: "Spread the clusters apart" }).click();
+    assert.equal(await scene(pg, (s) => s.mixT), 1);
+    await frames(pg, 3);
+    assert.equal(await scene(pg, (s) => s.anim), 0);
   });
 
   // A one-file bundle opened from disk: the map's code comes from the page itself.
@@ -783,6 +905,19 @@ export async function mapTests({ check, origin, root, dir, atlas, text, release,
     assert.equal(text["machinechecked:release"], release);
     assert.equal(text["machinechecked:commit"], atlas.project.commit);
     assert.equal(text.Description, CAPTION, "the caption's counts are the atlas's");
+    // The look asked for is the one drawn: the first pixel of the first row is the ground.
+    const corner = (file) => {
+      const b = fs.readFileSync(file), idat = [];
+      for (let at = 8; at < b.length;) { const n = b.readUInt32BE(at); if (b.toString("latin1", at + 4, at + 8) === "IDAT") idat.push(b.subarray(at + 8, at + 8 + n)); at += 12 + n; }
+      const raw = zlib.inflateSync(Buffer.concat(idat));
+      return (raw[1] + raw[2] + raw[3]) / 3;
+    };
+    assert.ok(corner(out) > 200, "light: " + corner(out));
+    const apartOut = path.join(root, `${dir}-map-apart.png`);
+    const apartMade = spawnSync(python, ["-m", "prooflens", "image", "--site", path.join(root, dir), "--out", apartOut,
+      "--width", "800", "--height", "450", "--scale", "1", "--view", "apart"], { encoding: "utf8", env: { ...process.env, CHROMIUM: browserPath } });
+    assert.equal(apartMade.status, 0, apartMade.stderr);
+    assert.ok(corner(apartOut) < 40, "dark: " + corner(apartOut));
     // Without a browser, it says what it needs and makes no picture.
     const none = spawnSync(python, ["-m", "prooflens", "image", "--site", path.join(root, dir), "--out", out + ".none.png"],
       { encoding: "utf8", env: { ...process.env, CHROMIUM: path.join(root, "no-such-browser") } });
@@ -845,6 +980,30 @@ export async function toyMapTests({ check, origin, root, reader }) {
     await pg.waitForFunction((n) => document.querySelector(".map-card")?.dataset.decl === n && document.querySelector(".map-card .statement"), N[want]);
     assert.equal(await card(pg).locator(".statement").textContent(), text.statement[want]);
     assert.deepEqual(outside, []);
+  });
+
+  await check("at 400 px wide the middle of the toy example's own map is not burnt out", 400, async (pg) => {
+    await pg.goto(`${base}/map?present=bare&theme=dark`);
+    await pg.waitForSelector(".map-canvas[data-drawn]");
+    await pg.addStyleTag({ content: ".map-labels{display:none!important}" });
+    await pg.waitForTimeout(500);
+    const png = await pg.screenshot();
+    const got = await pg.evaluate(async (b64) => {
+      const img = new Image(); img.src = "data:image/png;base64," + b64; await img.decode();
+      const c = document.createElement("canvas"); c.width = img.width; c.height = img.height;
+      const x = c.getContext("2d"); x.drawImage(img, 0, 0);
+      // The middle third of the picture, each way: its share of white; and the brightest pixel
+      // of the whole, to show the map is drawn.
+      const lum = (d, k) => 0.2126 * d[k] + 0.7152 * d[k + 1] + 0.0722 * d[k + 2];
+      const w = Math.floor(c.width / 3), h = Math.floor(c.height / 3), mid = x.getImageData(w, h, w, h).data;
+      const all = x.getImageData(0, 0, c.width, c.height).data;
+      let peak = 0, white = 0;
+      for (let k = 0; k < all.length; k += 4) peak = Math.max(peak, lum(all, k));
+      for (let k = 0; k < mid.length; k += 4) if (lum(mid, k) > 250) white++;
+      return { peak, white: white / (mid.length / 4) };
+    }, png.toString("base64"));
+    assert.ok(got.white < 0.002, `burnt out: ${JSON.stringify(got)}`);
+    assert.ok(got.peak > 20, `something is drawn: ${JSON.stringify(got)}`);
   });
 
   await check("on the toy example's own map, a status is exactly the one the claim's page shows", 1300, async (pg) => {
