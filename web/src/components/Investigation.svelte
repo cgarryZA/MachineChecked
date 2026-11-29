@@ -1,6 +1,6 @@
 <script>
   import { listWorkspaces, openWorkspace, showWorkspace, updateWorkspace, suggestContext, newId,
-    rememberedWorkspace, rememberWorkspace, humanId } from "../lib/workspace.js";
+    rememberedWorkspace, rememberWorkspace, humanId, sharedWork, continueShared } from "../lib/workspace.js";
   import { href } from "../lib/route.svelte.js";
   import { compositionView, findingCoverageView, recordedBasisText, readingWords } from "../lib/coverage.js";
   import { workspace, pinsIn, setPins, openInspection, tokenOf } from "../lib/inspect.svelte.js";
@@ -154,6 +154,27 @@
     } catch (e) { error = String(e.message || e); }
     busy = false;
   }
+
+  // Work collaborators shared on purpose (#612): listed with the informed workspace, opened
+  // read-only, and brought into it only when the auditor asks.
+  const sharedHere = $derived((view?.shared || []).filter((s) => !s.error && (s.claims || []).includes(claim.id)));
+  let openShared = $state(null), sharedNote = $state(null);
+  async function showShared(file) {
+    error = null;
+    if (openShared?.file === file) { openShared = null; return; }
+    try { openShared = { file, doc: await sharedWork(file) }; } catch (e) { error = String(e.message || e); }
+  }
+  async function continueWith(file) {
+    busy = true; error = null;
+    try {
+      const r = await continueShared(wsId, file);
+      sharedNote = `${r.added.length} record(s) added, ${r.unchanged.length} already here` +
+        (r.conflicts.length ? `, ${r.conflicts.length} kept as conflicts (yours unchanged)` : "") + ".";
+      await refresh();
+    } catch (e) { error = String(e.message || e); }
+    busy = false;
+  }
+  const whose = (c) => (c?.name ? `${c.name} (${c.id})` : c?.id || "someone");
 
   async function run(ops) {
     busy = true; error = null;
@@ -360,6 +381,27 @@
           <h3>Compositions</h3>
           <p class="faint small">Arguments that combine several results, recorded with <code>machinechecked workspace update</code>.</p>
           {#each here.compositions as c (c.id)}<Composition {c} evidence={here.evidence} />{/each}
+        </div>
+      {/if}
+      {#if sharedHere.length}
+        <div class="shared" aria-label="Shared work">
+          <h3>Shared work</h3>
+          <p class="faint small">Work collaborators shared on purpose, committed in <code>machinechecked-work/</code>. It is working material, not a review: it changes no status.</p>
+          {#each sharedHere as s (s.file)}
+            <div class="shared-file" data-shared={s.file}>
+              <p class="small">Shared by {whose(s.contributor)}: {s.findings} finding(s) on {s.claims.join(", ")} <span class="faint">({s.file}{s.shared_at ? ", " + s.shared_at.slice(0, 10) : ""})</span></p>
+              <button class="act" onclick={() => showShared(s.file)}>{openShared?.file === s.file ? "Hide" : "Show"}</button>
+              <button class="act" disabled={busy} onclick={() => continueWith(s.file)}>Continue in my workspace</button>
+              {#if openShared?.file === s.file}
+                <ul class="small shared-records">
+                  {#each Object.entries(openShared.doc.records || {}) as [rid, r] (rid)}
+                    <li data-record={rid}><code>{r.kind}</code> {rid} on {r.claim}{r.state ? ` (${r.state})` : ""}, by {r.created_by}{r.note || r.text ? ": " + (r.note || r.text) : ""}{r.withheld?.length ? ` [withheld: ${r.withheld.join(", ")}]` : ""}</li>
+                  {/each}
+                </ul>
+              {/if}
+            </div>
+          {/each}
+          {#if sharedNote}<p class="small" role="status" data-shared-note>{sharedNote}</p>{/if}
         </div>
       {/if}
       {#if here.reading_choices?.length}

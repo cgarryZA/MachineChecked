@@ -1187,12 +1187,13 @@ def currency(ws: dict, snap, root: Path | None = None, check_facts: bool = False
 
 
 def view(ws: dict, snap=None, claim: str | None = None, root: Path | None = None,
-         check_facts: bool = False, workspaces=None) -> dict:
+         check_facts: bool = False, workspaces=None, project: Path | None = None) -> dict:
     """The workspace as the reader and `workspace show` present it: its summary and, per
     claim, the evidence, findings (current and superseded) and questions, each with its
     currency against the current build (and, for cited facts inside proofs, the Lean project
     at `root`). With the working directory's `workspaces`, a reading choice's dependents include
-    the review reports that link it (`reading_choice.report_dependents`)."""
+    the review reports that link it (`reading_choice.report_dependents`). An informed workspace's
+    view lists the shared work of the project at `project` (default: `root`)."""
     from . import composition as cp
     from . import requirements as rq
     cur = currency(ws, snap, root, check_facts)
@@ -1260,7 +1261,15 @@ def view(ws: dict, snap=None, claim: str | None = None, root: Path | None = None
             "kept_maps": [identity(m) for m in ws.get("version_maps") or []],
             "current_sources": snap.sources() if snap is not None else None,
             "exposure": ws.get("exposure") or [], "conflicts": ws.get("conflicts") or [],
-            "reading_choices": chosen, "claims": claims}
+            "reading_choices": chosen, "claims": claims,
+            # The project's shared work (`shared_work.py`), found in informed views only.
+            **({"shared": _shared(project or root)} if ws.get("mode") == "informed" else {})}
+
+
+def _shared(root: Path | None) -> list[dict]:
+    """The shared work in the project at `root` (`shared_work.found`)."""
+    from .shared_work import found
+    return found(root)
 
 
 def exposed(ws: dict, claim_ids: list[str]) -> list[dict]:
@@ -1525,17 +1534,20 @@ def import_(work_dir: Path, data: dict, snap=None, by: str | None = None,
 
 # -- the local reader's interface ------------------------------------------------------------
 
-def api(work_dir: Path, data_dir: Path, root: Path | None = None) -> tuple[dict, dict]:
+def api(work_dir: Path, data_dir: Path, root: Path | None = None,
+        project: Path | None = None) -> tuple[dict, dict]:
     """The routes `machinechecked view`'s local server answers for the reader: GET
     `/api/workspaces` (the list), `/api/workspace?id=&claim=` (one, as `view` gives it) and
-    `/api/workspace/export?id=`, `/api/workspace/revision?id=` (the findings the version maps
+    `/api/workspace/export?id=`, `/api/workspace/shared?file=` (one file of shared work,
+    read-only), `/api/workspace/revision?id=` (the findings the version maps
     it keeps reopen, `reopen.for_site`), `/api/main-results?id=` (the main results the workspace
     saves, or the suggestion, as `impact.workspace_selection` gives them, with this build's
     release and project commit) and `/api/proof-facts?name=&match=&after=&in=` (a page
     of the facts inside one proof, as `compare --query proof-facts` gives them); POST
     `/api/workspace` with `action`
     `open` (`reviewer`, `mode`, `id`), `update` (`id`, `ops`, `op_id`, `base` ignored), `import`
-    (`data`, `replace_drafts`, `dry_run`) or `suggest` (`id`, `claim`, `requirement`: attach the passages
+    (`data`, `replace_drafts`, `dry_run`), `continue` (`id`, `file`: shared work into the
+    workspace, `shared_work.continue_`) or `suggest` (`id`, `claim`, `requirement`: attach the passages
     `requirements.suggest` proposes, as proposals); GET `/api/review-order?order=informed`,
     the review queue in the order that uses the workspaces' records (`review_cli.order_route`);
     and GET and POST `/api/review`, the review protocol's steps on the reviewer's workspace
@@ -1550,9 +1562,13 @@ def api(work_dir: Path, data_dir: Path, root: Path | None = None) -> tuple[dict,
         except TargetError:
             return None
 
+    # The project whose shared work the informed views list (`shared_work.py`): the one named,
+    # else the Lean project, else the working directory's parent.
+    project = project or root or work_dir.parent
+
     def one(q):
         p = find(work_dir, (q.get("id") or [""])[0])
-        return view(read(p), snap(), (q.get("claim") or [None])[0], root)
+        return view(read(p), snap(), (q.get("claim") or [None])[0], root, project=project)
 
     def post(req):
         action = req.get("action")
@@ -1563,14 +1579,14 @@ def api(work_dir: Path, data_dir: Path, root: Path | None = None) -> tuple[dict,
                 ws = read(p)
                 if req.get("mode") and ws["mode"] != req["mode"]:
                     raise WorkspaceError(f"{ws['id']} is an {ws['mode']} workspace")
-                return view(ws, s)
+                return view(ws, s, project=project)
             try:
                 who = parse_reviewer(req.get("reviewer") or "", req.get("same_family") or "unknown")
             except ReviewError as e:
                 raise WorkspaceError(str(e)) from None
             p = open_for(work_dir, who, req.get("mode"), req.get("id"),
                          s.sources() if s else None)
-            return view(read(p), s)
+            return view(read(p), s, project=project)
         if action == "update":
             p = find(work_dir, req.get("id") or "")
             ws = read(p)
@@ -1579,6 +1595,21 @@ def api(work_dir: Path, data_dir: Path, root: Path | None = None) -> tuple[dict,
         if action == "import":
             return import_(work_dir, req.get("data") or {}, snap(), req.get("by"), "reader",
                            bool(req.get("replace_drafts")), bool(req.get("dry_run")))
+        if action == "continue":
+            # Shared work, by its file's name in the project's directory of it, brought into
+            # the reader's own informed workspace (`shared_work.continue_`).
+            from . import shared_work as sw
+            base = sw.directory(project)
+            name = Path(str(req.get("file") or "")).name
+            if not name or not (base / name).is_file():
+                raise WorkspaceError(f"no shared work {req.get('file')!r} in {sw.DIR}/")
+            p = find(work_dir, req.get("id") or "")
+            ws = read(p)
+            try:
+                return sw.continue_(base / name, sw.read(base / name), p,
+                                    req.get("by") or (ws.get("reviewer") or {}).get("id"))
+            except sw.SharedError as e:
+                raise WorkspaceError(str(e)) from None
         if action == "suggest":
             from .requirements import suggestion_ops
             p = find(work_dir, req.get("id") or "")
@@ -1613,6 +1644,19 @@ def api(work_dir: Path, data_dir: Path, root: Path | None = None) -> tuple[dict,
         ws, s = read(find(work_dir, (q.get("id") or [""])[0])), snap()
         return for_site(ws, s, root, work_dir, view=view(ws, s, None, root))
 
+    def shared_file(q):
+        # One file of the project's shared work, read-only, by its name (`shared_work.py`).
+        from . import shared_work as sw
+        base = sw.directory(project)
+        name = Path((q.get("file") or [""])[0]).name
+        if not name or not (base / name).is_file():
+            raise WorkspaceError(f"no shared work {name!r} in {sw.DIR}/")
+        try:
+            doc = sw.read(base / name)
+        except sw.SharedError as e:
+            raise WorkspaceError(str(e)) from None
+        return {**doc, "digest": sw.digest(doc)}
+
     def main_results(q):
         # What `compare --query impact` traces from for this workspace: its saved main results
         # or the suggestion; the reader edits them with the `main-results` operation.
@@ -1635,6 +1679,7 @@ def api(work_dir: Path, data_dir: Path, root: Path | None = None) -> tuple[dict,
            "/api/workspace": one,
            "/api/workspace/revision": revision,
            "/api/workspace/export": lambda q: export(find(work_dir, (q.get("id") or [""])[0])),
+           "/api/workspace/shared": shared_file,
            "/api/review-order": order_route(work_dir, data_dir, root)}
     review_get, review_post = review_api(work_dir, data_dir)
     return {**get, **review_get}, {"/api/workspace": post, **review_post}
