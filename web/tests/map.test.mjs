@@ -245,6 +245,28 @@ export async function mapTests({ check, origin, root, reader, python }) {
     await framed(pg);
   });
 
+  // A map published by a release before the reference tool: an atlas document without
+  // `reference`, and no `map/` folder.
+  {
+    const name = variant(`${dir}-earlier`, { atlasChange: { reference: undefined } });
+    fs.rmSync(path.join(root, name, "map"), { recursive: true });
+    await check("a map made by a release before the reference tool frames nothing, says so, and opens as a table", 1300, async (pg) => {
+      await offline(pg);
+      const asked = [];
+      pg.on("request", (r) => asked.push(r.url()));
+      await pg.goto(mapOf(name));
+      await pg.locator("[data-map-earlier]").waitFor();
+      assert.match(await pg.locator("[data-map-earlier]").textContent(),
+        /^This map was made by an earlier release of MachineChecked,\s+which published no map page with it\. Show as a table to see its declarations\.$/);
+      assert.equal(await pg.locator("iframe").count(), 0, "no frame");
+      assert.equal(await pg.locator("a[data-map-page], [data-map-reference]").count(), 0, "no page to open, no reference named");
+      assert.deepEqual(asked.filter((u) => /\/map\//.test(u)), [], "nothing of map/ is asked for");
+      await pg.getByRole("button", { name: "Show as a table" }).click();
+      await pg.locator(".map-table tbody tr").first().waitFor();
+      assert.equal(await pg.locator(".map-table tbody tr").count(), N.length);
+    });
+  }
+
   // The toy example as it ships: at the pinned commit the reference's probe needs a project that
   // imports Lean, which the toy does not, so its build writes no map and says why
   // (fixtures/toymap/shipped.json, from make_toymap.py).
