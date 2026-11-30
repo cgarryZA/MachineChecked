@@ -1,4 +1,4 @@
-// The atlas document (`machinechecked/atlas@1`, docs/DATA_MODEL.md) as the Map view reads it:
+// The atlas document (`machinechecked/atlas@1`, docs/DATA_MODEL.md) as the map's table reads it:
 // columns by declaration number, the two adjacency lists, and the walks the card offers. Nothing
 // here is a status: an edge says that Lean's term for one declaration mentions another.
 //
@@ -11,8 +11,8 @@ export class AtlasError extends Error {}
 // Why a map is not this audit's, in plain words, or null when it is: its release must be the
 // index's, and the project commit and repository it was made from the audit's (the descriptor's
 // when the audit is read from elsewhere, else the index's). A map that names no commit (a project
-// outside Git) is drawn. A status is joined to a point by claim id, so a map of another build
-// would put this audit's statuses on declarations it never assessed in that form.
+// outside Git) is shown. A map of another build would show declarations this audit never
+// assessed in that form as if they were its own.
 export function mapMismatch(doc, index, descriptor) {
   const short = (c) => String(c).slice(0, 7);
   const audit = descriptor?.formalisation || index?.project || {};
@@ -50,11 +50,6 @@ export class Atlas {
     this.depth = d.depth;
     this.steps = d.steps;
     this.cols = this.split ? { depended_on_by: d.depended_on_by } : d;
-    // Maps shown side by side (lib/map/libraries.js): each declaration's library, the libraries,
-    // and how many declarations of its own library use each one, which sizes its point.
-    this.lib = Array.isArray(d.lib) ? Int32Array.from(d.lib) : null;
-    this.libraries = Array.isArray(doc.libraries) ? doc.libraries : null;
-    this.within = Array.isArray(d.within_users) ? Int32Array.from(d.within_users) : null;
     this.module = this.split ? null : d.module;
     this.name = new Array(this.n).fill(null);
     this.short = new Array(this.n).fill("");

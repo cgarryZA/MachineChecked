@@ -48,6 +48,17 @@ def toy(tmp_path) -> Path:
     return dst
 
 
+@pytest.fixture
+def toy_mapped(toy) -> Path:
+    """The toy paper's copy with `import Lean` in its first module, so that the reference map
+    tool's probe compiles against it. At the pinned commit the probe needs the project to import
+    Lean itself (#883), which the toy does not; `test_atlas_reference.py` checks that the toy as
+    it is gets no map, and says why. Remove this once the reference imports Lean."""
+    defs = toy / "lean" / "Toy" / "Defs.lean"
+    defs.write_text("import Lean\n" + defs.read_text())
+    return toy
+
+
 def build(root: Path, **kw):
     """Build the project at `root`; return the manifest index and the evidence body."""
     cfg = cfgmod.load(root / "machinechecked.toml")

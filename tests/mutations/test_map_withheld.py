@@ -1,6 +1,7 @@
 """The map of the formalisation within the publication policy (#822). With `lean = true` an
 export carries the map whole, with the claims it publishes, and lists it in `audit.json`. With
-`lean = false` it carries no map at all: a declaration's name is Lean text. Seeded: a lemma that
+`lean = false` it carries no map at all, neither the reference tool's page and data (`map/`) nor
+the atlas document: a declaration's name is Lean text. Seeded: a lemma that
 no claim names, with a docstring and a statement found nowhere else, which only the map prints.
 An export that wrote any Lean text of the map would fail here."""
 
@@ -27,14 +28,15 @@ def published(out):
 
 @needs_lean
 @needs_tex
-def test_the_map_is_published_with_the_lean_and_not_without_it(toy, tmp_path):
+def test_the_map_is_published_with_the_lean_and_not_without_it(toy_mapped, tmp_path):
+    toy = toy_mapped
     edit(toy / "lean" / "Toy" / "Defs.lean", "end Toy", SEEDED)
     index, body, cfg = build(toy)
     site = cfg.out_dir / "site" / "data"
     atlas = json.loads((site / "atlas.json").read_text(encoding="utf-8"))
     i = atlas["declarations"]["name"].index(f"Toy.{NAME}")
     text = json.loads((site / "atlas-text.json").read_text(encoding="utf-8"))
-    assert text["doc"][i].startswith(DOC) and text["statement"][i] == STATEMENT
+    assert text["doc"][i].startswith(DOC) and STATEMENT in text["statement"][i]
 
     # lean = true: the map, whole, listed in the descriptor.
     out = tmp_path / "public"
@@ -49,7 +51,11 @@ def test_the_map_is_published_with_the_lean_and_not_without_it(toy, tmp_path):
     assert desc["map"] == {"data": "data/atlas.json", "text": "data/atlas-text.json",
                            "release": pidx["release"], "layout": atlas["layout"]["version"],
                            "declarations": atlas["counts"]["declarations"],
-                           "dependencies": atlas["counts"]["dependencies"]}
+                           "dependencies": atlas["counts"]["dependencies"],
+                           "page": "map/index.html", "page_data": "map/atlas-data.json"}
+    # The reference tool's page and data, as the build wrote them.
+    for rel in ("map/index.html", "map/atlas-data.json"):
+        assert (out / rel).read_bytes() == (site.parent / rel).read_bytes()
     files = published(out)
     assert any(NAME in t for t in files.values())
 
@@ -59,6 +65,7 @@ def test_the_map_is_published_with_the_lean_and_not_without_it(toy, tmp_path):
     export(cfgmod.load(toy / "machinechecked.toml"), closed)
     assert not (closed / "data" / "atlas.json").exists()
     assert not (closed / "data" / "atlas-text.json").exists()
+    assert not (closed / "map").exists()
     pidx = json.loads((closed / "data" / "index.json").read_text(encoding="utf-8"))
     assert "atlas" not in pidx and pidx["atlas_unavailable"] == NO_LEAN_MAP
     desc = json.loads((closed / "audit.json").read_text(encoding="utf-8"))
@@ -71,12 +78,14 @@ def test_the_map_is_published_with_the_lean_and_not_without_it(toy, tmp_path):
 
 @needs_lean
 @needs_tex
-def test_a_map_in_parts_is_published_whole_and_not_without_the_lean(toy, tmp_path, monkeypatch):
+def test_a_map_in_parts_is_published_whole_and_not_without_the_lean(toy_mapped, tmp_path,
+                                                                    monkeypatch):
     """The same with the map stored in parts (the threshold lowered to the toy's size): an
     export with the Lean carries every part as the build wrote it; without, none of them."""
     from prooflens import atlas as atlas_mod
     monkeypatch.setattr(atlas_mod, "SPLIT_FROM", 2)
     monkeypatch.setattr(atlas_mod, "CHUNK", 8)
+    toy = toy_mapped
     edit(toy / "lean" / "Toy" / "Defs.lean", "end Toy", SEEDED)
     index, body, cfg = build(toy)
     site = cfg.out_dir / "site"

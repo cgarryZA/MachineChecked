@@ -34,7 +34,8 @@ The agent guides' commands are tested: `tests/simple/test_agent_guide.py` runs e
 | `engine/python/prooflens/data/ProofLensProbe.lean` | Elaborated Lean declarations and dependency data |
 | `engine/python/prooflens/deps.py` | `inspect`: a declaration's statement and proof dependencies |
 | `engine/python/prooflens/folding.py` | The declarations someone wrote, from the constants Lean holds: compiler-generated constants folded into the declarations they belong to (the map and `inspect`) |
-| `engine/python/prooflens/atlas.py` | The map of a formalisation: every declaration of the project's libraries and what it uses (the probe's `atlas` request), kept in the facts store |
+| `engine/python/prooflens/atlas_ref.py`, `data/atlas_ref/` | The reference map tool (`AtlasProbe.lean`, `atlas.py`, `viewer.html`, `poster.cjs` of `cgarryZA/LevyStochCalc`), copied unchanged at the commit `PIN.json` names with each file's size and SHA-256, and how a build runs it (below) |
+| `engine/python/prooflens/atlas.py` | The atlas document, derived from the reference tool's data; `inspect --all` |
 | `engine/python/prooflens/uses.py` | `inspect --used-by` and `compare --query uses`: reverse references and applications with the source of each premise |
 | `engine/python/prooflens/facts.py` | The facts store: extracted Lean facts kept between builds, `inspect` and `check` |
 | `engine/python/prooflens/proof_facts.py` | `compare --query proof-facts`: the typed facts inside one proof (the probe's `proof-facts` request), kept in the facts store |
@@ -43,13 +44,24 @@ The agent guides' commands are tested: `tests/simple/test_agent_guide.py` runs e
 | `engine/python/prooflens/promote.py` | Maintainer-controlled review promotion |
 | `engine/python/prooflens/manifest.py` | Data for the static reader |
 | `engine/python/prooflens/bundle.py` | Portable HTML |
-| `engine/python/prooflens/mapimage.py` | `image`: the Map view's presentation as a PNG, through a Chrome or Chromium found on the machine and driven over its DevTools pipe with the standard library |
+| `engine/python/prooflens/mapimage.py` | `image`: the reference map tool's `poster.cjs` run on the last build's map page, served on `127.0.0.1` (Node and Playwright) |
 | `engine/python/prooflens/export.py` | Explicitly approved public exports |
 | `web/src/` | Browser reader |
-| `web/src/components/Map*.svelte`, `web/src/lib/map/` | The Map view and its drawing (a hand-written WebGL layer and the atlas model): a chunk of its own with its styles, fetched when the view opens (`lib/mapload.js`). A one-file bundle carries every chunk as text and runs the reader's own script from a Blob URL, so that the chunk imports the same modules (`bundle.py`). The first load holds none of the view; what the map leaves there (its loader and the review gate, about 3,000 bytes) is held to `MAP_FIRST_LOAD`, 3,500 bytes of code, and the build fails otherwise (`web/vite.config.js`) |
+| `web/src/components/Map*.svelte`, `web/src/lib/map/` | The Map view: the reference map tool's page framed in a sandbox (`allow-scripts allow-popups allow-popups-to-escape-sandbox`, never `allow-same-origin`), after the atlas document is checked to be the audit's (`mapMismatch`), and the table and card read from the atlas model. A chunk of its own with its styles, fetched when the view opens (`lib/mapload.js`). A one-file bundle carries every chunk as text and runs the reader's own script from a Blob URL, so that the chunk imports the same modules, and carries the map page as text, framed with `srcdoc` (`bundle.py`). The first load holds none of the view; what the map leaves there (its loader and the review gate, about 2,500 bytes) is held to `MAP_FIRST_LOAD`, 3,500 bytes of code, and the build fails otherwise (`web/vite.config.js`) |
 | `.github/actions/browser/` | CI's Chromium: the browser of the pinned Playwright version and the system packages it needs, with bounded, retried downloads kept in caches |
 | `.github/workflows/pages.yml` | Publishes the toy audit CI built (its data only) for machinechecked.org's demo; the site itself is the `cgarryZA/machinechecked.org` repository |
 | `.github/workflows/paper-a.yml` | The status regression on the public Paper A (below) |
+
+## The reference map tool
+
+The map is the reference map tool's, byte for byte: its four files are in
+`engine/python/prooflens/data/atlas_ref/`, with the reference's commit and each file's size and
+SHA-256 in `PIN.json`. They are never edited here, not even their white space: a change the map
+needs is made in the reference (`tools/atlas/` of `cgarryZA/LevyStochCalc`) and arrives with the
+next pin. `python3 scripts/vendor_atlas.py COMMIT` is the only way they change: it fetches the
+four files at that commit and writes them and `PIN.json`. `tests/contracts/test_atlas_reference.py`
+fails when a file's hash is not the recorded one, and checks that a build writes the tool's page
+byte for byte as `atlas.py` writes it by hand.
 
 ## How a full assessment flows
 
@@ -167,7 +179,7 @@ command, and its pages and README name `view`, `build`, `check` and `export`.
 | `bundle` | Full assessment (a private project's one-file audit) | a full assessment's reader as one HTML file | `help --all` |
 | `export` | CI (the demo, `--data-only`), Full assessment, Publication policy, the site's README | the approved public audit | `help --all` |
 | `serve` | Publication policy (an audit's local preview) | serve a built site or an export | `help --all` |
-| `image` | Getting started (the map) | the map of the last build as a picture, through a browser already installed | `help --all` |
+| `image` | Getting started (the map) | the map of the last build as a picture, by the reference's `poster.cjs` (Node and Playwright) | `help --all` |
 | `evidence` | Full assessment, Getting started, Data model | list and prune stored evidence | `help --all` |
 | `symbol` | Symbol links | link a symbol of the paper to a Lean object | `help --all` |
 | `replay` | Full assessment, Evidence policy | Comparator's replay record | `help --all` |

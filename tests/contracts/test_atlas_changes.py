@@ -6,23 +6,17 @@ import json
 import pytest
 
 from conftest import build, edit, needs_lean, needs_tex
+from atlas_ref_data import rec, reference_data
 from prooflens import atlas
 from prooflens import atlas_changes as ac
 from prooflens.schemas import validate
 
 
-def rec(name, module, line, uses=()):
-    return {"name": name, "kind": "theorem", "module": module,
-            "range": {"line": line, "end_line": line}, "user_facing": True,
-            "statement_uses": [], "value_uses": list(uses), "doc": None,
-            "statement_external": 0, "value_external": 0}
-
-
 def side(records, statements, release, root=None):
-    g = atlas.Graph(records)
-    doc, _ = atlas.document(records, release=release, project={"name": "p", "commit": None,
+    g = atlas.Graph(reference_data(records))
+    doc, _ = atlas.document(g.ref, release=release, project={"name": "p", "commit": None,
                             "repository": None}, tool={"name": "m", "version": "0"}, graph=g)
-    return g, doc, ac.snapshot(doc, g.fold.names, g.fold.records, statements, root)
+    return g, doc, ac.snapshot(doc, g.names, g.records, statements, root)
 
 
 def report(declarations=(), claims=()):
@@ -185,8 +179,9 @@ def agrees(cmp, rep, doc):
 
 @needs_lean
 @needs_tex
-def test_toy_three_releases_and_the_map_agrees_with_changes(toy, capsys):
+def test_toy_three_releases_and_the_map_agrees_with_changes(toy_mapped, capsys):
     from prooflens import pipeline
+    toy = toy_mapped
     _, _, cfg = build(toy)
     data = cfg.out_dir / "site" / "data"
     assert "atlas_changes" not in json.loads((data / "index.json").read_text())
@@ -244,9 +239,11 @@ def test_toy_three_releases_and_the_map_agrees_with_changes(toy, capsys):
 
 @needs_lean
 @needs_tex
-def test_a_map_stored_in_parts_keeps_its_facts_and_its_comparison(toy, capsys, monkeypatch):
+def test_a_map_stored_in_parts_keeps_its_facts_and_its_comparison(toy_mapped, capsys,
+                                                                   monkeypatch):
     """Above the split threshold (lowered to the toy's size) the kept facts and the comparison
     are those of the map before it is split: the same marks as `changes --json`."""
+    toy = toy_mapped
     monkeypatch.setattr(atlas, "SPLIT_FROM", 2)
     monkeypatch.setattr(atlas, "CHUNK", 8)
     _, _, cfg = build(toy)

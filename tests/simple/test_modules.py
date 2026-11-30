@@ -110,9 +110,10 @@ def test_lean_loads_only_what_it_must(twins, tmp_path, monkeypatch):
         return {c["number"]: [l["status"] for l in c["links"]] for c in view["body"]["claims"]}
 
     first = statuses()
-    # One session per library, each building the index (with the reverse references and the
-    # map's records, which ride in the same session) and answering the linked names.
-    assert len(sessions) == 2 and all(kinds == {"index", "refs", "atlas", "link", "modules"}
+    # One session per library, each building the index (with the reverse references, which ride
+    # in the same session) and answering the linked names. The map is the reference tool's, made
+    # by its own probe, so the engine's sessions ask for no map records.
+    assert len(sessions) == 2 and all(kinds == {"index", "refs", "link", "modules"}
                                       for _, kinds, _ in sessions)
     assert all("Twin.target" in names for *_, names in sessions)
     assert not any("Later.result" in names for *_, names in sessions)

@@ -1,0 +1,23 @@
+{
+ "repository": "cgarryZA/LevyStochCalc",
+ "path": "tools/atlas",
+ "commit": "e936206cb0a17f2b145073724a53f380cc5fd18b",
+ "files": {
+  "AtlasProbe.lean": {
+   "bytes": 5363,
+   "sha256": "f005fadbeb8c1b0bb62d72b44d5d88ad47bdc59d357aaf4d48db16b358853831"
+  },
+  "atlas.py": {
+   "bytes": 35620,
+   "sha256": "d5336b76767e9ba22db9793526fb766744f146624d4426ecb41b3dde2b4e851d"
+  },
+  "viewer.html": {
+   "bytes": 85465,
+   "sha256": "5cd0c3d54d7517d40177b4d6ddce26a01036856bd90e025ed3569c0744f5a3d8"
+  },
+  "poster.cjs": {
+   "bytes": 2403,
+   "sha256": "e184c54f66bca1221418b20e35c571d196bf523b495b53ac73ecf458304a4680"
+  }
+ }
+}

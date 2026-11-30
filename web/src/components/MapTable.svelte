@@ -1,7 +1,7 @@
 <script>
-  // The map's declarations as a table: the same facts the map draws, sortable and filterable,
-  // each row opening the same card. It is the view where WebGL is not available.
-  let { A, selected, hrefOf, choose, swatch, hasMain, changes = null } = $props();
+  // The map's declarations as a table, from the atlas document the build derives from the
+  // reference map tool's data: sortable and filterable, each row opening its card.
+  let { A, selected, hrefOf, choose, hasMain } = $props();
 
   const PAGE = 200;
   const fmt = (n) => Number(n).toLocaleString("en-US");
@@ -18,10 +18,7 @@
     ["depends", "Depends on", (i) => A.column("depends_on", i), true],
     ["dependents", "Depended on by", (i) => A.column("depended_on_by", i), true],
   ];
-  // With a comparison, what changed since the earlier release, in its words.
-  const changeWords = (i) => changes?.of(i)?.words ?? "";
-  const columns = $derived([...(hasMain ? COLUMNS : COLUMNS.filter((c) => c[0] !== "steps")),
-    ...(changes ? [["change", `Since release ${changes.from}`, changeWords, false]] : [])]);
+  const columns = $derived(hasMain ? COLUMNS : COLUMNS.filter((c) => c[0] !== "steps"));
 
   let q = $state(""), cluster = $state(""), sortBy = $state("users"), desc = $state(true), page = $state(0);
   const rows = $derived.by(() => {
@@ -84,14 +81,13 @@
               {#if A.mainSet.has(i)}<small class="main">a main result{i === A.star ? " ★" : ""}</small>{/if}
             </th>
             <td>{A.kindOf(i)}</td>
-            <td class="cl"><i style:background={swatch(A.cluster[i])} aria-hidden="true"></i>{A.clusterOf(i)?.label}</td>
+            <td class="cl">{A.clusterOf(i)?.label}</td>
             <td class="num">{fmt(uses(i))}</td>
             <td class="num">{fmt(A.usedByCount[i])}</td>
             <td class="num">{fmt(A.depth[i])}</td>
             {#if hasMain}<td class="num">{A.steps[i] == null ? "–" : fmt(A.steps[i])}</td>{/if}
             <td class="num">{fmt(A.column("depends_on", i) ?? 0)}</td>
             <td class="num">{fmt(A.column("depended_on_by", i) ?? 0)}</td>
-            {#if changes}<td data-change-cell>{changeWords(i)}</td>{/if}
           </tr>
         {/each}
       </tbody>
@@ -130,7 +126,6 @@
   tbody th small.main { font-family: var(--sans); color: var(--muted); }
   tr.on { background: var(--accent-soft); }
   .cl { white-space: nowrap; }
-  .cl i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 6px; }
   .pager { display: flex; gap: 12px; align-items: center; font-size: 13px; color: var(--muted); }
   .pager button { padding: 4px 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); cursor: pointer; }
   .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

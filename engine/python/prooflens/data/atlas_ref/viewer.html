@@ -1,0 +1,1330 @@
+<meta name="claude:viewport-fit-sides" content="cover">
+<title>Lean Atlas</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=STIX+Two+Text:ital,wght@0,400;0,600;1,400&display=swap">
+<style>
+/* A night sky: the map fills the screen and is the page. The title sits on it without a frame,
+   with a row of small tools under it; a panel opens only when asked for, and a card for the
+   chosen declaration. Dark is the look; light is a variant the reader can switch to. */
+:root {
+  --sky: #0a1222; --sky-2: #0f1a31; --ink: #e9eef7; --ink-2: #a9b5c9; --ink-3: #6d7b93;
+  --glass: rgba(12, 20, 37, .80); --line: rgba(160, 182, 220, .16); --line-2: rgba(160, 182, 220, .30);
+  --gold: #e9c46a; --gold-soft: rgba(233, 196, 106, .13); --wash: rgba(255, 255, 255, .05);
+  --shadow: 0 18px 50px rgba(0, 0, 0, .45);
+  --serif: "STIX Two Text", "Iowan Old Style", Georgia, serif;
+  --sans: Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  color-scheme: dark;
+}
+:root[data-theme="light"] {
+  --sky: #f6f4ee; --sky-2: #fbfaf6; --ink: #141a27; --ink-2: #4c5567; --ink-3: #8a909d;
+  --glass: rgba(255, 255, 255, .88); --line: rgba(20, 30, 52, .12); --line-2: rgba(20, 30, 52, .26);
+  --gold: #946300; --gold-soft: rgba(148, 99, 0, .10); --wash: rgba(20, 30, 52, .045);
+  --shadow: 0 14px 40px rgba(20, 30, 52, .14);
+  color-scheme: light;
+}
+[hidden] { display: none !important; }
+html, body { height: 100%; }
+body { margin: 0; background: var(--sky); color: var(--ink); font: 12.5px/1.45 var(--sans); overflow: hidden; }
+#app { position: relative; height: 100%; overflow: hidden;
+  background: radial-gradient(120% 90% at 55% 45%, var(--sky-2), var(--sky) 70%); }
+#map { position: absolute; inset: 0; }
+#map canvas { outline: none; }
+#status { position: absolute; inset: 0; display: grid; place-items: center; color: var(--ink-3); }
+#labels { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+#labels span { position: absolute; left: 0; top: 0; white-space: nowrap; will-change: transform;
+  text-shadow: 0 0 2px var(--sky), 0 0 5px var(--sky), 0 0 10px var(--sky); }
+#labels.quiet span { opacity: .45; }
+.l-cluster { font: 500 9px/1 var(--sans); letter-spacing: .1em; text-transform: uppercase; }
+.l-star { font: 600 13.5px/1 var(--serif); color: var(--gold); letter-spacing: .005em; }
+.l-name { font: 400 9.5px/1 var(--mono); color: var(--ink-2); }
+.l-lib { font: 400 16px/1 var(--serif); color: var(--ink); }
+.l-libn { font: 500 9px/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--ink-3); }
+#labels .l-lib, #labels .l-libn { pointer-events: auto; cursor: pointer; }
+#labels .l-lib:hover { color: var(--gold); }
+:focus-visible { outline: 1.5px solid var(--gold); outline-offset: 2px; }
+
+/* The title and its tools */
+#hud { position: absolute; top: 22px; left: max(26px, env(safe-area-inset-left, 0px)); width: 300px;
+  pointer-events: none; }
+#hud > * { pointer-events: auto; }
+.eyebrow { font: 500 9.5px/1 var(--mono); letter-spacing: .16em; text-transform: uppercase; color: var(--ink-3);
+  margin: 0 0 9px; }
+h1 { font: 400 23px/1.14 var(--serif); margin: 0; letter-spacing: -.005em; text-wrap: balance; }
+#counts { margin: 7px 0 0; color: var(--ink-3); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+#counts b { color: var(--ink-2); font-weight: 500; }
+#tools { display: flex; gap: 2px; margin: 14px 0 0 -7px; }
+.tool { width: 30px; height: 30px; border: 0; border-radius: 50%; background: none; color: var(--ink-3);
+  cursor: pointer; display: grid; place-items: center; }
+.tool:hover, .tool[aria-expanded="true"] { color: var(--ink); background: var(--wash); }
+.tool[aria-pressed="true"] { color: var(--gold); background: var(--gold-soft); }
+.pop { margin-top: 8px; background: var(--glass); border: 1px solid var(--line); border-radius: 8px;
+  -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); box-shadow: var(--shadow); padding: 14px 15px;
+  max-height: calc(100vh - 200px); overflow-y: auto; }
+.label { font: 500 9.5px/1 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--ink-3);
+  margin: 15px 0 8px; }
+.label:first-child { margin-top: 0; }
+
+#q { width: 100%; box-sizing: border-box; font: 12px var(--mono); padding: 8px 10px; border: 1px solid var(--line);
+  border-radius: 5px; background: var(--wash); color: var(--ink); }
+#q::placeholder { color: var(--ink-3); }
+#results { list-style: none; margin: 8px 0 0; padding: 0; max-height: 300px; overflow-y: auto; }
+#results li { padding: 5px 7px; border-radius: 4px; cursor: pointer; font: 11.5px var(--mono); overflow-wrap: anywhere; }
+#results li small { display: block; color: var(--ink-3); font: 10.5px var(--sans); }
+#results li[aria-selected="true"], #results li:hover { background: var(--gold-soft); }
+
+.seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; padding: 2px; border: 1px solid var(--line);
+  border-radius: 6px; }
+.seg button { border: 0; background: none; color: var(--ink-2); font: 500 11.5px var(--sans); padding: 6px 0;
+  border-radius: 4px; cursor: pointer; }
+.seg button[aria-pressed="true"] { background: var(--gold-soft); color: var(--gold); }
+.ramp { margin-top: 8px; font-size: 10.5px; color: var(--ink-3); }
+.ramp i { display: block; height: 5px; border-radius: 3px; margin-bottom: 4px; }
+.ramp div { display: flex; justify-content: space-between; }
+.checks { display: grid; grid-template-columns: 1fr 1fr; gap: 7px 12px; }
+.checks label { display: inline-flex; gap: 7px; align-items: center; color: var(--ink-2); cursor: pointer; }
+.checks input { accent-color: var(--gold); margin: 0; }
+.heads { list-style: none; margin: 0; padding: 0; display: grid; gap: 5px; }
+.heads button, .names button { all: unset; cursor: pointer; font: 11.5px/1.35 var(--mono); color: var(--ink-2);
+  overflow-wrap: anywhere; }
+.heads button:hover, .names button:hover { color: var(--gold); }
+.heads button:focus-visible, .names button:focus-visible { outline: 1.5px solid var(--gold); outline-offset: 2px; }
+.heads .star { color: var(--gold); }
+
+#clusters { list-style: none; margin: 0; padding: 0; display: grid; gap: 1px; }
+#clusters button { all: unset; box-sizing: border-box; width: 100%; display: grid;
+  grid-template-columns: 8px minmax(0, 1fr) auto; gap: 9px; align-items: center; padding: 3px 4px; border-radius: 4px;
+  cursor: pointer; font: 11px var(--mono); color: var(--ink-2); }
+#clusters button:hover, #clusters button[aria-pressed="true"] { background: var(--wash); color: var(--ink); }
+#clusters button:focus-visible { outline: 1.5px solid var(--gold); }
+#clusters i { width: 7px; height: 7px; border-radius: 50%; }
+#clusters span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#clusters em { font-style: normal; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.small { color: var(--ink-3); font-size: 11px; line-height: 1.45; margin: 0 0 10px; }
+#clusters .lib-head { font: 500 9.5px/1 var(--mono); letter-spacing: .14em; text-transform: uppercase;
+  color: var(--ink-3); margin: 12px 0 5px 4px; }
+#clusters .lib-head:first-child { margin-top: 0; }
+#libs { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+#libs li { display: grid; grid-template-columns: 26px minmax(0, 1fr); align-items: start; }
+#libs button { all: unset; box-sizing: border-box; border-radius: 5px; cursor: pointer; color: var(--ink-2); }
+#libs .eye { width: 26px; height: 29px; display: grid; place-items: center; }
+#libs .go { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: baseline; padding: 6px 6px; }
+#libs button:hover { background: var(--wash); color: var(--ink); }
+#libs button:focus-visible { outline: 1.5px solid var(--gold); }
+#libs button:disabled { opacity: .5; cursor: progress; }
+#libs i { width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid var(--ink-3); box-sizing: border-box; }
+#libs button[aria-pressed="true"] i { background: var(--gold); border-color: var(--gold); }
+#libs span { font: 13.5px/1.25 var(--serif); }
+#libs em { font: normal 10.5px var(--mono); color: var(--ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.unused-row { display: flex; justify-content: space-between; margin-top: 10px; padding-top: 10px;
+  border-top: 1px solid var(--line); color: var(--ink-2); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+
+/* The chosen declaration */
+#detail { position: absolute; top: 22px; right: max(22px, env(safe-area-inset-right, 0px)); width: 340px;
+  max-height: calc(100% - 44px); box-sizing: border-box; overflow-y: auto; background: var(--glass);
+  border: 1px solid var(--line); border-radius: 8px; -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
+  box-shadow: var(--shadow); padding: 17px 18px; }
+#detail h2 { font: 500 14px/1.3 var(--mono); margin: 0; overflow-wrap: anywhere; }
+#detail .ns { font: 10.5px var(--mono); color: var(--ink-3); overflow-wrap: anywhere; margin-top: 3px; }
+#detail .doc { font: 14.5px/1.5 var(--serif); color: var(--ink); margin: 12px 0 0; overflow-wrap: anywhere;
+  max-height: 13.5em; overflow-y: auto; }
+#detail .doc code { font: 11.5px var(--mono); background: var(--wash); padding: 1px 4px; border-radius: 3px; }
+#detail pre { font: 10.5px/1.5 var(--mono); color: var(--ink-2); background: var(--wash); border-radius: 5px;
+  padding: 9px 10px; margin: 12px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 150px; overflow-y: auto; }
+.facts { margin: 12px 0 0; display: grid; gap: 4px; color: var(--ink-3); font-size: 11.5px; }
+.facts code { font: 11px var(--mono); color: var(--ink-2); overflow-wrap: anywhere; }
+.chip { display: inline-flex; gap: 7px; align-items: center; font: 11px var(--mono); color: var(--ink-2); }
+.chip i { width: 7px; height: 7px; border-radius: 50%; }
+a.src { color: var(--gold); text-decoration: none; }
+a.src:hover { text-decoration: underline; }
+.stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 14px 0 0; padding: 13px 0;
+  border-block: 1px solid var(--line); }
+.stats b { display: block; font: 400 18px/1.1 var(--mono); font-variant-numeric: tabular-nums; }
+.stats span { display: block; font-size: 10px; line-height: 1.25; color: var(--ink-3); margin-top: 4px; }
+.acts { display: grid; gap: 5px; margin-top: 13px; }
+.acts button { all: unset; box-sizing: border-box; display: flex; justify-content: space-between; gap: 10px;
+  align-items: baseline; padding: 7px 10px; border: 1px solid var(--line); border-radius: 5px; cursor: pointer;
+  color: var(--ink-2); }
+.acts button em { font: 10.5px var(--mono); color: var(--ink-3); font-style: normal; white-space: nowrap; }
+.acts button:hover { border-color: var(--line-2); color: var(--ink); }
+.acts button[aria-pressed="true"] { background: var(--gold-soft); border-color: var(--gold); color: var(--gold); }
+.acts button[aria-pressed="true"] em { color: var(--gold); }
+.acts button:focus-visible { outline: 1.5px solid var(--gold); outline-offset: 2px; }
+.acts button:disabled { opacity: .4; cursor: default; }
+.names { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 4px; max-height: 180px; overflow-y: auto; }
+.names li { display: flex; gap: 7px; align-items: baseline; }
+.names i { flex: none; width: 6px; height: 6px; border-radius: 50%; }
+.names small { color: var(--ink-3); font: 10px var(--sans); white-space: nowrap; }
+.names .star { color: var(--gold); }
+.names.wide { max-height: none; gap: 9px; }
+.names.wide li { display: grid; gap: 2px; }
+.names.wide button { font: 13.5px/1.3 var(--serif); color: var(--ink); }
+#detail h2.lib { font: 400 19px/1.2 var(--serif); }
+#detail .label { margin-top: 16px; }
+.foot { margin: 13px 0 0; padding-top: 11px; border-top: 1px solid var(--line); display: flex;
+  justify-content: space-between; gap: 12px; color: var(--ink-3); font-size: 10.5px; }
+.foot button { all: unset; cursor: pointer; color: var(--ink-2); white-space: nowrap; }
+.foot button:hover { color: var(--ink); }
+
+#tip { position: absolute; z-index: 6; pointer-events: none; background: var(--glass); border: 1px solid var(--line);
+  -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); color: var(--ink); font: 11px var(--mono);
+  padding: 5px 8px; border-radius: 5px; max-width: 320px; overflow-wrap: anywhere; }
+#tip small { display: block; font: 10.5px var(--sans); color: var(--ink-3); }
+
+/* Presentation: nothing but the map, with a caption unless the address asks for none. */
+#caption { position: absolute; left: max(30px, env(safe-area-inset-left, 0px)); bottom: 26px; pointer-events: none; }
+#caption b { display: block; font: 400 19px/1.2 var(--serif); }
+#caption span { display: block; margin-top: 5px; font: 500 9.5px/1.4 var(--mono); letter-spacing: .12em;
+  text-transform: uppercase; color: var(--ink-3); }
+#leave { position: absolute; top: 18px; right: max(18px, env(safe-area-inset-right, 0px)); opacity: .45; }
+#leave:hover { opacity: 1; }
+body:not(.present) #caption, body:not(.present) #leave { display: none; }
+body.present #hud, body.present #detail, body.present #tip { display: none !important; }
+body.bare #caption, body.bare #leave { display: none; }
+
+@media (max-width: 820px) {
+  #hud { top: 14px; left: max(16px, env(safe-area-inset-left, 0px)); right: max(16px, env(safe-area-inset-right, 0px)); width: auto; }
+  h1 { font-size: 19px; }
+  .pop { max-height: 52vh; }
+  #detail { top: auto; bottom: 10px; left: max(16px, env(safe-area-inset-left, 0px));
+    right: max(16px, env(safe-area-inset-right, 0px)); width: auto; max-height: 54%; }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+
+<div id="app">
+  <div id="map"></div>
+  <div id="labels" aria-hidden="true"></div>
+  <div id="status">Loading the atlas…</div>
+
+  <header id="hud">
+    <p class="eyebrow">Atlas</p>
+    <h1 id="title">Lean Atlas</h1>
+    <p id="counts"></p>
+    <nav id="tools" aria-label="Map tools">
+      <button class="tool" type="button" data-pop="p-search" aria-expanded="false" aria-label="Find a declaration" title="Find a declaration ( / )">
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="7" cy="7" r="4.6"/><path d="M10.6 10.6 14 14"/></svg></button>
+      <button class="tool" type="button" data-pop="p-view" aria-expanded="false" aria-label="Colours and layers" title="Colours and layers">
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2 4.5h7M12.5 4.5H14M2 11.5h1.5M7 11.5h7"/><circle cx="10.8" cy="4.5" r="1.7"/><circle cx="5.2" cy="11.5" r="1.7"/></svg></button>
+      <button class="tool" type="button" data-pop="p-clusters" aria-expanded="false" aria-label="Clusters" title="Clusters">
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor"><circle cx="3.5" cy="4" r="1.5"/><circle cx="3.5" cy="8" r="1.5"/><circle cx="3.5" cy="12" r="1.5"/><path d="M7 3.4h7v1.2H7zM7 7.4h7v1.2H7zM7 11.4h7v1.2H7z"/></svg></button>
+      <button class="tool" type="button" id="libs-tool" data-pop="p-libs" aria-expanded="false" aria-label="The libraries it builds on" title="The libraries it builds on" hidden>
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="4.4" r="2.5"/><circle cx="4.2" cy="11.4" r="2.5"/><circle cx="11.8" cy="11.4" r="2.5"/></svg></button>
+      <button class="tool" type="button" id="apart" aria-pressed="false" aria-label="Spread the clusters apart" title="Spread the clusters apart ( E )">
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6 2.5 2.5M2.5 5.2V2.5h2.7M10 6l3.5-3.5M10.8 2.5h2.7v2.7M6 10l-3.5 3.5M2.5 10.8v2.7h2.7M10 10l3.5 3.5M13.5 10.8v2.7h-2.7"/></svg></button>
+      <button class="tool" type="button" id="pdf" aria-label="Save the map as a PDF" title="Save the map as a PDF">
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.5v7.6M4.9 7.3 8 10.4l3.1-3.1M2.8 13.2h10.4"/></svg></button>
+      <button class="tool" type="button" id="png" aria-label="Save the map as an image" title="Save the map as an image">
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2.2" y="3" width="11.6" height="10" rx="1.6"/><circle cx="5.7" cy="6.4" r="1"/><path d="m2.8 11.6 3.5-3.4 2.3 2.1 1.9-1.7 2.7 2.6"/></svg></button>
+      <button class="tool" type="button" id="present" aria-label="Show only the map" title="Show only the map ( P )">
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"/></svg></button>
+      <button class="tool" type="button" id="theme" aria-label="Switch between dark and light" title="Dark or light">
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M13.2 9.6A5.6 5.6 0 0 1 6.4 2.8a5.6 5.6 0 1 0 6.8 6.8Z"/></svg></button>
+    </nav>
+
+    <section class="pop" id="p-search" hidden>
+      <input id="q" type="search" autocomplete="off" spellcheck="false" placeholder="Find a declaration" aria-label="Find a declaration" aria-controls="results">
+      <ul id="results" role="listbox" hidden></ul>
+    </section>
+
+    <section class="pop" id="p-view" hidden>
+      <p class="label">Colour by</p>
+      <div class="seg" id="mode">
+        <button type="button" data-mode="cluster" aria-pressed="true">Cluster</button>
+        <button type="button" data-mode="depth" aria-pressed="false">Depth</button>
+        <button type="button" data-mode="chain" aria-pressed="false">Chain</button>
+      </div>
+      <div class="ramp" id="ramp" hidden><i></i><div><span></span><span></span></div></div>
+      <p class="label">Show</p>
+      <div class="checks">
+        <label><input type="checkbox" id="c-labels" checked> Labels</label>
+        <label><input type="checkbox" id="c-edges" checked> Every use</label>
+        <label><input type="checkbox" id="c-unused"> Grey unused</label>
+        <label><input type="checkbox" id="c-chain"> Longest chain</label>
+      </div>
+      <p class="label">Headline theorems</p>
+      <ul class="heads" id="heads"></ul>
+    </section>
+
+    <section class="pop" id="p-libs" hidden>
+      <p class="small">Each library has a map of its own. One that this library builds on can be shown beside it,
+        with a thread for every use from one library to the other.</p>
+      <ul id="libs"></ul>
+      <p class="small" id="libs-note" style="margin:10px 0 0" hidden></p>
+    </section>
+
+    <section class="pop" id="p-clusters" hidden>
+      <p class="small">Declarations in each cluster, then the share of them the headline theorems use.</p>
+      <ul id="clusters"></ul>
+      <div class="unused-row"><span>Unused by every headline theorem</span><b id="n-unused"></b></div>
+      <p class="small" style="margin:12px 0 0">An edge means that Lean's term for one declaration mentions the
+        other, in its statement or in its proof. It does not say that a declaration states what a paper states.</p>
+    </section>
+  </header>
+
+  <aside id="detail" hidden></aside>
+  <div id="caption"><b id="cap-title"></b><span id="cap-counts"></span></div>
+  <button class="tool" type="button" id="leave" aria-label="Show the tools again" title="Show the tools again ( Esc )">
+    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+  <div id="tip" hidden></div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/deck.gl@9.1.14/dist.min.js"></script>
+<script>
+(async function () {
+"use strict";
+const INLINE = /*ATLAS_DATA*/null;
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const fmt = (n) => n.toLocaleString("en-US");
+const hex = (h) => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
+const mix = (a, b, t) => [0, 1, 2].map((k) => Math.round(a[k] + (b[k] - a[k]) * t));
+const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+const query = new URLSearchParams(location.search);
+const load = async (url) => { const r = await fetch(url); if (!r.ok) throw new Error(url + ": " + r.status); return r.json(); };
+
+// ---- the libraries -----------------------------------------------------------------------
+// A library has a map of its own: its declarations, their places, its clusters. The page holds
+// its own library's map and those of the libraries it builds on that the reader asked for
+// (`LIBS`), as one: `D` has every declaration of every one of them, a later library's after an
+// earlier one's, so a declaration keeps its number. Each map is moved, whole, to a place beside
+// the others, and a use from one library to another, which a map records by name, becomes a
+// thread once both maps are there.
+let D = null;
+const LIBS = [];
+const nameAt = new Map();
+// The circle a map's points fill, in each arrangement.
+function ringOf(X) {
+  return [[X.x, X.y], [X.x2, X.y2]].map(([xs, ys]) => {
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, r = 0;
+    for (let i = 0; i < xs.length; i++) { x0 = Math.min(x0, xs[i]); x1 = Math.max(x1, xs[i]); y0 = Math.min(y0, ys[i]); y1 = Math.max(y1, ys[i]); }
+    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+    for (let i = 0; i < xs.length; i++) r = Math.max(r, Math.hypot(xs[i] - cx, ys[i] - cy));
+    return { cx, cy, r, top: y0 };
+  });
+}
+// Where a new map's centre goes, in each arrangement: against a map that is there, clear of
+// the others, as near the first as there is room; to the left when it is the second.
+const gapOf = (a, b) => 2 + 0.1 * Math.min(a, b);
+function seat(rings) {
+  if (!LIBS.length) return rings.map((g) => [g.cx, g.cy]);
+  let best = null;
+  for (const P of LIBS) for (let k = 0; k < 12; k++) {
+    const ang = Math.PI + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * Math.PI / 6;
+    const at = [0, 1].map((a) => { const d = P.ring[a].r + rings[a].r + gapOf(P.ring[a].r, rings[a].r);
+      return [P.at[a][0] + d * Math.cos(ang), P.at[a][1] + d * Math.sin(ang)]; });
+    const clear = [0, 1].every((a) => LIBS.every((Q) =>
+      Math.hypot(at[a][0] - Q.at[a][0], at[a][1] - Q.at[a][1]) >= Q.ring[a].r + rings[a].r + gapOf(Q.ring[a].r, rings[a].r) - 1e-6));
+    const far = Math.hypot(at[1][0] - LIBS[0].at[1][0], at[1][1] - LIBS[0].at[1][1]);
+    if (clear && (!best || far < best.far - 1e-6)) best = { at, far };
+  }
+  if (best) return best.at;
+  const reach = [0, 1].map((a) => Math.max(...LIBS.map((Q) => Math.abs(Q.at[a][0] - LIBS[0].at[a][0]) + Q.ring[a].r)));
+  return [0, 1].map((a) => [LIBS[0].at[a][0] - reach[a] - rings[a].r - gapOf(rings[a].r, rings[a].r), LIBS[0].at[a][1]]);
+}
+function adopt(X, url, primary) {
+  const rings = ringOf(X), at = seat(rings), off = rings.map((g, a) => [at[a][0] - g.cx, at[a][1] - g.cy]);
+  const k = LIBS.length, o = k ? D.name.length : 0;
+  X.clusters.forEach((c, n) => { c.lib = k; c.rank = n; });
+  if (!k) { D = X; D.lib = new Array(X.name.length).fill(0); }
+  else {
+    const co = D.clusters.length, mo = D.modules.length;
+    const kind = X.kinds.map((name) => { const q = D.kinds.indexOf(name); return q < 0 ? D.kinds.push(name) - 1 : q; });
+    for (const key of ["name", "private", "line", "end", "height", "external", "sig", "doc"]) for (const v of X[key]) D[key].push(v);
+    for (let i = 0; i < X.name.length; i++) {
+      D.lib.push(k); D.kind.push(kind[X.kind[i]]); D.module.push(X.module[i] + mo); D.cluster.push(X.cluster[i] + co);
+      D.x.push(X.x[i] + off[0][0]); D.y.push(X.y[i] + off[0][1]); D.x2.push(X.x2[i] + off[1][0]); D.y2.push(X.y2[i] + off[1][1]);
+      D.tree.push(X.tree[i] < 0 ? -1 : X.tree[i] + o);
+      D.uses.push(X.uses[i].map((j) => j + o)); D.statement_uses.push(X.statement_uses[i].map((j) => j + o));
+    }
+    for (const c of X.clusters) D.clusters.push({ ...c, lx: c.lx + off[0][0], ly: c.ly + off[0][1], lx2: c.lx2 + off[1][0], ly2: c.ly2 + off[1][1] });
+    for (const t of ["dark", "light"]) for (const c of X.palette[t]) D.palette[t].push(c);
+    for (const m of X.modules) D.modules.push(m);
+    for (const f of X.sources) D.sources.push(f);
+    for (const h of X.headline) D.headline.push(h + o);
+  }
+  // A map may come from anywhere, so the address of its repository is used as a link only when
+  // it is a plain https one.
+  const repo = X.repo && /^https:\/\/[\w.-]+(\/[\w.~%+-]+)*\/?$/.test(X.repo.url || "") ? X.repo : {};
+  const L = { k, name: X.project, title: X.title, repo, url, on: true, primary, from: o, to: o + X.name.length,
+              star: X.star + o, roots: X.roots || [X.project], neighbours: X.neighbours || [], ring: rings, at,
+              top: rings.map((g, a) => [at[a][0], g.top + off[a][1] - 2.5]),
+              outside: X.outside || { roots: [], names: [], of: [], uses: [] }, found: [] };
+  LIBS.push(L);
+  for (let i = L.from; i < L.to; i++) if (!nameAt.has(D.name[i])) nameAt.set(D.name[i], i);
+  // The uses that go from one library to another, for every pair now on the page.
+  for (const Q of LIBS) {
+    const fresh = new Map();
+    Q.outside.names.forEach((name, n) => {
+      if (Q.found[n] !== undefined) return;
+      const j = nameAt.get(name);
+      if (j !== undefined && (j < Q.from || j >= Q.to)) { Q.found[n] = j; fresh.set(n, j); }
+    });
+    if (fresh.size) for (const [i, all, st] of Q.outside.uses) {
+      for (const n of all) if (fresh.has(n)) D.uses[i + Q.from].push(fresh.get(n));
+      for (const n of st) if (fresh.has(n)) D.statement_uses[i + Q.from].push(fresh.get(n));
+    }
+  }
+}
+// Every library the page knows of: those whose maps are on it, then those one of them is built
+// on whose map is published and not here yet.
+function shelf() {
+  const rows = LIBS.map((L) => ({ k: L.k, name: L.title, on: L.on, note: fmt(L.to - L.from) }));
+  const have = new Set(LIBS.flatMap((L) => L.roots));
+  for (const L of LIBS) for (const nb of L.neighbours) if (!have.has(nb.root)) { have.add(nb.root); rows.push({ url: nb.url, name: nb.root, on: false, note: "show" }); }
+  return rows;
+}
+
+let PAGE;
+try {
+  const first = INLINE || await load("atlas-data.json");
+  PAGE = { title: first.title, project: first.project, explore: Array.isArray(first.compose) };
+  if (Array.isArray(first.compose)) (await Promise.all(first.compose.map(load))).forEach((X, k) => adopt(X, first.compose[k], true));
+  else adopt(first, "", true);
+  // `?with=all`, or `?with=` and names: the page opens with those libraries beside its own.
+  const want = (query.get("with") || "").split(",").filter(Boolean);
+  for (let more = want.length > 0; more;) {
+    more = false;
+    const r = shelf().find((row) => row.url && (want.includes("all") || want.includes(row.name)));
+    if (r) try { adopt(await load(r.url), r.url, false); more = true; } catch (e) { console.error(e); }
+  }
+} catch (e) {
+  console.error(e);
+  $("status").textContent = "The atlas data could not be loaded.";
+  return;
+}
+
+// ---- the graph ---------------------------------------------------------------------------
+// What is drawn and counted: the declarations of the libraries that are shown, and the uses
+// among them. `derive` works all of it out again when a library is added, shown or hidden.
+let N = 0, uses = [], users = [], inStatement = [], used = [], last = [], lower = [];
+let HEADS = [], isHead = new Set(), isStar = new Set(), vis = new Uint8Array(0);
+let dist = new Int32Array(0), prev = new Int32Array(0);     // steps from a headline theorem, and the step before
+let allIds = [], treeEdges = [], webEdges = [], webFade = [], bridgeEdges = [], bridgeFade = [], BOUNDS = [];
+let labelOrder = [];      // the clusters shown, the largest of each library first
+let within = new Uint32Array(0);      // how many declarations of its own library use each one
+let cross = [], inner = [];           // library to library: the uses and the declarations used; and the uses within each
+let nShown = 0, nEdges = 0, nUnused = 0, maxDist = 0, maxHeight = 0, usedIn = [], stamp = 0;
+function reach(start, adj) {
+  const parent = new Map([[start, -1]]); const q = [start];
+  for (let k = 0; k < q.length; k++) for (const w of adj[q[k]]) if (!parent.has(w)) { parent.set(w, q[k]); q.push(w); }
+  return parent;
+}
+function derive() {
+  N = D.name.length; stamp++;
+  vis = new Uint8Array(N);
+  for (const L of LIBS) if (L.on) vis.fill(1, L.from, L.to);
+  uses = LIBS.every((L) => L.on) ? D.uses : D.uses.map((a, i) => (vis[i] ? a.filter((j) => vis[j]) : []));
+  users = Array.from({ length: N }, () => []);
+  within = new Uint32Array(N);
+  for (let i = 0; i < N; i++) for (const j of uses[i]) { users[j].push(i); if (D.lib[i] === D.lib[j]) within[j]++; }
+  inStatement = D.statement_uses.map((a) => new Set(a));
+  last = D.name.map((n) => n.slice(n.lastIndexOf(".") + 1));
+  lower = D.name.map((n) => n.toLowerCase());
+  HEADS = D.headline.filter((i) => vis[i]);
+  isHead = new Set(HEADS);
+  isStar = new Set(LIBS.filter((L) => L.on).map((L) => L.star));
+  // Steps are counted from the headline theorems of the page's own library, when it is shown:
+  // beside it, a library it builds on is then lit as far as those theorems reach into it.
+  const own = HEADS.filter((i) => LIBS[D.lib[i]].primary), q = own.length ? own.slice() : HEADS.slice();
+  dist = new Int32Array(N).fill(-1); prev = new Int32Array(N).fill(-1);
+  for (const h of q) dist[h] = 0;
+  for (let k = 0; k < q.length; k++) for (const w of uses[q[k]]) if (dist[w] < 0) { dist[w] = dist[q[k]] + 1; prev[w] = q[k]; q.push(w); }
+  used = Array.from(dist, (d) => d >= 0);
+  allIds = []; treeEdges = []; webEdges = []; bridgeEdges = []; nEdges = nUnused = maxDist = maxHeight = 0;
+  usedIn = new Array(D.clusters.length).fill(0);
+  const B = [[Infinity, -Infinity, Infinity, -Infinity], [Infinity, -Infinity, Infinity, -Infinity]];
+  const grow = (b, x, y) => { if (x < b[0]) b[0] = x; if (x > b[1]) b[1] = x; if (y < b[2]) b[2] = y; if (y > b[3]) b[3] = y; };
+  for (let i = 0; i < N; i++) {
+    if (!vis[i]) continue;
+    allIds.push(i); nEdges += uses[i].length;
+    if (used[i]) { usedIn[D.cluster[i]]++; if (dist[i] > maxDist) maxDist = dist[i]; } else nUnused++;
+    if (D.height[i] > maxHeight) maxHeight = D.height[i];
+    if (D.tree[i] >= 0) treeEdges.push([i, D.tree[i]]);
+    for (const j of uses[i]) if (D.tree[j] !== i) (D.lib[i] === D.lib[j] ? webEdges : bridgeEdges).push([i, j]);
+    grow(B[0], D.x[i], D.y[i]); grow(B[1], D.x2[i], D.y2[i]);
+  }
+  nShown = allIds.length;
+  if (LIBS.filter((L) => L.on).length > 1) for (const b of B) b[2] -= 5;      // room for each map's title
+  cross = LIBS.map(() => LIBS.map(() => null)); inner = LIBS.map(() => 0);
+  const met = LIBS.map(() => LIBS.map(() => new Set()));
+  for (const i of allIds) for (const j of uses[i]) {
+    const a = D.lib[i], b = D.lib[j];
+    if (a === b) { inner[a]++; continue; }
+    (cross[a][b] = cross[a][b] || { uses: 0, decls: 0 }).uses++;
+    met[a][b].add(j); cross[a][b].decls = met[a][b].size;
+  }
+  BOUNDS = B;
+  // A long thread, or one of the hundreds that end at a much-used declaration, is drawn fainter:
+  // otherwise the hubs become searchlights.
+  const fade = ([i, j], uses) => Math.min(1, 9 / (Math.hypot(D.x2[i] - D.x2[j], D.y2[i] - D.y2[j]) + 3)) / (1 + 0.12 * Math.sqrt(uses));
+  webFade = webEdges.map((e) => fade(e, within[e[1]])); bridgeFade = bridgeEdges.map((e) => fade(e, users[e[1]].length));
+  labelOrder = D.clusters.map((c, k) => k).filter((k) => LIBS[D.clusters[k].lib].on)
+    .sort((a, b) => D.clusters[a].rank - D.clusters[b].rank || a - b);
+}
+derive();
+
+// ---- state -------------------------------------------------------------------------------
+const S = { mode: "cluster", labels: true, edges: true, unused: false, chain: false, sel: -1, act: null, focus: -1, lib: -1,
+            apart: query.get("view") === "apart" };
+let HL = null;      // { nodes: Set, edges: [[a, b]] } while something is highlighted
+
+const RAMPS = {
+  depth: { dark: ["#f6e3a1", "#f2b872", "#e58a78", "#c96aa5", "#8f6fd6", "#5b7fe0"],
+           light: ["#c98a1b", "#d2623a", "#bd3f63", "#8f3690", "#5a3a9c", "#27357a"] },
+  chain: { dark: ["#34506e", "#3c7498", "#4a9bb0", "#69bfb8", "#a3dcc0", "#e2f5d3"],
+           light: ["#8ccfc8", "#4fb0b8", "#2f8aa9", "#2c669b", "#2c4585", "#221f5a"] },
+};
+const theme = () => (document.documentElement.dataset.theme === "light" ? "light" : "dark");
+// On a page of several maps as equals, a library seen from far off is one thing: its
+// declarations take one colour, and only its name is written. As it comes to fill the screen it
+// takes its clusters' colours, and their names appear. `tone` is how near each library is, in
+// fifths: 0 while it is under half the screen across, 1 when it fills it.
+const LIBTONES = { dark: ["#8fb4ff", "#f1c27d", "#c9a3f3", "#7fdac7", "#f4a1b8", "#bcd98a", "#8fd3f2", "#eaa98b"],
+                   light: ["#3d5fba", "#a56a10", "#7c49b2", "#1d8876", "#b24867", "#5d7d1c", "#22769f", "#a7552e"] };
+let tone = [];
+function nearness() {
+  if (!PAGE.explore || LIBS.filter((L) => L.on).length < 2) return LIBS.map(() => 1);
+  const el = $("map"), side = Math.min(el.clientWidth, el.clientHeight), s = 2 ** view.zoom, a = S.apart ? 1 : 0;
+  return LIBS.map((L) => Math.round(5 * Math.max(0, Math.min(1, (2 * L.ring[a].r * s / side - 0.5) / 0.5))) / 5);
+}
+const far = (k) => tone[k] !== undefined && tone[k] < 0.4;
+let T = {};
+function readTheme() {
+  const cs = getComputedStyle(document.documentElement);
+  const v = (name) => cs.getPropertyValue(name).trim();
+  const name = theme();
+  T = { name, dark: name === "dark", ink: hex(v("--ink")), sky: hex(v("--sky")), sky2: hex(v("--sky-2")), gold: v("--gold"),
+        pal: D.palette[name].map(hex), dim: name === "dark" ? [70, 82, 104] : [190, 195, 204], lib: LIBTONES[name].map(hex),
+        depth: RAMPS.depth[name].map(hex), chain: RAMPS.chain[name].map(hex) };
+}
+function ramp(stops, t) {
+  const u = Math.max(0, Math.min(1, t)) * (stops.length - 1), a = Math.floor(u), b = Math.min(stops.length - 1, a + 1);
+  return mix(stops[a], stops[b], u - a);
+}
+function baseColor(i) {
+  if (!used[i] && (S.unused || S.mode === "depth")) return T.dim;
+  if (S.mode === "depth") return ramp(T.depth, dist[i] / Math.max(1, maxDist));
+  if (S.mode === "chain") return ramp(T.chain, D.height[i] / Math.max(1, maxHeight));
+  const c = T.pal[D.cluster[i]], k = D.lib[i], t = tone[k];
+  return t === undefined || t >= 1 ? c : mix(mix(T.lib[k % T.lib.length], c, 0.25), c, t);
+}
+// How strongly a declaration is drawn: all of it when highlighted, a trace of it when something
+// else is.
+function presence(i) {
+  if (HL) return HL.nodes.has(i) ? 1 : 0.1;
+  if (S.focus >= 0 && D.cluster[i] !== S.focus) return 0.12;
+  return 1;
+}
+const rgba = (c, a) => [c[0], c[1], c[2], Math.round(a)];
+// A library's map is drawn the same with another beside it: a declaration's size, and the
+// faintness of the threads within the library, count the uses within the library.
+const radius = (i) => 0.085 + 0.032 * Math.sqrt(Math.min(within[i], 140)) + (isHead.has(i) ? 0.1 : 0);
+
+// ---- the map -----------------------------------------------------------------------------
+// The bursts have two arrangements: together (the picture) and apart (for finding one's way).
+// `mixT` is where the map is between them: 0 together, 1 apart. `pos` is where a declaration
+// is drawn now, `goal` where it is going.
+let mixT = S.apart ? 1 : 0;
+const lerp = (a, b, f) => a + (b - a) * f;
+const pos = (i) => [lerp(D.x[i], D.x2[i], mixT), lerp(D.y[i], D.y2[i], mixT)];
+const goal = (i) => (S.apart ? [D.x2[i], D.y2[i]] : [D.x[i], D.y[i]]);
+// The faint threads between clusters are too many to move every frame. While the bursts move
+// they fade out, are redrawn once for the arrangement the map is going to, and fade back in.
+let webAt = S.apart ? 1 : 0, webShown = 1;
+const webEnd = (i) => (webAt ? [D.x2[i], D.y2[i]] : [D.x[i], D.y[i]]);
+const ease = (p) => (p < 0.5 ? 4 * p * p * p : 1 - (-2 * p + 2) ** 3 / 2);
+const MOVE_MS = 1300;
+// A thread from one library to another is one of thousands side by side, and long: each is drawn
+// as faint as its length and the use of the declaration it ends at make it, in both
+// arrangements. Its opacity is far below one step of a colour's, so the layer carries most of it.
+const BRIDGE = 0.7, FINE = 40;
+const bridgeAlpha = (e, index) => (T.dark ? 34 : 40) * bridgeFade[index] * presence(e[0]) * presence(e[1]);
+// Light adds up where points and threads overlap, which is what makes a dense region glow.
+const GLOW = { blendColorOperation: "add", blendColorSrcFactor: "src-alpha", blendColorDstFactor: "one",
+               blendAlphaOperation: "add", blendAlphaSrcFactor: "one", blendAlphaDstFactor: "one", depthCompare: "always" };
+const FLAT = { depthCompare: "always" };
+const starIcon = () => "data:image/svg+xml;charset=utf-8," + encodeURIComponent(
+  `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64"><path d="M32 5l7.6 17.6 19.1 1.8-14.4 12.7 4.2 18.7L32 46.1 15.5 55.8l4.2-18.7L5.3 24.4l19.1-1.8z" fill="${T.gold}"/></svg>`);
+
+function fit(B = BOUNDS[S.apart ? 1 : 0]) {
+  const el = $("map"), w = el.clientWidth, h = el.clientHeight, wide = w > 820;
+  const show = document.body.classList.contains("present");
+  const padL = show ? 40 : wide ? 60 : 12, padR = show ? 40 : wide ? (S.sel >= 0 || S.lib >= 0 ? 380 : 40) : 12;
+  const padT = show ? 40 : wide ? 40 : 130, padB = show ? 40 : 30;
+  const fw = Math.max(120, w - padL - padR), fh = Math.max(120, h - padT - padB);
+  const scale = Math.min(fw / (B[1] - B[0]), fh / (B[3] - B[2]));
+  return { target: [(B[0] + B[1]) / 2 - (padL - padR) / 2 / scale, (B[2] + B[3]) / 2 - (padT - padB) / 2 / scale, 0],
+           zoom: Math.log2(scale), minZoom: Math.log2(scale) - 1.2, maxZoom: Math.log2(scale) + 7.5 };
+}
+let view = fit();
+let baseZoom = view.zoom;
+let deckgl = null;
+let moved = false;
+const depthIn = () => Math.max(0, view.zoom - baseZoom);   // how far the reader has zoomed in
+
+// Labels are placed in order of importance, and one that would cover another waits for a closer
+// view: the starred theorem, then clusters by size, then (zoomed in) declarations by use.
+function placeLabels() {
+  const s = 2 ** view.zoom, placed = [], out = [];
+  const free = (x, y, w, h) => !placed.some((p) => Math.abs(p.x - x) < (p.w + w) / 2 + 8 && Math.abs(p.y - y) < (p.h + h) / 2 + 5);
+  if (!S.labels) return out;
+  {
+    // No label goes under the title, the open card or the caption.
+    const el = $("map"), W = el.clientWidth, H = el.clientHeight, ox = view.target[0] * s - W / 2, oy = view.target[1] * s - H / 2;
+    const keep = (left, top, w, h) => placed.push({ x: ox + left + w / 2, y: oy + top + h / 2, w, h });
+    if (document.body.classList.contains("present")) { if (!document.body.classList.contains("bare")) keep(20, H - 80, 560, 70); }
+    else if (W > 820) {
+      keep(16, 10, 290, 150);
+      if (S.sel >= 0) keep(W - 372, 12, 360, Math.min(H - 24, $("detail").offsetHeight + 20));
+    } else keep(0, 0, W, 120);
+  }
+  const shown = LIBS.filter((L) => L.on);
+  if (shown.length > 1) for (const L of shown) {
+    const [tx, ty] = L.top[S.apart ? 1 : 0], two = PAGE.explore;
+    placed.push({ x: tx * s, y: ty * s - (two ? 8 : 0), w: 8.2 * L.title.length, h: two ? 36 : 18 });
+    out.push({ key: "L" + L.k, kind: "l-lib", text: L.title, lib: L, dx: null, dy: two ? -16 : 0 });
+    if (two) out.push({ key: "N" + L.k, kind: "l-libn", text: `${fmt(L.to - L.from)} declarations`, lib: L, dx: null, dy: 2 });
+  }
+  for (const L of shown) {
+    const i = L.star, [px, py] = goal(i), w = 7.4 * last[i].length + 8, x = px * s + 13 + w / 2, y = py * s;
+    placed.push({ x, y, w, h: 16 });
+    out.push({ key: "s" + i, kind: "l-star", text: last[i], node: i, dx: 13 });
+  }
+  const B = BOUNDS[S.apart ? 1 : 0], across = Math.min($("map").clientWidth, (B[1] - B[0]) * s);
+  const most = Math.round(clamp(across / 130, 3, 6 + 4 * shown.length) + 10 * depthIn());
+  let drawn = 0;
+  labelOrder.forEach((k) => {
+    const c = D.clusters[k];
+    if (far(c.lib) || (S.focus >= 0 ? k !== S.focus : drawn >= most)) return;
+    const w = 6.9 * c.label.length + 6, x = (S.apart ? c.lx2 : c.lx) * s, y = ((S.apart ? c.ly2 : c.ly) + 0.7 * c.r) * s;
+    if (!free(x, y, w, 11)) return;
+    placed.push({ x, y, w, h: 11 }); drawn++;
+    out.push({ key: "c" + k, kind: "l-cluster", text: c.label, cluster: c, dx: null,
+               color: `rgb(${mix(T.pal[k], T.ink, T.dark ? 0.5 : 0.3)})` });
+  });
+  if (depthIn() < 2) return out;
+  const el = $("map"), hw = el.clientWidth / 2 / s, hh = el.clientHeight / 2 / s, [cx, cy] = view.target, seen = [];
+  for (const i of allIds) { const q = goal(i); if (!isStar.has(i) && Math.abs(q[0] - cx) < hw && Math.abs(q[1] - cy) < hh) seen.push(i); }
+  seen.sort((a, b) => (HL ? HL.nodes.has(b) - HL.nodes.has(a) : 0) || isHead.has(b) - isHead.has(a) || users[b].length - users[a].length || a - b);
+  let names = 0;
+  for (const i of seen) {
+    if (names >= 70) break;
+    const q = goal(i), w = 5.8 * last[i].length + 4, x = q[0] * s + 9 + w / 2, y = q[1] * s;
+    if (!free(x, y, w, 12)) continue;
+    placed.push({ x, y, w, h: 12 }); names++;
+    out.push({ key: "n" + i, kind: "l-name", text: last[i], node: i, dx: 9 });
+  }
+  return out;
+}
+// The labels are type laid over the map. They are rebuilt when the set changes and moved with
+// every change of view.
+let labelSet = [], labelKey = "";
+function setLabels() {
+  const L = placeLabels(), key = L.map((l) => l.key).join() + T.name + S.apart, box = $("labels");
+  if (key !== labelKey) {
+    labelKey = key; labelSet = L;
+    box.innerHTML = L.map((l) => `<span class="${l.kind}"${l.color ? ` style="color:${l.color}"` : ""}>${esc(l.text)}</span>`).join("");
+  }
+  box.classList.toggle("quiet", !!HL);
+  const s = 2 ** view.zoom, w = box.clientWidth / 2, h = box.clientHeight / 2, [cx, cy] = view.target;
+  [...box.children].forEach((el, k) => {
+    const l = labelSet[k], c = l.cluster, m = l.lib && l.lib.top;
+    const wx = m ? lerp(m[0][0], m[1][0], mixT) : c ? lerp(c.lx, c.lx2, mixT) : lerp(D.x[l.node], D.x2[l.node], mixT);
+    const wy = m ? lerp(m[0][1], m[1][1], mixT) : c ? lerp(c.ly, c.ly2, mixT) + 0.7 * c.r : lerp(D.y[l.node], D.y2[l.node], mixT);
+    const x = (wx - cx) * s + w, y = (wy - cy) * s + h + (l.dy || 0);
+    el.style.transform = l.dx === null ? `translate(calc(${x.toFixed(1)}px - 50%), calc(${y.toFixed(1)}px - 50%))`
+                                       : `translate(${(x + l.dx).toFixed(1)}px, calc(${y.toFixed(1)}px - 50%))`;
+  });
+}
+// The drawing's opacities were chosen with the map at about 7.5 pixels to a unit. Seen from
+// further off, the same points and threads share fewer pixels and their light piles up, so each
+// kind of mark is dimmed by how much it crowds: threads (which shorten) in proportion, points
+// (which do not shrink below a visible size) faster, their halos faster still.
+const TUNED_AT = 7.5;
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+function gainsAt(k) {
+  const far = Math.min(1, k / 0.6);       // from far off (a phone, or several libraries) the cores still burn out
+  return { thread: clamp(k ** 1.2 * far ** 0.8, 0.06, 1.15), marked: clamp(k, 0.45, 1.35),
+           point: clamp(k ** 1.6 * far ** 0.5, 0.1, 1), halo: clamp(k * k, 0.05, 1) };
+}
+const gains = () => gainsAt(2 ** view.zoom / TUNED_AT);
+let drawnZoom = 0;
+
+function layers() {
+  const blend = T.dark ? GLOW : FLAT, out = [];
+  const here = [mixT];
+  const zin = depthIn(), lit = T.dark ? 1 : 0.8;
+  const G = gains();
+  drawnZoom = view.zoom;
+  tone = nearness();
+  const tk = tone.join();
+  // Every other use, barely there: it is what ties the clusters together.
+  if (S.edges && !HL) out.push(new deck.LineLayer({
+    id: "web", data: webEdges, getSourcePosition: (e) => webEnd(e[0]), getTargetPosition: (e) => webEnd(e[1]),
+    getColor: (e, { index }) => rgba(baseColor(e[0]),
+      (webAt ? (T.dark ? 34 : 40) * webFade[index] : (T.dark ? 9 : 12)) * presence(e[0]) * presence(e[1])),
+    getWidth: 0.6, widthUnits: "pixels", parameters: blend, opacity: webShown * G.thread, visible: webShown > 0,
+    updateTriggers: { getColor: [S.mode, T.name, S.focus, S.unused, webAt, tk], getSourcePosition: [webAt], getTargetPosition: [webAt] } }));
+  if (S.edges && !HL && bridgeEdges.length) out.push(new deck.LineLayer({
+    id: "bridge", data: bridgeEdges, getSourcePosition: (e) => webEnd(e[0]), getTargetPosition: (e) => webEnd(e[1]),
+    getColor: (e, { index }) => rgba(baseColor(e[0]), Math.min(255, FINE * bridgeAlpha(e, index))),
+    getWidth: 0.6, widthUnits: "pixels", parameters: blend, opacity: webShown * G.thread * BRIDGE / FINE, visible: webShown > 0,
+    updateTriggers: { getColor: [S.mode, T.name, S.focus, S.unused, tk], getSourcePosition: [webAt], getTargetPosition: [webAt] } }));
+  // Each declaration's thread to the one it hangs from: these draw the bursts.
+  if (!HL) out.push(new deck.LineLayer({
+    id: "tree", data: treeEdges, getSourcePosition: (e) => pos(e[0]), getTargetPosition: (e) => pos(e[1]),
+    getColor: (e) => rgba(baseColor(e[0]), (T.dark ? 58 : 70) * presence(e[0])),
+    getWidth: 0.7, widthUnits: "pixels", parameters: blend, opacity: G.thread,
+    updateTriggers: { getColor: [S.mode, T.name, S.focus, S.unused, tk], getSourcePosition: here, getTargetPosition: here } }));
+  if (HL && HL.edges.length) out.push(new deck.LineLayer({
+    id: "hl-edges", data: HL.edges, getSourcePosition: (e) => pos(e[0]), getTargetPosition: (e) => pos(e[1]),
+    getColor: (e) => rgba(baseColor(e[1]), HL.edges.length > 1500 ? 70 : 150),
+    getWidth: HL.thick ? 1.6 : 0.8, widthUnits: "pixels", parameters: blend, opacity: G.marked,
+    updateTriggers: { getColor: [S.mode, T.name, HL], getSourcePosition: here, getTargetPosition: here } }));
+  // A soft halo under each point, in the dark.
+  if (T.dark) out.push(new deck.ScatterplotLayer({
+    id: "halo", data: allIds, getPosition: pos, getRadius: (i) => radius(i) * 3.4, radiusUnits: "common",
+    radiusMinPixels: 1.6, radiusMaxPixels: 9 + 1.5 * zin, stroked: false, parameters: GLOW,
+    opacity: G.halo / (1 + 0.35 * zin), getFillColor: (i) => rgba(baseColor(i), 15 * presence(i)),
+    updateTriggers: { getFillColor: [S.mode, T.name, HL, S.focus, S.unused, tk], getPosition: here } }));
+  out.push(new deck.ScatterplotLayer({
+    id: "nodes", data: allIds, pickable: true, getPosition: pos, getRadius: radius, radiusUnits: "common",
+    radiusMinPixels: 0.55, radiusMaxPixels: Math.min(7, 2.6 + 1.3 * zin), stroked: false, parameters: blend,
+    opacity: G.point,
+    getFillColor: (i) => rgba(baseColor(i), 165 * lit * Math.max(presence(i), 0.14)),
+    updateTriggers: { getFillColor: [S.mode, T.name, HL, S.focus, S.unused, tk], getPosition: here } }));
+  if (S.sel >= 0) out.push(new deck.ScatterplotLayer({
+    id: "sel", data: [S.sel], getPosition: pos, getRadius: (i) => radius(i), radiusUnits: "common", radiusMinPixels: 6,
+    filled: false, stroked: true, getLineColor: [...T.ink, 220], lineWidthUnits: "pixels", getLineWidth: 1, parameters: FLAT,
+    updateTriggers: { getPosition: here } }));
+  if (T.dark) out.push(new deck.ScatterplotLayer({
+    id: "star-glow", data: HEADS, getPosition: pos, getRadius: (i) => (isStar.has(i) ? 13 : 8), radiusUnits: "pixels",
+    getFillColor: [...hex(T.gold), 26], stroked: false, parameters: GLOW, updateTriggers: { getPosition: here } }));
+  out.push(new deck.IconLayer({
+    id: "stars", data: HEADS, getPosition: pos, iconAtlas: starIcon(),
+    iconMapping: { star: { x: 0, y: 0, width: 64, height: 64, anchorY: 32 } }, getIcon: () => "star",
+    getSize: (i) => (isStar.has(i) ? 16 : 10), sizeUnits: "pixels", pickable: true, parameters: FLAT,
+    updateTriggers: { getPosition: here } }));
+  return out;
+}
+function draw() { if (deckgl) { deckgl.setProps({ layers: layers() }); setLabels(); } }
+function onView(v) {
+  view = v;
+  if (Math.abs(view.zoom - drawnZoom) > 0.03) draw(); else setLabels();
+}
+function hover(info) {
+  const tip = $("tip");
+  if (info.index < 0 || typeof info.object !== "number") { tip.hidden = true; return; }
+  const i = info.object;
+  tip.innerHTML = esc(last[i]) + "<small>" + esc(D.kinds[D.kind[i]] + " · " + (LIBS.length > 1 ? LIBS[D.lib[i]].name + " · " : "") +
+    D.clusters[D.cluster[i]].label) + "</small>";
+  tip.hidden = false;
+  tip.style.left = Math.min(info.x + 14, $("app").clientWidth - 330) + "px";
+  tip.style.top = info.y + 14 + "px";
+}
+// Every movement the page makes of the view goes through here, a frame at a time, so that the
+// labels (and, between the two arrangements, their places) move with the map.
+let anim = 0;
+function glide(to, mix, ms) {
+  const from = { x: view.target[0], y: view.target[1], zoom: view.zoom, mix: mixT }, t0 = performance.now();
+  cancelAnimationFrame(anim);
+  const step = () => {
+    const p = ms > 0 ? Math.min(1, (performance.now() - t0) / ms) : 1, e = ease(p);
+    if (from.mix !== mix) {
+      if (p >= 0.3) webAt = mix;
+      webShown = p < 0.3 ? 1 - p / 0.3 : p < 0.7 ? 0 : (p - 0.7) / 0.3;
+    }
+    view = { target: [lerp(from.x, to.target[0], e), lerp(from.y, to.target[1], e), 0], zoom: lerp(from.zoom, to.zoom, e),
+             minZoom: Math.min(to.minZoom, from.zoom), maxZoom: to.maxZoom };
+    mixT = lerp(from.mix, mix, e);
+    deckgl.setProps({ initialViewState: view });
+    if (from.mix !== mix || Math.abs(view.zoom - drawnZoom) > 0.03) draw(); else setLabels();
+    if (p < 1) anim = requestAnimationFrame(step);
+    else { anim = 0; view = { ...view, minZoom: to.minZoom }; deckgl.setProps({ initialViewState: view }); draw(); }
+  };
+  anim = requestAnimationFrame(step);
+}
+// A move the reader interrupts ends where it was going.
+function settle() {
+  const at = S.apart ? 1 : 0;
+  if (mixT === at && webAt === at && webShown === 1) return;
+  mixT = webAt = at; webShown = 1; draw();
+}
+const span = () => ({ minZoom: baseZoom - 1.2, maxZoom: baseZoom + 7.5 });
+function flyTo(i) {
+  moved = true;
+  const q = goal(i);
+  glide({ target: [q[0], q[1], 0], zoom: Math.max(view.zoom, baseZoom + 3), ...span() }, S.apart ? 1 : 0, still() ? 0 : 800);
+}
+function refit() {
+  const f = fit();
+  baseZoom = f.zoom;
+  glide(f, S.apart ? 1 : 0, still() ? 0 : 450);
+}
+// Together or apart: the points, the threads, the labels and the view all move on one clock. A chosen declaration stays in the middle, at the closeness it had.
+function setApart(on) {
+  if (S.apart === on) return;
+  const closeness = view.zoom - baseZoom;
+  S.apart = on;
+  const b = $("apart"), say = on ? "Bring the clusters together" : "Spread the clusters apart";
+  b.setAttribute("aria-pressed", on); b.setAttribute("aria-label", say); b.title = say + " ( E )";
+  const f = fit();
+  baseZoom = f.zoom;
+  const to = S.sel >= 0 && moved ? { ...f, target: [...goal(S.sel), 0], zoom: f.zoom + closeness } : f;
+  if (!(S.sel >= 0 && moved)) moved = false;
+  draw();
+  glide(to, on ? 1 : 0, still() ? 0 : MOVE_MS);
+}
+
+// ---- the chosen declaration -------------------------------------------------------------------
+const ACTS = {
+  uses: (i) => ({ nodes: new Set([i, ...uses[i]]), edges: uses[i].map((j) => [i, j]), list: uses[i] }),
+  users: (i) => ({ nodes: new Set([i, ...users[i]]), edges: users[i].map((j) => [j, i]), list: users[i] }),
+  path: (i) => { const p = [i]; while (prev[p[p.length - 1]] >= 0) p.push(prev[p[p.length - 1]]);
+    return { nodes: new Set(p), edges: p.slice(1).map((v, k) => [v, p[k]]), list: p.slice().reverse(), thick: true, ordered: true }; },
+  needs: (i) => { const m = reach(i, uses); return { nodes: new Set(m.keys()), edges: [...m].filter(([, p]) => p >= 0).map(([v, p]) => [p, v]) }; },
+  breaks: (i) => { const m = reach(i, users); return { nodes: new Set(m.keys()), edges: [...m].filter(([, p]) => p >= 0).map(([v, p]) => [v, p]) }; },
+};
+const chainHL = () => (LIBS[0].on ? { nodes: new Set(D.chain), edges: D.chain.slice(1).map((v, k) => [D.chain[k], v]), thick: true } : null);
+function setAct(name) {
+  S.act = S.act === name ? null : name;
+  HL = S.act ? ACTS[S.act](S.sel) : (S.chain ? chainHL() : null);
+  detail(); draw();
+}
+// A library chosen by its name: the view goes to it, and the card says what it is.
+function openLib(k) {
+  const L = LIBS[k], a = S.apart ? 1 : 0, r = L.ring[a].r, [cx, cy] = L.at[a];
+  S.sel = -1; S.act = null; HL = S.chain ? chainHL() : null; S.lib = k;
+  closePops(); detail(); draw();
+  moved = true;
+  glide({ ...fit([cx - r, cx + r, cy - r - 8, cy + r]), ...span() }, a, still() ? 0 : 900);
+}
+function libCard(L) {
+  const heads = HEADS.filter((i) => D.lib[i] === L.k), others = LIBS.filter((Q) => Q.on && Q !== L);
+  const row = (Q, n) => `<li><button type="button" data-lib="${Q.k}">${esc(Q.title)}</button>` +
+    `<small>${fmt(n.decls)} declaration${n.decls === 1 ? "" : "s"} used, ${fmt(n.uses)} time${n.uses === 1 ? "" : "s"}</small></li>`;
+  const down = others.filter((Q) => cross[L.k][Q.k]).map((Q) => row(Q, cross[L.k][Q.k])).join("");
+  const up = others.filter((Q) => cross[Q.k][L.k]).map((Q) => row(Q, cross[Q.k][L.k])).join("");
+  const repo = !L.repo.url ? "" : `<a class="src" target="_blank" rel="noopener" href="${esc(L.repo.url)}${L.repo.sha ? "/tree/" + esc(L.repo.sha) : ""}">` +
+    `${esc(L.repo.url.replace("https://github.com/", ""))}${L.repo.sha ? " at " + esc(L.repo.sha.slice(0, 7)) : ""} ↗</a>`;
+  return `<h2 class="lib">${esc(L.title)}</h2><div class="ns">${esc(L.name)}</div>` +
+    `<div class="stats"><div><b>${fmt(L.to - L.from)}</b><span>declarations</span></div><div><b>${fmt(inner[L.k])}</b><span>uses within it</span></div>` +
+      `<div><b>${D.clusters.filter((c) => c.lib === L.k).length}</b><span>clusters</span></div><div><b>${heads.length}</b><span>headline theorems</span></div></div>` +
+    (heads.length ? '<p class="label">Headline theorems</p><ul class="names">' + heads.map((i) =>
+      `<li><button type="button" data-go="${i}">${isStar.has(i) ? '<span class="star">★</span> ' : ""}${esc(last[i])}</button></li>`).join("") + "</ul>" : "") +
+    (down ? `<p class="label">Builds on</p><ul class="names wide">${down}</ul>` : "") +
+    (up ? `<p class="label">Built on by</p><ul class="names wide">${up}</ul>` : "") +
+    `<div class="foot"><span>${repo}</span><button type="button" data-all>Show all</button></div>`;
+}
+function select(i, fly) {
+  const opened = (S.sel < 0) !== (i < 0);
+  S.sel = i; S.lib = -1; S.act = null; HL = S.chain ? chainHL() : null;
+  if (i >= 0 && $("map").clientWidth <= 820) closePops();
+  detail(); draw();
+  if (i >= 0 && fly) flyTo(i);
+  else if (opened && !moved) refit();
+}
+function docHtml(s) {
+  return esc(s.trim()).replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/\n{2,}/g, "<br><br>");
+}
+function nameList(list, ordered) {
+  if (!list || !list.length) return "";
+  const items = (ordered ? list : list.slice().sort((a, b) => users[b].length - users[a].length || (D.name[a] < D.name[b] ? -1 : 1))).slice(0, 400);
+  return '<ul class="names">' + items.map((j) => {
+    const tag = S.act === "uses" && inStatement[S.sel].has(j) ? "<small>in its statement</small>" : "";
+    return `<li><i style="background:rgb(${T.pal[D.cluster[j]]})"></i><button type="button" data-go="${j}">${esc(last[j])}</button>${tag}</li>`;
+  }).join("") + "</ul>";
+}
+let card = {};      // what the chosen declaration depends on and what depends on it, counted once
+function detail() {
+  const el = $("detail"), i = S.sel;
+  if (i < 0 && S.lib >= 0 && LIBS[S.lib].on) { el.hidden = false; el.innerHTML = libCard(LIBS[S.lib]); return; }
+  el.hidden = i < 0;
+  if (i < 0) return;
+  const name = D.name[i], ns = name.slice(0, name.length - last[i].length - 1);
+  const c = D.clusters[D.cluster[i]], lines = D.end[i] - D.line[i] + 1, L = LIBS[D.lib[i]];
+  const src = L.repo.url && L.repo.sha
+    ? `<a class="src" target="_blank" rel="noopener" href="${esc(L.repo.url)}/blob/${esc(L.repo.sha)}/${esc(D.sources[D.module[i]])}#L${D.line[i]}-L${D.end[i]}">Go to source ↗</a>` : "";
+  const pct = (n) => (100 * n / Math.max(1, nShown - 1)).toFixed(1) + "%";
+  if (card.i !== i || card.stamp !== stamp) card = { i, stamp, needs: reach(i, uses).size - 1, breaks: reach(i, users).size - 1 };
+  const nSt = uses[i].filter((j) => inStatement[i].has(j)).length;
+  const act = (key, label, count, off) =>
+    `<button type="button" data-act="${key}" aria-pressed="${S.act === key}"${off ? " disabled" : ""}><span>${label}</span><em>${count}</em></button>`;
+  el.innerHTML =
+    `<h2>${esc(last[i])}</h2>` + (ns ? `<div class="ns">${esc(ns)}</div>` : "") +
+    (D.doc[i] ? `<p class="doc">${docHtml(D.doc[i])}</p>` : "") +
+    (D.sig[i] ? `<pre>${esc(D.sig[i])}</pre>` : "") +
+    `<div class="facts"><span>${esc(D.kinds[D.kind[i]])}${D.private[i] ? " (private)" : ""} · ${fmt(lines)} line${lines === 1 ? "" : "s"}` +
+      (isHead.has(i) ? " · headline theorem" : "") + (used[i] ? "" : " · unused by the headline theorems") + `</span>` +
+    (LIBS.length > 1 ? `<span>library <code>${esc(L.name)}</code></span>` : "") +
+    `<span>module <code>${esc(D.modules[D.module[i]])}</code></span>` +
+    `<span class="chip"><i style="background:rgb(${T.pal[D.cluster[i]]})"></i>${esc(c.label)}</span>${src}</div>` +
+    `<div class="stats"><div><b>${fmt(uses[i].length)}</b><span>uses</span></div><div><b>${fmt(users[i].length)}</b><span>used by</span></div>` +
+      `<div><b>${dist[i] >= 0 ? dist[i] : "–"}</b><span>steps from a headline theorem</span></div>` +
+      `<div><b>${D.height[i]}</b><span>depth</span></div></div>` +
+    `<div class="acts">` +
+      act("uses", "What it uses", `${fmt(uses[i].length)} · ${nSt} in its statement`, !uses[i].length) +
+      act("users", "What uses it", fmt(users[i].length), !users[i].length) +
+      act("path", "Shortest chain from a headline", dist[i] >= 0 ? `${dist[i]} step${dist[i] === 1 ? "" : "s"}` : "none", !(dist[i] > 0)) +
+      act("needs", "Everything it depends on", `${fmt(card.needs)} · ${pct(card.needs)}`, !card.needs) +
+      act("breaks", "Everything that depends on it", `${fmt(card.breaks)} · ${pct(card.breaks)}`, !card.breaks) +
+    `</div>` + (HL && S.act ? nameList(HL.list, HL.ordered) : "") +
+    `<div class="foot"><span>${fmt(D.external[i])} uses outside its library</span><button type="button" data-clear>Clear</button></div>`;
+}
+$("detail").addEventListener("click", (e) => {
+  const b = e.target.closest("button"); if (!b) return;
+  if (b.dataset.act) setAct(b.dataset.act);
+  else if (b.dataset.go) select(+b.dataset.go, true);
+  else if (b.dataset.lib) openLib(+b.dataset.lib);
+  else if ("all" in b.dataset) { S.lib = -1; detail(); moved = false; refit(); }
+  else if ("clear" in b.dataset) select(-1);
+});
+$("labels").addEventListener("click", (e) => {
+  const l = labelSet[[...$("labels").children].indexOf(e.target)];
+  if (l && l.lib) openLib(l.lib.k);
+});
+
+// ---- tools -------------------------------------------------------------------------------
+function closePops(except) {
+  for (const b of document.querySelectorAll("[data-pop]")) {
+    const open = b.dataset.pop === except;
+    $(b.dataset.pop).hidden = !open; b.setAttribute("aria-expanded", open);
+  }
+}
+function togglePop(id) {
+  closePops($(id).hidden ? id : null);
+  if (id === "p-search" && !$(id).hidden) $("q").focus();
+}
+$("tools").addEventListener("click", (e) => { const b = e.target.closest("[data-pop]"); if (b) togglePop(b.dataset.pop); });
+
+function legend() {
+  const several = LIBS.filter((L) => L.on).length > 1;
+  let html = "", lib = -1;
+  D.clusters.forEach((c, k) => {
+    if (!LIBS[c.lib].on) return;
+    if (several && c.lib !== lib) { lib = c.lib; html += `<li class="lib-head">${esc(LIBS[lib].name)}</li>`; }
+    html += `<li><button type="button" data-k="${k}" aria-pressed="${S.focus === k}" title="${esc(c.label)}"><i style="background:rgb(${T.pal[k]})"></i><span>${esc(c.label)}</span><em>${fmt(c.size)} · ${Math.round(100 * usedIn[k] / c.size)}%</em></button></li>`;
+  });
+  $("clusters").innerHTML = html;
+}
+function rampLegend() {
+  const el = $("ramp"); el.hidden = S.mode === "cluster";
+  if (el.hidden) return;
+  el.querySelector("i").style.background = `linear-gradient(90deg, ${RAMPS[S.mode][T.name].join(",")})`;
+  const [a, b] = el.querySelectorAll("span");
+  if (S.mode === "depth") { a.textContent = "a headline theorem"; b.textContent = `${maxDist} steps from one`; }
+  else { a.textContent = "rests on nothing here"; b.textContent = `a chain of ${maxHeight}`; }
+}
+// What the caption says under the title: the counts, and the repository when one library is shown.
+function captionLine() {
+  const shown = LIBS.filter((L) => L.on), url = shown.length === 1 && shown[0].repo.url;
+  return `${fmt(nShown)} declarations · ${fmt(nEdges)} dependencies` + (url ? " · " + url.replace("https://", "") : "");
+}
+function chrome() {
+  $("title").textContent = $("cap-title").textContent = PAGE.title;
+  $("counts").innerHTML = `<b>${fmt(nShown)}</b> declarations · <b>${fmt(nEdges)}</b> dependencies`;
+  $("cap-counts").textContent = captionLine();
+  $("n-unused").textContent = fmt(nUnused);
+  $("heads").innerHTML = HEADS.map((i) =>
+    `<li><button type="button" data-go="${i}">${isStar.has(i) ? '<span class="star">★</span> ' : ""}${esc(last[i])}</button></li>`).join("");
+  legend(); rampLegend(); showShelf();
+}
+// The libraries: one row for each, to show or hide its map; one it has not got yet is fetched.
+function showShelf() {
+  const rows = shelf();
+  $("libs-tool").hidden = rows.length < 2;
+  $("libs").innerHTML = rows.map((r, n) =>
+    `<li><button type="button" class="eye" data-n="${n}" aria-pressed="${r.on}" aria-label="${r.on ? "Hide" : "Show"} ${esc(r.name)}" title="${r.on ? "Hide" : "Show"}"><i></i></button>` +
+    `<button type="button" class="go" data-go="${n}"><span>${esc(r.name)}</span><em>${esc(r.note)}</em></button></li>`).join("");
+  // A use that names a declaration the other map does not have: the two are of different revisions.
+  const lost = [];
+  for (const L of LIBS) L.outside.roots.forEach((root, r) => {
+    const Q = LIBS.find((X) => X !== L && X.roots.includes(root));
+    if (!Q) return;
+    let all = 0, miss = 0;
+    L.outside.of.forEach((o, n) => { if (o === r) { all++; if (L.found[n] === undefined) miss++; } });
+    if (miss) lost.push(`${fmt(miss)} of the ${fmt(all)} declarations of ${Q.name} that ${L.name} uses are not on this map of ${Q.name}, which is of another revision.`);
+  });
+  $("libs-note").hidden = !lost.length; $("libs-note").textContent = lost.join(" ");
+}
+let fetching = false;
+async function toggleLib(n) {
+  const r = shelf()[n];
+  if (!r || fetching) return;
+  if (r.url) {
+    fetching = true; for (const b of $("libs").children[n].querySelectorAll("button")) b.disabled = true;
+    try { adopt(await load(r.url), r.url, false); }
+    catch (e) {
+      console.error(e); fetching = false; showShelf();
+      $("libs-note").hidden = false; $("libs-note").textContent = `The map of ${r.name} could not be loaded.`;
+      return;
+    }
+    fetching = false;
+  } else {
+    const L = LIBS[r.k];
+    if (L.on && LIBS.filter((Q) => Q.on).length === 1) return;      // one map stays
+    L.on = !L.on;
+  }
+  derive(); readTheme();
+  if (S.sel >= 0 && !vis[S.sel]) S.sel = -1;
+  if (S.focus >= 0 && !LIBS[D.clusters[S.focus].lib].on) S.focus = -1;
+  if (S.lib >= 0 && !LIBS[S.lib].on) S.lib = -1;
+  S.act = null; HL = S.chain ? chainHL() : null;
+  chrome(); detail(); draw();
+  moved = false;
+  const f = fit(); baseZoom = f.zoom;
+  glide(f, S.apart ? 1 : 0, still() ? 0 : 900);
+}
+$("libs").addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  if (b.dataset.n) return toggleLib(+b.dataset.n);
+  const r = shelf()[+b.dataset.go];
+  if (r.url || !r.on) toggleLib(+b.dataset.go); else openLib(r.k);
+});
+$("heads").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) select(+b.dataset.go, true); });
+$("clusters").addEventListener("click", (e) => {
+  const b = e.target.closest("button"); if (!b) return;
+  S.focus = S.focus === +b.dataset.k ? -1 : +b.dataset.k; legend(); draw();
+});
+$("mode").addEventListener("click", (e) => {
+  const b = e.target.closest("button"); if (!b) return;
+  S.mode = b.dataset.mode;
+  for (const x of $("mode").children) x.setAttribute("aria-pressed", x === b);
+  rampLegend(); draw();
+});
+for (const [id, key] of [["c-labels", "labels"], ["c-edges", "edges"], ["c-unused", "unused"], ["c-chain", "chain"]])
+  $(id).addEventListener("change", (e) => {
+    S[key] = e.target.checked;
+    if (key === "chain" && !S.act) HL = S.chain ? chainHL() : null;
+    draw();
+  });
+
+function setTheme(name) {
+  document.documentElement.dataset.theme = name;
+  try { localStorage.setItem("atlas-theme", name); } catch (e) { /* not remembered */ }
+}
+$("theme").addEventListener("click", () => setTheme(theme() === "dark" ? "light" : "dark"));
+function retheme() { readTheme(); legend(); rampLegend(); detail(); draw(); }
+new MutationObserver(retheme).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+
+function present(on, bare) {
+  document.body.classList.toggle("present", on);
+  document.body.classList.toggle("bare", !!(on && bare));
+  if (on) closePops();
+  if (deckgl && !moved) refit();
+}
+$("apart").addEventListener("click", () => setApart(!S.apart));
+$("present").addEventListener("click", () => present(true));
+for (const [id, save] of [["pdf", savePdf], ["png", savePng]]) $(id).addEventListener("click", async () => {
+  const b = $(id), say = b.title;
+  b.disabled = true; b.title = "Writing the file…";
+  await new Promise((go) => setTimeout(go, 30));      // the button is seen to answer before the work starts
+  try { await save(); } catch (e) { console.error(e); }
+  b.disabled = false; b.title = say;
+});
+// A page shown inside a page of another site (a preview frame) cannot hand the reader a file;
+// one shown inside a page of its own site can.
+let boxed = false;
+try { boxed = window.self !== window.top && !window.top.location.href; } catch (e) { boxed = true; }
+if (boxed) $("pdf").hidden = $("png").hidden = true;
+$("leave").addEventListener("click", () => present(false));
+addEventListener("keydown", (e) => {
+  const typing = /^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName);
+  if (e.key === "Escape") {
+    if (document.body.classList.contains("present")) present(false);
+    else if (typing) { $("q").blur(); closePops(); }
+    else closePops();
+  } else if (!typing && !e.metaKey && !e.ctrlKey && !e.altKey) {
+    if (e.key === "p" || e.key === "P") present(!document.body.classList.contains("present"));
+    else if (e.key === "e" || e.key === "E") setApart(!S.apart);
+    else if (e.key === "/") { closePops("p-search"); $("q").focus(); e.preventDefault(); }
+  }
+});
+
+// Search: a name's last component first, then anywhere in the name.
+let hits = [], cursor = 0;
+function search(q) {
+  q = q.trim().toLowerCase(); hits = [];
+  if (q.length >= 2) {
+    const a = [], b = [], c = [];
+    for (const i of allIds) {
+      if (lower[i].indexOf(q) < 0) continue;
+      const l = last[i].toLowerCase();
+      (l.startsWith(q) ? a : l.includes(q) ? b : c).push(i);
+    }
+    const rank = (x, y) => users[y].length - users[x].length || D.name[x].length - D.name[y].length;
+    hits = [...a.sort(rank), ...b.sort(rank), ...c.sort(rank)].slice(0, 40);
+  }
+  cursor = 0; showHits();
+}
+function showHits() {
+  const ul = $("results"); ul.hidden = !hits.length;
+  ul.innerHTML = hits.map((i, k) =>
+    `<li role="option" data-i="${i}" aria-selected="${k === cursor}">${esc(last[i])}<small>${esc(D.kinds[D.kind[i]])} · ${esc(D.clusters[D.cluster[i]].label)}</small></li>`).join("");
+}
+$("q").addEventListener("input", (e) => search(e.target.value));
+$("q").addEventListener("keydown", (e) => {
+  if (!hits.length) return;
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    cursor = (cursor + (e.key === "ArrowDown" ? 1 : hits.length - 1)) % hits.length; showHits(); e.preventDefault();
+  } else if (e.key === "Enter") { pick(hits[cursor]); e.preventDefault(); }
+});
+$("results").addEventListener("mousedown", (e) => { const li = e.target.closest("li"); if (li) { pick(+li.dataset.i); e.preventDefault(); } });
+function pick(i) { hits = []; showHits(); $("q").value = last[i]; closePops(); select(i, true); }
+
+// ---- the map as a file -------------------------------------------------------------------
+// The whole map as it is now (arrangement, colouring, theme, what is highlighted), on a page at
+// 8 points to a unit with the caption of the presentation view: every thread a line and every
+// declaration a disc. `picture` works out what is on the page. It is then written as a PDF,
+// which is sharp at any size, or painted as an image.
+const HELVETICA = ("278 278 355 556 556 889 667 191 333 333 389 584 278 333 278 278 556 556 556 556 556 556 556 556 556 556 " +
+  "278 278 584 584 584 556 1015 667 667 722 722 667 611 778 722 278 500 667 556 833 722 778 667 778 722 667 611 722 667 944 " +
+  "667 667 611 278 278 278 469 556 333 556 556 500 556 556 278 556 556 222 222 500 222 833 556 556 556 556 333 500 278 556 " +
+  "500 722 500 500 500 334 260 334 584").split(" ").map(Number);
+const LATIN = { "·": 0xB7, "…": 0x85, "–": 0x96, "—": 0x97, "‘": 0x91, "’": 0x92, "“": 0x93, "”": 0x94 };
+function pdfString(s) {     // the PDF's Latin encoding; what it cannot hold becomes "?"
+  let out = "";
+  for (const ch of s) {
+    const c = ch.codePointAt(0), b = c >= 0x20 && c < 0x7F ? c : LATIN[ch] || (c >= 0xA0 && c <= 0xFF ? c : 0x3F);
+    out += (b === 0x28 || b === 0x29 || b === 0x5C ? "\\" : "") + String.fromCharCode(b);
+  }
+  return "(" + out + ")";
+}
+const helvetica = (s, size, gap) =>
+  [...s].reduce((w, ch) => w + (HELVETICA[ch.codePointAt(0) - 32] || (ch === "…" ? 1000 : ch === "·" ? 278 : 556)) * size / 1000 + gap, 0);
+
+// What is on the page, from the back: layers of lines, discs and stars, each in groups of one
+// colour and opacity, then the type. Lengths are in points and y runs down. A mark fainter than
+// `floor`, the faintest the file can hold, is drawn at `floor` or left out, so that as many
+// are drawn as give the same light.
+function picture(floor) {
+  const at = S.apart ? 1 : 0, xs = at ? D.x2 : D.x, ys = at ? D.y2 : D.y, Bd = BOUNDS[at];
+  const u = 8, left = 60, top = 60, bottom = 104;
+  const W = Math.ceil((Bd[1] - Bd[0]) * u + 2 * left), H = Math.ceil((Bd[3] - Bd[2]) * u + top + bottom);
+  const wx = (x) => left + (x - Bd[0]) * u, wy = (y) => top + (y - Bd[2]) * u;
+  const X = (i) => wx(xs[i]), Y = (i) => wy(ys[i]);
+  const G = gainsAt(u / TUNED_AT);
+  const grouped = (items, colourOf, alphaOf, shape) => {
+    const groups = new Map();
+    items.forEach((it, idx) => {
+      let a = Math.min(1, alphaOf(it, idx));
+      if (a < floor) { if ((idx * 0.6180339887) % 1 >= a / floor) return; a = floor; }
+      const col = colourOf(it), key = col.join() + "|" + Math.round(a * 250);
+      if (!groups.has(key)) groups.set(key, { col, a, items: [] });
+      groups.get(key).items.push(shape(it));
+    });
+    return [...groups.values()];
+  };
+  const line = (e) => [X(e[0]), Y(e[0]), X(e[1]), Y(e[1])];
+  const layers = [], add = (shape, glow, width, groups) => layers.push({ shape, glow, width, groups });
+  if (S.edges && !HL) {
+    add("line", T.dark, 0.6, grouped(webEdges, (e) => baseColor(e[0]),
+      (e, idx) => (at ? (T.dark ? 34 : 40) * webFade[idx] : (T.dark ? 9 : 12)) / 255 * presence(e[0]) * presence(e[1]) * G.thread, line));
+    add("line", T.dark, 0.6, grouped(bridgeEdges, (e) => baseColor(e[0]), (e, idx) => bridgeAlpha(e, idx) / 255 * BRIDGE * G.thread, line));
+  }
+  if (!HL) add("line", T.dark, 0.7, grouped(treeEdges, (e) => baseColor(e[0]), (e) => (T.dark ? 58 : 70) / 255 * presence(e[0]) * G.thread, line));
+  if (HL && HL.edges.length) add("line", T.dark, HL.thick ? 1.6 : 0.8,
+    grouped(HL.edges, (e) => baseColor(e[1]), () => (HL.edges.length > 1500 ? 70 : 150) / 255 * G.marked, line));
+  if (T.dark) add("disc", true, 0, grouped(allIds, baseColor, (i) => 15 / 255 * presence(i) * G.halo,
+    (i) => [X(i), Y(i), clamp(radius(i) * 3.4 * u, 1.6, 9)]));
+  add("disc", T.dark, 0, grouped(allIds, baseColor, (i) => 165 / 255 * (T.dark ? 1 : 0.8) * Math.max(presence(i), 0.14) * G.point,
+    (i) => [X(i), Y(i), clamp(radius(i) * u, 0.55, 2.6)]));
+  // The headline theorems: a glow in the dark, then a gold star.
+  const gold = hex(T.gold);
+  if (T.dark) add("disc", true, 0, [{ col: gold, a: 26 / 255, items: HEADS.map((i) => [X(i), Y(i), isStar.has(i) ? 13 : 8]) }]);
+  add("star", false, 0, [{ col: gold, a: 1, items: HEADS.map((i) => [X(i), Y(i), isStar.has(i) ? 8 : 5]) }]);
+
+  // Type: placed in order of importance, as on the page, each with a thin ground-coloured edge.
+  // `y` is the middle of a line of type; `w` is about its width, for a line that is centred.
+  const texts = [], placed = [];
+  const free = (x, y, w, h) => !placed.some((q) => Math.abs(q.x - x) < (q.w + w) / 2 + 6 && Math.abs(q.y - y) < (q.h + h) / 2 + 4);
+  const say = (face, size, gap, colour, x, y, s, alpha, w, edge) => texts.push({ face, size, gap, colour, x, y, s, alpha, w, edge });
+  if (S.labels) {
+    placed.push({ x: left + 280, y: H - 52, w: 600, h: 70 });          // the caption's room
+    const shown = LIBS.filter((L) => L.on);
+    if (shown.length > 1) for (const L of shown) {
+      const w = 15 * 0.46 * L.title.length, x = wx(L.top[at][0]), y = wy(L.top[at][1]);
+      placed.push({ x, y, w, h: 18 });
+      say("serif", 15, 0, mix(T.ink, T.sky, 0.3), x, y - (PAGE.explore ? 13 : 0), L.title, 1, w, true);
+      if (PAGE.explore) { const n = `${fmt(L.to - L.from)} DECLARATIONS`; say("mono", 7.5, 0.9, mix(T.ink, T.sky, 0.5), x, y + 2, n, 1, helvetica(n, 7.5, 0.9), true); }
+    }
+    for (const i of [...HEADS.filter((h) => isStar.has(h)), ...HEADS.filter((h) => !isStar.has(h))]) {
+      const big = isStar.has(i), size = big ? 13 : 9.5, w = last[i].length * size * 0.5, x = X(i) + (big ? 12 : 9) + w / 2;
+      if (!big && !free(x, Y(i), w, size + 2)) continue;
+      placed.push({ x, y: Y(i), w, h: size + 2 });
+      say(big ? "bold" : "serif", size, 0, mix(gold, T.ink, big ? 0 : 0.25), X(i) + (big ? 12 : 9), Y(i), last[i], 1, 0, true);
+    }
+    labelOrder.forEach((k) => {
+      const cl = D.clusters[k];
+      if (far(cl.lib) || (S.focus >= 0 && k !== S.focus)) return;
+      const s = cl.label.toUpperCase(), w = helvetica(s, 8.5, 0.85);
+      const x = wx(at ? cl.lx2 : cl.lx), y = wy((at ? cl.ly2 : cl.ly) + 0.7 * cl.r);
+      if (!free(x, y, w, 11)) return;
+      placed.push({ x, y, w, h: 11 });
+      say("label", 8.5, 0.85, mix(T.pal[k], T.ink, T.dark ? 0.5 : 0.3), x, y, s, HL ? 0.45 : 1, w, true);
+    });
+  }
+  const counts = captionLine();
+  say("serif", 19, 0, T.ink, left - 26, H - 52 - 0.34 * 19, PAGE.title, 1, 0, false);
+  say("mono", 7.5, 0.9, mix(T.ink, T.sky, 0.5), left - 26, H - 34 - 0.34 * 7.5, counts.toUpperCase(), 1, 0, false);
+  return { W, H, at, layers, texts, counts };
+}
+// The reader is handed a file.
+function hand(blob, kind, at) {
+  const url = URL.createObjectURL(blob), a = document.createElement("a");
+  a.href = url; a.download = `${PAGE.project.toLowerCase()}-atlas${at ? "-apart" : ""}${T.dark ? "" : "-light"}.${kind}`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
+async function savePdf() {
+  const P = picture(0.004), { W, H } = P, up = (y) => H - y;      // a PDF's y axis points up
+  const n = (v) => +v.toFixed(2), rgb = (c) => `${n(c[0] / 255)} ${n(c[1] / 255)} ${n(c[2] / 255)}`;
+  // Graphics states: one for each opacity used, adding light in the dark theme.
+  const states = new Map();
+  const state = (alpha, glow) => {
+    const a = Math.max(0.004, Math.round(Math.min(1, alpha) * 250) / 250), key = (glow ? "S" : "N") + a;
+    if (!states.has(key)) states.set(key, { name: "G" + states.size, a, glow });
+    return `/${states.get(key).name} gs\n`;
+  };
+  const shapes = {
+    line: (q) => `${n(q[0])} ${n(up(q[1]))} m ${n(q[2])} ${n(up(q[3]))} l S\n`,
+    disc: ([x, y0, r]) => { const k = 0.5523 * r, y = up(y0);
+      return `${n(x + r)} ${n(y)} m ${n(x + r)} ${n(y + k)} ${n(x + k)} ${n(y + r)} ${n(x)} ${n(y + r)} c ` +
+        `${n(x - k)} ${n(y + r)} ${n(x - r)} ${n(y + k)} ${n(x - r)} ${n(y)} c ${n(x - r)} ${n(y - k)} ${n(x - k)} ${n(y - r)} ${n(x)} ${n(y - r)} c ` +
+        `${n(x + k)} ${n(y - r)} ${n(x + r)} ${n(y - k)} ${n(x + r)} ${n(y)} c f\n`; },
+    star: ([x, y, R]) => Array.from({ length: 10 }, (_, k) => { const a = Math.PI / 2 + k * Math.PI / 5, r = k % 2 ? 0.42 * R : R;
+      return `${n(x + r * Math.cos(a))} ${n(up(y) + r * Math.sin(a))} ${k ? "l" : "m"}`; }).join(" ") + " h f\n",
+  };
+  let c = `${rgb(T.sky)} rg 0 0 ${W} ${H} re f\n/Bg sh\n1 J 1 j\n`;
+  for (const L of P.layers) {
+    if (L.shape === "line") c += `${L.width} w\n`;
+    for (const g of L.groups) c += state(g.a, L.glow) + rgb(g.col) + (L.shape === "line" ? " RG\n" : " rg\n") + g.items.map(shapes[L.shape]).join("");
+  }
+  const font = { label: "Fh", mono: "Fh", serif: "Fr", bold: "Fb" };
+  for (const t of P.texts) {
+    const at = `1 0 0 1 ${n(t.x - t.w / 2)} ${n(up(t.y) - 0.34 * t.size)} Tm`, s = pdfString(t.s);
+    c += `BT /${font[t.face]} ${t.size} Tf ${t.gap} Tc ${at} ` +
+      (t.edge ? `${state(0.8, false).trim()} 1 Tr 2.2 w ${rgb(T.sky)} RG ${s} Tj ${at} ` : "") +
+      `${state(t.alpha, false).trim()} 0 Tr ${rgb(t.colour)} rg ${s} Tj ET\n`;
+  }
+
+  // The file.
+  const bytes = (s) => Uint8Array.from(s, (ch) => ch.charCodeAt(0) & 255);
+  let body = bytes(c), filter = "";
+  if (typeof CompressionStream === "function") {
+    body = new Uint8Array(await new Response(new Blob([body]).stream().pipeThrough(new CompressionStream("deflate"))).arrayBuffer());
+    filter = " /Filter /FlateDecode";
+  }
+  const hexText = (s) => "<FEFF" + [...s].map((ch) => ch.charCodeAt(0).toString(16).padStart(4, "0")).join("") + ">";
+  const gstates = [...states.values()].map((g) => `/${g.name} << /CA ${g.a} /ca ${g.a} /BM /${g.glow ? "Screen" : "Normal"} >>`).join(" ");
+  const fonts = [["Fh", "Helvetica"], ["Fr", "Times-Roman"], ["Fb", "Times-Bold"]];
+  const shade = `/Bg << /ShadingType 3 /ColorSpace /DeviceRGB /Coords [${n(0.55 * W)} ${n(0.55 * H)} 0 ${n(0.55 * W)} ${n(0.55 * H)} ${n(0.62 * Math.max(W, H))}] ` +
+    `/Function << /FunctionType 2 /Domain [0 1] /C0 [${rgb(T.sky2)}] /C1 [${rgb(T.sky)}] /N 1 >> /Extend [true true] >>`;
+  const only = LIBS.filter((L) => L.on).length === 1 && LIBS.find((L) => L.on);
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${W} ${H}] /Contents 4 0 R /Group << /S /Transparency /CS /DeviceRGB >> ` +
+      `/Resources << /ExtGState << ${gstates} >> /Shading << ${shade} >> /Font << ${fonts.map(([k], j) => `/${k} ${5 + j} 0 R`).join(" ")} >> >> >>`,
+    [`<< /Length ${body.length}${filter} >>\nstream\n`, body, "\nendstream"],
+    ...fonts.map(([, name]) => `<< /Type /Font /Subtype /Type1 /BaseFont /${name} /Encoding /WinAnsiEncoding >>`),
+    `<< /Title ${hexText(PAGE.title)} /Subject ${hexText(P.counts + (only && only.repo.sha ? " · commit " + only.repo.sha.slice(0, 7) : ""))} /Creator (Lean Atlas) >>`,
+  ];
+  const parts = [bytes("%PDF-1.4\n%\xE2\xE3\xCF\xD3\n")], offsets = [];
+  let size = parts[0].length;
+  const put = (piece) => { const b = typeof piece === "string" ? bytes(piece) : piece; parts.push(b); size += b.length; };
+  objects.forEach((o, k) => {
+    offsets.push(size); put(`${k + 1} 0 obj\n`);
+    for (const piece of Array.isArray(o) ? o : [o]) put(piece);
+    put("\nendobj\n");
+  });
+  const xref = size;
+  put(`xref\n0 ${objects.length + 1}\n0000000000 65535 f \n` + offsets.map((o) => String(o).padStart(10, "0") + " 00000 n \n").join("") +
+    `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R /Info ${objects.length} 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+  hand(new Blob(parts, { type: "application/pdf" }), "pdf", P.at);
+}
+
+// The same page as an image: three pixels to a point, or as many as keep the picture under nine
+// million, which every browser can make and most places take. Light adds up in it as it does
+// on the screen, so every thread and every disc is painted by itself; the type is in the
+// page's own faces, on a soft edge of the ground's colour.
+async function savePng() {
+  const P = picture(0.012), { W, H } = P;
+  const f = Math.min(3, Math.sqrt(9e6 / (W * H)));
+  const cv = document.createElement("canvas");
+  cv.width = Math.round(W * f); cv.height = Math.round(H * f);
+  const g = cv.getContext("2d"), css = (c, a) => `rgba(${c[0]},${c[1]},${c[2]},${a === undefined ? 1 : a})`;
+  g.scale(cv.width / W, cv.height / H);
+  g.fillStyle = css(T.sky); g.fillRect(0, 0, W, H);
+  const ground = g.createRadialGradient(0.55 * W, 0.45 * H, 0, 0.55 * W, 0.45 * H, 0.62 * Math.max(W, H));
+  ground.addColorStop(0, css(T.sky2)); ground.addColorStop(1, css(T.sky));
+  g.fillStyle = ground; g.fillRect(0, 0, W, H);
+  g.lineCap = g.lineJoin = "round";
+  for (const L of P.layers) {
+    g.globalCompositeOperation = L.glow ? "lighter" : "source-over";
+    if (L.shape === "line") g.lineWidth = L.width;
+    for (const grp of L.groups) {
+      g.strokeStyle = g.fillStyle = css(grp.col, grp.a);
+      for (const q of grp.items) {
+        g.beginPath();
+        if (L.shape === "line") { g.moveTo(q[0], q[1]); g.lineTo(q[2], q[3]); g.stroke(); }
+        else if (L.shape === "disc") { g.arc(q[0], q[1], q[2], 0, 2 * Math.PI); g.fill(); }
+        else {
+          for (let k = 0; k < 10; k++) { const a = -Math.PI / 2 + k * Math.PI / 5, r = k % 2 ? 0.42 * q[2] : q[2]; g.lineTo(q[0] + r * Math.cos(a), q[1] + r * Math.sin(a)); }
+          g.closePath(); g.fill();
+        }
+      }
+    }
+  }
+  g.globalCompositeOperation = "source-over";
+  const face = { label: "500 SIZEpx Inter, sans-serif", mono: '500 SIZEpx "JetBrains Mono", monospace',
+                 serif: '400 SIZEpx "STIX Two Text", Georgia, serif', bold: '600 SIZEpx "STIX Two Text", Georgia, serif' };
+  for (const t of P.texts) {
+    g.font = face[t.face].replace("SIZE", t.size);
+    if ("letterSpacing" in g) g.letterSpacing = t.gap + "px";
+    g.textAlign = t.w ? "center" : "left";
+    if (t.edge) {
+      g.fillStyle = g.shadowColor = css(T.sky);
+      for (const blur of [2, 5, 10]) { g.shadowBlur = blur * cv.width / W; g.fillText(t.s, t.x, t.y + 0.34 * t.size); }
+      g.shadowBlur = 0; g.shadowColor = "transparent";
+    }
+    g.fillStyle = css(t.colour, t.alpha); g.fillText(t.s, t.x, t.y + 0.34 * t.size);
+  }
+  hand(await new Promise((done) => cv.toBlob(done, "image/png")), "png", P.at);
+}
+
+// ---- start -------------------------------------------------------------------------------
+try { const t = query.get("theme") || localStorage.getItem("atlas-theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; }
+catch (e) { /* the default look */ }
+if (query.has("present")) { document.body.classList.add("present"); if (query.get("present") === "bare") document.body.classList.add("bare"); }
+readTheme(); chrome();
+try { await Promise.all([document.fonts.load("500 10px Inter"), document.fonts.load('600 13px "STIX Two Text"'), document.fonts.load('400 10px "JetBrains Mono"')]); }
+catch (e) { /* the fallback faces are used */ }
+if (typeof deck === "undefined") { $("status").textContent = "The map library could not be loaded."; return; }
+view = fit(); baseZoom = view.zoom;
+deckgl = new deck.Deck({
+  parent: $("map"), views: new deck.OrthographicView({ flipY: true }), initialViewState: view,
+  controller: { dragRotate: false, doubleClickZoom: true, inertia: 250 },
+  onViewStateChange: ({ viewState, interactionState }) => {
+    if (interactionState && (interactionState.isDragging || interactionState.isZooming || interactionState.isPanning)) {
+      moved = true;
+      if (anim) { cancelAnimationFrame(anim); anim = 0; settle(); }
+    }
+    onView(viewState);
+  },
+  getCursor: ({ isDragging, isHovering }) => (isDragging ? "grabbing" : isHovering ? "pointer" : "grab"),
+  onHover: hover, pickingRadius: 6,
+  onClick: (info) => { if (typeof info.object === "number") select(info.object); else if (!info.object) { closePops(); select(-1); } },
+  layers: layers(),
+});
+$("status").hidden = true;
+if (S.apart) { const b = $("apart"); b.setAttribute("aria-pressed", true); b.setAttribute("aria-label", "Bring the clusters together"); b.title = "Bring the clusters together ( E )"; }
+setLabels();
+addEventListener("resize", () => { if (!moved) refit(); setLabels(); });
+if (query.has("star")) select(LIBS[0].star);
+})();
+</script>

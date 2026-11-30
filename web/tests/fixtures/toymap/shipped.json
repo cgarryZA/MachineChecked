@@ -1,0 +1,3 @@
+{
+ "atlas_unavailable": "The map was not made: the reference map tool's Lean probe (lake env lean AtlasProbe.lean) failed: AtlasProbe.lean:21:6: error(lean.invalidField): Invalid field notation: Field projection operates on types of the form `C ...` where C is a constant. The expression"
+}

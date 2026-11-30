@@ -1,6 +1,6 @@
 """Folding compiler-generated constants into the declarations they belong to (#812), on
-synthetic probe records shaped as Lean writes them (`tests/simple/test_atlas.py` checks the same
-rule against Lean on 4.24 and 4.32)."""
+synthetic probe records shaped as Lean writes them; `inspect` folds this way (the map is the
+reference tool's, which folds by its own rule)."""
 
 from prooflens.folding import fold, shown_name
 

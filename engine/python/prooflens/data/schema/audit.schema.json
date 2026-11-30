@@ -99,6 +99,14 @@
         "dependencies": {
           "type": "integer",
           "minimum": 0
+        },
+        "page": {
+          "const": "map/index.html",
+          "description": "The reference map tool's page, beside the site data."
+        },
+        "page_data": {
+          "const": "map/atlas-data.json",
+          "description": "The reference map tool's data, which other maps fetch."
         }
       }
     }

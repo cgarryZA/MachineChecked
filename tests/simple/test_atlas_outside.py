@@ -11,16 +11,10 @@ import subprocess
 import pytest
 
 from conftest import needs_lean, needs_tex
+from atlas_ref_data import rec, reference_data
 from prooflens import atlas
 from prooflens import atlas_outside as ao
 from prooflens.schemas import validate
-
-
-def rec(name, module, line, uses=()):
-    return {"name": name, "kind": "theorem", "module": module,
-            "range": {"line": line, "end_line": line}, "user_facing": True,
-            "statement_uses": [], "value_uses": list(uses), "doc": None,
-            "statement_external": 0, "value_external": 2}
 
 
 def project():
@@ -34,8 +28,8 @@ def project():
 
 
 def doc_of(rs):
-    g = atlas.Graph(rs)
-    d, _ = atlas.document(rs, release="r-1", project={"name": "p", "commit": None,
+    g = atlas.Graph(reference_data(rs))
+    d, _ = atlas.document(g.ref, release="r-1", project={"name": "p", "commit": None,
                           "repository": None}, tool={"name": "m", "version": "0"}, graph=g)
     return g, d
 
@@ -73,7 +67,7 @@ def test_the_ring_is_its_own_document_and_changes_nothing_of_the_map():
     assert st_of[(i, names.index("Dep.X.e0"))] == 1 and st_of[(i, names.index("Dep.Y.e7"))] == 0
 
 
-NEIGHBOURS = [{"library": "Dep", "atlas": "https://example.org/dep/data/atlas.json"}]
+NEIGHBOURS = [{"library": "Dep", "atlas": "https://example.org/dep/map/atlas-data.json"}]
 
 
 def test_a_named_neighbour_is_recorded_without_the_ring_and_left_off_it_with_the_ring():
@@ -152,7 +146,7 @@ def test_the_ring_is_one_arc_per_library_and_module_with_gaps_and_named_middles(
     assert min(math.hypot(a, b) for a, b in zip(D["x"], D["y"])) >= far + biggest - 0.01
 
 
-RING_BITS = "573aa0bb742f1cd8dcdb2b0156594bc4b5adc0a793338dff3cae77c1ccf977c8"
+RING_BITS = "36ece2e94e94a52a405dcbac1002b7562fd952468069e0bac9b58d89ab62990c"
 
 
 def test_the_rings_places_are_the_same_bits_on_every_machine():
@@ -192,7 +186,9 @@ structure Pt where
 
 end ToyBase
 """
-PROJ_HEAD = "import Dep\nimport ToyBase\n\nnamespace Proj\n\n"
+# `import Lean`: at the pinned commit the reference map tool's probe compiles only in a project
+# that imports Lean (#883).
+PROJ_HEAD = "import Lean\nimport Dep\nimport ToyBase\n\nnamespace Proj\n\n"
 PROJ_TAIL = """
 theorem bound (a b : Nat) : a ≤ a + b := ToyBase.add_le a b
 
@@ -260,6 +256,15 @@ def test_the_ring_of_a_project_that_uses_a_library(tmp_path, monkeypatch, capsys
     data = proj / ".machinechecked" / "site" / "data"
     code, out = run_cli(monkeypatch, capsys, proj, "build")
     assert code == 0, out.err
+    if toolchain == "leanprover/lean4:v4.24.0":
+        # At the pinned commit the reference map tool's probe does not compile on Lean 4.24
+        # (#883): the build succeeds without a map, and says why with Lean's first error.
+        index = json.loads((data / "index.json").read_text())
+        assert index["atlas_unavailable"].startswith(
+            "The map was not made: the reference map tool's Lean probe (lake env lean "
+            "AtlasProbe.lean) failed: ") and ": error" in index["atlas_unavailable"]
+        assert not (data / "atlas.json").exists()
+        return
     # Again, so that this build, like the next, reads the map's facts from the store (the
     # release of a map alone names whether they were extracted).
     code, out = run_cli(monkeypatch, capsys, proj, "build")
@@ -292,7 +297,7 @@ def test_the_ring_of_a_project_that_uses_a_library(tmp_path, monkeypatch, capsys
     from prooflens import atlas as atlas_mod
     work = proj / ".machinechecked" / "build"
     got = ao.facts(proj, work, reuse_only=True)
-    g = atlas_mod.Graph(atlas_mod.extract(proj, work, reuse_only=True)["records"])
+    g = atlas_mod.Graph(json.loads((data.parent / "map" / "atlas-data.json").read_text()))
     nb = ao.document(got["records"], g.find, g.n, with_ring,
                      [{"library": "ToyBase", "atlas": "https://example.org/toybase.json"}])
     validate(nb, "atlas-outside")
@@ -359,7 +364,7 @@ def test_a_full_assessment_asks_for_the_ring_in_its_configuration(toy, monkeypat
     assert asked[0][0] == cfg.lean_root and asked[0][-1] is True
     edit_toml = (toy / "machinechecked.toml").read_text().replace("outside = true\n", (
         "[[atlas.neighbours]]\nlibrary = \"ToyBase\"\n"
-        "atlas = \"https://example.org/toybase/data/atlas.json\"\n"))
+        "atlas = \"https://example.org/toybase/map/atlas-data.json\"\n"))
     (toy / "machinechecked.toml").write_text(edit_toml)
     got = pipeline.outside_facts(cfgmod.load(toy / "machinechecked.toml"))
     assert got["ring"] is False and got["neighbours"][0]["library"] == "ToyBase"
@@ -367,8 +372,9 @@ def test_a_full_assessment_asks_for_the_ring_in_its_configuration(toy, monkeypat
 
 @needs_lean
 @needs_tex
-def test_an_export_carries_the_ring_only_with_the_map(toy, tmp_path):
+def test_an_export_carries_the_ring_only_with_the_map(toy_mapped, tmp_path):
     from conftest import build, edit
+    toy = toy_mapped
     from prooflens import config as cfgmod
     from prooflens.export import export
     with open(toy / "machinechecked.toml", "a") as f:

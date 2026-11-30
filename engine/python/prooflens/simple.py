@@ -1478,8 +1478,6 @@ class LeanFacts:
         self.docs: dict[str, list[dict]] = {}        # `moddoc` records, by module
         self.fresh_refs: dict[str, list[dict]] = {}
         self.refs: dict[str, list[dict]] = {}        # `refs` records (reverse uses), by module
-        # `atlas-decl` records (the map, `atlas.py`), by module; None where the request failed.
-        self.atlas: dict[str, list[dict] | None] = {}
         self.outside_errors: dict[str, str] = {}     # why the `outside` request failed, by module
         self.loaded: set[str] = set()                # modules this build's index sessions loaded
 
@@ -1554,13 +1552,8 @@ class LeanFacts:
                 per_mod: dict[str, list[dict]] = {}
                 docs: dict[str, list[dict]] = {}
                 refs: dict[str, list[dict]] = {}
-                atlas: dict[str, list[dict]] = {}
-                # The map's records are kept only from a session whose request succeeded.
-                mapped = any(r["record"] == "atlas" and not r.get("errors") for r in rs)
                 for r in rs:
-                    if r["record"] == "atlas-decl":
-                        atlas.setdefault(r["module"], []).append(_clean(r))
-                    elif r["record"] == "index":
+                    if r["record"] == "index":
                         per_mod.setdefault(r["module"], []).append(_clean(r))
                     elif r["record"] == "moddoc":
                         docs.setdefault(r["module"], []).append(_clean(r))
@@ -1573,9 +1566,7 @@ class LeanFacts:
                     if m in built and m in own:
                         self._put("index", m, st.environment([m], graph),
                                   records=per_mod.get(m, []), moddocs=docs.get(m, []),
-                                  refs=_dedup(refs.get(m, [])),
-                                  atlas=list({r["name"]: r for r in atlas.get(m, [])}.values())
-                                  if mapped else None)
+                                  refs=_dedup(refs.get(m, [])))
             done = [r for r in rs if r["record"] == "outside"]
             if done:
                 # The outer ring is kept only from a session whose request succeeded.
@@ -1680,18 +1671,6 @@ class LeanFacts:
         got, _ = self._stored([f"{name}\0{_session_key(g)}" for g in groups])
         recs = [a["record"] for a in got] if got is not None else self.fresh.get(name, [])
         return all(_missing(r) for r in recs)
-
-    def atlas_records(self) -> tuple[list[dict] | None, str | None]:
-        """The map's records (`atlas-decl`) of the modules in scope, as the last `index` read
-        or extracted them, or None and why there are none: a module whose request failed or
-        whose stored facts predate the map."""
-        out = []
-        for m in self.scope:
-            recs = self.atlas.get(m)
-            if recs is None:
-                return None, f"the map's Lean facts of {m} were not extracted"
-            out.extend(recs)
-        return out, None
 
     def outside(self) -> tuple[list[dict] | None, str | None]:
         """What the modules in scope use outside the project (`atlas-outside` records,
@@ -1804,7 +1783,6 @@ class LeanFacts:
                 by_mod[m] = e["records"]
                 self.docs[m] = e.get("moddocs", [])
                 self.refs[m] = e.get("refs", [])
-                self.atlas[m] = e.get("atlas")
                 continue
             f, _ = self._get("failed", m)
             if f is not None:
@@ -1831,8 +1809,7 @@ class LeanFacts:
             # The reverse references of every declaration (what the reader's "Used by" shows)
             # are read in the same sessions.
             more = self._run(sorted(stale), [{"kind": "index", "name": ""},
-                                             {"kind": "refs", "name": ""},
-                                             {"kind": "atlas", "name": ""}]
+                                             {"kind": "refs", "name": ""}]
                              + ([{"kind": "outside", "name": ""}] if self.want_outside else [])
                              + [{"kind": "link", "name": n} for n in ask]
                              + self._accept_requests(ask))
@@ -1847,7 +1824,6 @@ class LeanFacts:
                     _dedup(self.fresh_docs.get(m, []))
                 self.refs[m] = e.get("refs", []) if e is not None else \
                     _dedup(self.fresh_refs.get(m, []))
-                self.atlas[m] = e.get("atlas") if e is not None else None
         else:
             self.log(f"lean: reusing the stored index of {len(self.scope)} built module(s)")
         if self.want_outside and not self.reuse_only and not failed:
@@ -2278,7 +2254,7 @@ def build_view(root: Path, paper_path: Path, out_dir: Path, lake: str = "lake",
             acceptrecs = lean.acceptrecs
         facts_used = {"sessions": lean.sessions, **lean.store.stats}
         refs = [r for m in sorted(lean.refs) for r in lean.refs[m]]
-        atlas_facts = view_atlas_facts(lean, full, failed, root)
+        atlas_facts = view_atlas_facts(root, work, lake, reuse_only)
         split = lean.split
         again = sorted(m for m in failed if m in lean.retry)
         kept = sorted(m for m in failed if m not in lean.retry)
@@ -2369,14 +2345,11 @@ def build_view(root: Path, paper_path: Path, out_dir: Path, lake: str = "lake",
             "uses": site_index(refs) if refs else None, "atlas": atlas_facts}
 
 
-def view_atlas_facts(lean, full: list[dict], failed: dict[str, str], root: Path) -> dict:
-    """The map's facts from the view's index (`atlas.from_facts`), or why there are none."""
+def view_atlas_facts(root: Path, work: Path, lake: str, reuse_only: bool) -> dict:
+    """How the view runs the reference map tool on the project (`atlas.site_facts`), keeping
+    its answer in the build's working directory `work`."""
     from . import atlas
-    try:
-        return atlas.from_facts(lean, full, failed, root)
-    except ViewError as e:
-        first = (str(e).strip().splitlines() or ["the Lean facts are missing"])[0]
-        return {"unavailable": f"The map was not computed: {first}"}
+    return atlas.site_facts(root, work, lake, reuse_only)
 
 
 NO_HEADINGS = ("no numbered statement headings were recognised in this PDF, so it lists no "
@@ -2713,9 +2686,11 @@ def write_map_site(root: Path, site: Path, web_dist: Path | None, lake: str = "l
                 full, failed = lean.index(set())
         except StaleLean as e:
             raise ViewError(str(e)) from None
-        facts = view_atlas_facts(lean, full, failed, root)
+        facts = view_atlas_facts(root, work / "build", lake, reuse_only)
     commit = git_head(root)
-    eid = content_id({"atlas": facts, "commit": commit, "unbuilt": unbuilt})
+    from .atlas_ref import pin
+    eid = content_id({"atlas": facts.get("unavailable") or pin()["commit"], "commit": commit,
+                      "unbuilt": unbuilt})
     notes = unread_libraries_note(root) + ([] if not unbuilt else [
         f"{len(unbuilt)} module(s) of the project are not built and are not on the map"])
     index = {"schema": mf.SCHEMA, "mode": "simple", "release": f"r-{eid[:12]}", "evidence": eid,

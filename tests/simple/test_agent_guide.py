@@ -560,9 +560,18 @@ def _map_chain(sh, r):
     assert chain[0] == "Toy.Acceptance.thm_bound" and len(chain) >= 2
 
 
+def _toy_imports_lean(sh):
+    """At the pinned commit the reference map tool's probe compiles only in a project that
+    imports Lean (#883), which the toy does not: its copy here does, so that the map the guide
+    queries is made. Remove this once the reference imports Lean."""
+    defs = sh.tmp / "toy" / "Toy" / "Defs.lean"
+    defs.write_text("import Lean\n" + defs.read_text())
+
+
 TOY_STEPS = [
     Run("cp -r examples/toy-paper/lean toy && mkdir toy/paper && "
         "cp examples/toy-paper/paper/toy.tex toy/paper/"),
+    Do(_toy_imports_lean),
     Run("cd toy && lake build Toy ToyAudit", timeout=1800),
     Run("export MACHINECHECKED_REVIEWER=llm:MODEL"),
     Run("machinechecked check --json > check.json", check=_check_json),
