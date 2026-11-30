@@ -599,6 +599,9 @@ card and `&hl=` its list.
 The page loads its drawing library and its three typefaces from other sites (a content delivery
 network and a font service), as the reference does; the table needs neither.
 
+A map published by a release before 0.1.32 has no page. The Map tab says so, and **Show as a
+table** lists its declarations.
+
 The map is shown only with the audit it was built with: its release must be the audit's, and the
 project commit and repository it was made from the audit's (an audit read from elsewhere names
 them in its descriptor). The reader reads them from the atlas document before the page opens;

@@ -29,7 +29,8 @@
   loadAtlas(untrack(() => index)).then((doc) => {
     const why = code.mapMismatch(doc, untrack(() => index), auditInfo);
     if (why) { refused = why; return; }
-    page = mapPage(doc);
+    // A map made by a release before the reference tool has no page: only the table shows it.
+    page = doc.reference ? mapPage(doc) : null;
     const a = new code.Atlas(doc);
     if (a.split) parts = new code.Parts(a, loadAtlasPart, () => { got++; });
     A = a;
@@ -154,11 +155,16 @@
       <a class="switch" href={GUIDE} target="_blank" rel="noopener noreferrer">What the map shows</a>
       {#if reference}<span class="from small muted" data-map-reference>Drawn by the reference map tool of {reference.repository} at commit <code>{String(reference.commit).slice(0, 7)}</code></span>{/if}
     </div>
-    <!-- The page runs its own scripts in a sandbox without the reader's origin: it cannot reach the
-         reader's page, data or storage. -->
-    <iframe class="map-frame" {title} src={frameSrc} srcdoc={page?.srcdoc ?? null}
-      sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer"
-      data-map-frame></iframe>
+    {#if page}
+      <!-- The page runs its own scripts in a sandbox without the reader's origin: it cannot reach
+           the reader's page, data or storage. -->
+      <iframe class="map-frame" {title} src={frameSrc} srcdoc={page?.srcdoc ?? null}
+        sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer"
+        data-map-frame></iframe>
+    {:else}
+      <p class="state" data-map-earlier>This map was made by an earlier release of MachineChecked,
+        which published no map page with it. Show as a table to see its declarations.</p>
+    {/if}
   {/if}
 </div>
 
